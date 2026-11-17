@@ -44,6 +44,10 @@ updates:
     ignore:
       - dependency-name: undici
         update-types: ['version-update:semver-major']
+      # The action runs on `using: node24` while the repo develops on Node 26;
+      # Node 24 types keep `src/` off Node 26-only APIs.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
       graphql:
         patterns:
