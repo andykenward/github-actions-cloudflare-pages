@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
@@ -40,7 +40,7 @@ jobs:
             /*
             !/repos/
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/setup-pnpm
+      - uses: $/.github/actions/setup-pnpm
       # Fails if an operation no longer validates against schema/github/ (e.g. the
       # weekly schema PR removed a field), or the committed output is stale.
       - name: Regenerate GraphQL types
@@ -60,7 +60,7 @@ jobs:
         id: diff
 
       # If index.js was different than expected, upload the expected version as an artifact
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: ${{ failure() && steps.diff.conclusion == 'failure' }}
         with:
           name: dist

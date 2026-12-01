@@ -25,7 +25,7 @@
   // in .claude/settings.json, but an external plugin is only fetched by an
   // explicit install; idempotent on rebuilds.
   "postCreateCommand": {
-    "post-create": "devcontainer-post-create && mise exec -- pnpm i && mise exec -- prek install && claude plugin marketplace add ./.claude/marketplace && claude plugin install ponytail@cloudflare-pages-action --scope project"
+    "post-create": "devcontainer-post-create && mise exec -- pnpm i && mise exec -- prek install && claude plugin marketplace add ./.claude/marketplace && claude plugin install ponytail@cloudflare-pages-action --scope project && gh extension install github/gh-actions-lock --pin v0.5.1"
   },
   "mounts": [
     "source=devcontainer-claude,target=/home/vscode/.claude,type=volume",

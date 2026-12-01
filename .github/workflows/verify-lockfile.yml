@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: verify lockfile
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  verify-lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/repos/
+          sparse-checkout-cone-mode: false
+      - uses: github/gh-actions-lock@verify/v0.5.1 # match .devcontainer/devcontainer.json

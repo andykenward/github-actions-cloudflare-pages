@@ -26,7 +26,7 @@ jobs:
       # Lint SARIF upload to code scanning
       security-events: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
@@ -35,7 +35,7 @@ jobs:
             /*
             !/repos/
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/setup-pnpm
+      - uses: $/.github/actions/setup-pnpm
       - name: Lint
         id: lint
         # Code scanning annotates every finding; --format=github stops at 10 per step
@@ -43,7 +43,7 @@ jobs:
       - name: Upload lint results
         # A fork PR's token can't upload, so it gets only the failing step
         if: ${{ !cancelled() && steps.lint.outcome != 'skipped' && !github.event.pull_request.head.repo.fork }}
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 #v4.39.1
+        uses: github/codeql-action/upload-sarif@v4.39.1
         with:
           sarif_file: oxlint.sarif
           category: oxlint
@@ -55,7 +55,7 @@ jobs:
       - name: Coverage report
         # Also report when tests fail (`reportOnFailure` in vitest.config.ts)
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 #v2.13.2
+        uses: davelosert/vitest-coverage-report-action@v2.13.2
         with:
           json-summary-path: .cache/coverage/coverage-summary.json
           json-final-path: .cache/coverage/coverage-final.json
