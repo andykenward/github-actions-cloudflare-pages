@@ -27,11 +27,11 @@ jobs:
       id-token: write
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-pnpm
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 #v3.3.0
+      - uses: $/.github/actions/setup-pnpm
+      - uses: actions/create-github-app-token@v3.3.0
         id: app-token
         with:
           client-id: ${{ vars.APP_CLIENT_ID }}
@@ -40,7 +40,7 @@ jobs:
           permission-pull-requests: write # create/update the Version Packages PR
       - name: Create Release Pull Request
         id: changesets
-        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 #v2.1.2
+        uses: changesets/action@v2.1.2
         with:
           publish-script: pnpm release
           github-token: ${{ steps.app-token.outputs.token }}
