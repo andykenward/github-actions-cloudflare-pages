@@ -71,7 +71,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "effect": "workspace:^",
-    "tar": "^7.5.22",
+    "tar": "^8.0.2",
     "testcontainers": "^12.2.1",
     "tinybench": "^6.2.3"
   },
