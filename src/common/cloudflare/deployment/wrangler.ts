@@ -143,20 +143,20 @@ const wranglerPagesDeployArguments = ({
   'pages',
   'deploy',
   directory,
-  '--project-name',
-  projectName,
-  '--branch',
-  branch,
+  // `=` binds each value, so one starting with `-` can't read as a flag.
+  `--project-name=${projectName}`,
+  `--branch=${branch}`,
   '--commit-dirty=true',
-  '--commit-hash',
-  commitHash
+  `--commit-hash=${commitHash}`
 ]
 
 /**
  * The child's environment. The credentials are scoped to the wrangler child
  * process rather than assigned onto the global `process.env`, which left the
  * Cloudflare API token in plaintext in this process for everything downstream
- * to read.
+ * to read. `npx` installs wrangler in this same environment, so lifecycle
+ * scripts are off: a compromised dependency's `postinstall` would otherwise
+ * run with the token.
  */
 const wranglerPagesDeployEnvironment = (
   apiToken: Redacted.Redacted<string>,
@@ -166,7 +166,8 @@ const wranglerPagesDeployEnvironment = (
   ...process.env,
   [CLOUDFLARE_API_TOKEN]: secret(apiToken),
   [CLOUDFLARE_ACCOUNT_ID]: accountId,
-  [WRANGLER_OUTPUT_FILE_PATH]: outputFile
+  [WRANGLER_OUTPUT_FILE_PATH]: outputFile,
+  npm_config_ignore_scripts: 'true'
 })
 
 /**
