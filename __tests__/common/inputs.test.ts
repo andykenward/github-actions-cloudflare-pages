@@ -99,13 +99,39 @@ describe('wranglerVersionConfig', () => {
 
   const wranglerVersion = readInputs(wranglerVersionConfig)
 
-  it.effect('returns the input', () =>
+  it.effect.each([
+    {value: '4.0.0', expected: '4.0.0'},
+    {value: ' 3.114.1 ', expected: '3.114.1'},
+    {value: '0.0.0-e2b4c6a', expected: '0.0.0-e2b4c6a'}
+  ])('returns the exact version $value', ({value, expected}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
-      stubInputEnv(INPUT_KEY_WRANGLER_VERSION)
+      stubInputEnv(INPUT_KEY_WRANGLER_VERSION, value)
 
-      expect(yield* wranglerVersion).toBe('mock-wrangler-version')
+      expect(yield* wranglerVersion).toBe(expected)
+    })
+  )
+
+  // Each would make `npx` run an unreviewed release or another package.
+  it.effect.each([
+    {value: 'latest'},
+    {value: '^4'},
+    {value: '4.x'},
+    {value: 'npm:malicious@1.0.0'},
+    {value: 'github:attacker/wrangler'},
+    {value: 'https://example.com/wrangler.tgz'},
+    {value: 'file:../wrangler'},
+    {value: '4.0.0 || npm:malicious'}
+  ])('fails for $value', ({value}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      stubInputEnv(INPUT_KEY_WRANGLER_VERSION, value)
+
+      expect(errorMessage(yield* Effect.flip(wranglerVersion))).toBe(
+        `Input 'wrangler-version' is invalid: Expected an exact version such as ${packageJson.devDependencies.wrangler}, got ${value}`
+      )
     })
   )
 

@@ -31,7 +31,7 @@ inputs:
     description: 'Directory to run Wrangler from, e.g. where your functions folder lives. Defaults to the job working directory.'
     required: false
   wrangler-version:
-    description: 'Wrangler version to run with npx. Defaults to the version this release of the action pins.'
+    description: 'Exact Wrangler version to run with npx, such as 4.160.0 (no tags or ranges). Defaults to the version this release of the action pins.'
     required: false
   branch:
     description: 'Branch name for the Cloudflare Pages deployment, which decides production or preview. Defaults to the branch from the GitHub context.'

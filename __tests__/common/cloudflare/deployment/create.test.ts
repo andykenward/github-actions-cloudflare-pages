@@ -166,18 +166,16 @@ describe('createCloudflareDeployment', () => {
             'pages',
             'deploy',
             'mock-directory',
-            '--project-name',
-            'mock-cloudflare-project-name',
-            '--branch',
-            'mock-github-head-ref',
+            '--project-name=mock-cloudflare-project-name',
+            '--branch=mock-github-head-ref',
             '--commit-dirty=true',
-            '--commit-hash',
-            'ffac537e6cbbf934b08745a378932722df287a53'
+            '--commit-hash=ffac537e6cbbf934b08745a378932722df287a53'
           ],
           {
             // oxlint-disable-next-line typescript/no-unsafe-assignment
             env: expect.objectContaining({
               CLOUDFLARE_ACCOUNT_ID: 'mock-cloudflare-account-id',
+              npm_config_ignore_scripts: 'true',
               CLOUDFLARE_API_TOKEN: 'mock-cloudflare-api-token'
             }),
             cwd: 'mock-working-directory',
@@ -292,18 +290,16 @@ describe('createCloudflareDeployment', () => {
             'pages',
             'deploy',
             'mock-directory',
-            '--project-name',
-            'mock-cloudflare-project-name',
-            '--branch',
-            'pr-123',
+            '--project-name=mock-cloudflare-project-name',
+            '--branch=pr-123',
             '--commit-dirty=true',
-            '--commit-hash',
-            'ffac537e6cbbf934b08745a378932722df287a53'
+            '--commit-hash=ffac537e6cbbf934b08745a378932722df287a53'
           ],
           {
             // oxlint-disable-next-line typescript/no-unsafe-assignment
             env: expect.objectContaining({
               CLOUDFLARE_ACCOUNT_ID: 'mock-cloudflare-account-id',
+              npm_config_ignore_scripts: 'true',
               CLOUDFLARE_API_TOKEN: 'mock-cloudflare-api-token'
             }),
             cwd: '',
