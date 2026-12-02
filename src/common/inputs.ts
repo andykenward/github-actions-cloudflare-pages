@@ -4,8 +4,9 @@ import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
+import * as Schema from 'effect/Schema'
 
-import {input, optionalInput, readInputs} from '@/common/config/provider.js'
+import {input, readInputs} from '@/common/config/provider.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
   INPUT_KEY_CLOUDFLARE_API_TOKEN,
@@ -26,13 +27,34 @@ export const cloudflareProjectNameConfig = input(
   INPUT_KEY_CLOUDFLARE_PROJECT_NAME
 )
 
+/** `MAJOR.MINOR.PATCH`, with an optional pre-release suffix. */
+const WRANGLER_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?$/
+
+/**
+ * An exact version, or blank. A tag or range (`latest`, `^4`) would run an
+ * unreviewed release, and any other npm spec (`npm:other`, `github:…`, a URL)
+ * a different package — either with the Cloudflare token in its environment.
+ */
+const WranglerVersion = Schema.Trim.check(
+  Schema.makeFilter(
+    (version: string) =>
+      version === '' ||
+      WRANGLER_VERSION_PATTERN.test(version) ||
+      `Expected an exact version such as ${WRANGLER_VERSION_DEFAULT}, got ${version}`
+  )
+)
+
 /**
  * Wrangler version the deploy action installs; a blank input gets the default
  * too. Declared here, next to the default `bin/sync-versions.ts` maintains.
  */
-export const wranglerVersionConfig = optionalInput(
+export const wranglerVersionConfig = Config.schema(
+  WranglerVersion,
   INPUT_KEY_WRANGLER_VERSION
-).pipe(Config.map(version => version ?? WRANGLER_VERSION_DEFAULT))
+).pipe(
+  Config.withDefault(''),
+  Config.map(version => version || WRANGLER_VERSION_DEFAULT)
+)
 
 const commonConfig = Config.all({
   /** Cloudflare API token */
