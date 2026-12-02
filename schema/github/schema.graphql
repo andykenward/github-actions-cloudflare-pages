@@ -7679,14 +7679,14 @@ The effort level for a Copilot code review. For more information, see [Review ef
 """
 enum CopilotCodeReviewEffort {
   """
+  Copilot picks the effort for each pull request.
+  """
+  ADAPTIVE
+
+  """
   Balanced effort and depth.
   """
   BALANCED
-
-  """
-  Copilot picks the effort for each pull request.
-  """
-  DYNAMIC
 
   """
   Lower effort, faster review.
@@ -7704,14 +7704,14 @@ A Copilot code review effort level. For more information, see [Review effort lev
 """
 enum CopilotCodeReviewEffortLevel {
   """
+  Copilot picks the effort for each pull request.
+  """
+  ADAPTIVE
+
+  """
   Balanced effort and depth.
   """
   BALANCED
-
-  """
-  Copilot picks the effort for each pull request.
-  """
-  DYNAMIC
 
   """
   Lower effort, faster review.
@@ -7819,6 +7819,26 @@ enum CopilotCodeReviewRunnerType {
   Standard GitHub-hosted runners.
   """
   STANDARD
+}
+
+"""
+The severity Copilot code review assigned to a review comment.
+"""
+enum CopilotCodeReviewSeverity {
+  """
+  High severity.
+  """
+  HIGH
+
+  """
+  Low severity.
+  """
+  LOW
+
+  """
+  Medium severity.
+  """
+  MEDIUM
 }
 
 """
@@ -8826,7 +8846,8 @@ input CreateIssueInput {
   The Node ID of the planning status the issue starts in. It must be an open one
   listed in the owner's planningStatuses. If you don't have permission to set
   the status, it's ignored and the issue starts in Backlog. Issue statuses are
-  in preview and only available to accounts enrolled in the preview.
+  in public preview and subject to change. They're rolling out gradually, so
+  they might not be available in your repositories yet.
   """
   statusId: ID
 
@@ -20871,8 +20892,9 @@ type Issue implements Assignable & Closable & Comment & Deletable & Labelable & 
 
   """
   The status of this issue, or null when it has none or issue statuses aren't
-  available in the repository. Issue statuses are in preview and only available
-  to accounts enrolled in the preview.
+  available in the repository. Issue statuses are in public preview and subject
+  to change. They're rolling out gradually, so they might not be available in
+  your repositories yet.
   """
   status: PlanningStatus
 
@@ -21152,8 +21174,9 @@ type Issue implements Assignable & Closable & Comment & Deletable & Labelable & 
   viewerCanSetMilestone: Boolean!
 
   """
-  Whether the viewer can set this issue's status. Issue statuses are in preview
-  and only available to accounts enrolled in the preview.
+  Whether the viewer can set this issue's status. Issue statuses are in public
+  preview and subject to change. They're rolling out gradually, so they might
+  not be available in your repositories yet.
   """
   viewerCanSetStatus: Boolean!
 
@@ -29003,7 +29026,8 @@ type Mutation {
 
   """
   Sets the status of an issue, closing or reopening it when the status calls for
-  it. Issue statuses are in preview and only available to accounts enrolled in the preview.
+  it. Issue statuses are in public preview and subject to change. They're
+  rolling out gradually, so they might not be available in your repositories yet.
   """
   setIssueStatus(
     """
@@ -34383,8 +34407,9 @@ type Organization implements Actor & MemberStatusable & Node & PackageOwner & Pr
   """
   The planning statuses issues in the organization's repositories can be in, or
   null when issue statuses aren't available. Planning statuses are returned in
-  display order. Issue statuses are in preview and only available to accounts
-  enrolled in the preview.
+  display order. Issue statuses are in public preview and subject to change.
+  They're rolling out gradually, so they might not be available in your
+  repositories yet.
   """
   planningStatuses(
     """
@@ -35444,14 +35469,14 @@ information, see [Review effort level](https://docs.github.com/en/copilot/concep
 """
 enum OrganizationCopilotCodeReviewEffortSetting {
   """
+  Copilot picks the effort for each pull request.
+  """
+  ADAPTIVE
+
+  """
   Balanced effort and depth.
   """
   BALANCED
-
-  """
-  Copilot picks the effort for each pull request.
-  """
-  DYNAMIC
 
   """
   Clear the organization's value so repositories inherit the default.
@@ -37865,7 +37890,9 @@ enum PinnedIssueFieldOrderField {
 }
 
 """
-A planning status an issue can be in. Issue statuses are in preview and only available to accounts enrolled in the preview.
+A planning status an issue can be in. Issue statuses are in public preview and
+subject to change. They're rolling out gradually, so they might not be available
+in your repositories yet.
 """
 type PlanningStatus implements Node {
   """
@@ -37886,13 +37913,13 @@ type PlanningStatus implements Node {
 
 """
 The category of a planning status, which decides whether the issue is open or
-closed. Issue statuses are in preview and only available to accounts enrolled in the preview.
+closed. Issue statuses are in public preview and subject to change. They're
+rolling out gradually, so they might not be available in your repositories yet.
 """
 type PlanningStatusCategory {
   """
-  A stable identifier for the category, such as `new`, `backlog`, `planned`,
-  `started`, `completed`, `not_planned` or `duplicate`. Clients should expect
-  new keys to be added.
+  A stable identifier for the category, such as `backlog`, `planned`, `started`,
+  `completed`, `not_planned` or `duplicate`. Clients should expect new keys to be added.
   """
   key: String!
 
@@ -44473,6 +44500,11 @@ type PullRequestReviewComment implements Comment & Deletable & Minimizable & Nod
   commit: Commit
 
   """
+  The Copilot code review severity of this comment, or null if unavailable.
+  """
+  copilotCodeReviewSeverity: CopilotCodeReviewSeverity
+
+  """
   Sources reported as contributing to this comment; may be incomplete.
   """
   copilotCodeReviewSources: [CopilotCodeReviewSource!]!
@@ -45039,6 +45071,11 @@ type PullRequestReviewThread implements Node {
   Identifies the repository associated with this thread.
   """
   repository: Repository!
+
+  """
+  The reason this thread was resolved, if one was recorded. Currently only Copilot code review threads record a reason.
+  """
+  resolutionReason: PullRequestReviewThreadResolutionReason
 
   """
   The user who resolved this thread
@@ -52627,8 +52664,9 @@ type Repository implements Node & PackageOwner & ProjectOwner & ProjectV2Recent 
   """
   The planning statuses issues in this repository can be in, or null when issue
   statuses aren't available for this repository or viewer. Planning statuses are
-  returned in display order. Issue statuses are in preview and only available to
-  accounts enrolled in the preview.
+  returned in display order. Issue statuses are in public preview and subject to
+  change. They're rolling out gradually, so they might not be available in your
+  repositories yet.
   """
   planningStatuses(
     """
@@ -53658,14 +53696,14 @@ see [Review effort level](https://docs.github.com/en/copilot/concepts/agent-capa
 """
 enum RepositoryCopilotCodeReviewEffortSetting {
   """
+  Copilot picks the effort for each pull request.
+  """
+  ADAPTIVE
+
+  """
   Balanced effort and depth.
   """
   BALANCED
-
-  """
-  Copilot picks the effort for each pull request.
-  """
-  DYNAMIC
 
   """
   Clear the repository's value so it inherits the effort from its organization, enterprise, or GitHub's default.
@@ -53691,6 +53729,11 @@ type RepositoryCopilotCodeReviewSettings {
   The review efforts that can currently be set for this repository, in display order.
   """
   availableReviewEfforts: [CopilotCodeReviewEffortLevel!]!
+
+  """
+  Whether reviews can use public repository search.
+  """
+  crossRepoContextEnabled: Boolean!
 
   """
   Whether reviews use the repository's custom instructions.
@@ -55260,6 +55303,11 @@ enum RepositoryRuleType {
   Tag name pattern
   """
   TAG_NAME_PATTERN
+
+  """
+  The rule type is unavailable in the current schema. This value cannot be used to create or update a rule.
+  """
+  UNKNOWN
 
   """
   Only allow users with bypass permission to update matching refs.
@@ -67116,7 +67164,8 @@ input UpdateIssueInput {
   planning status closes the issue, `stateInput.rationale` is used as the close
   rationale, and a Duplicate planning status takes the issue it duplicates from
   `stateInput.duplicateIssueId`. The issue's status can't be cleared. Issue
-  statuses are in preview and only available to accounts enrolled in the preview.
+  statuses are in public preview and subject to change. They're rolling out
+  gradually, so they might not be available in your repositories yet.
   """
   statusId: ID
 
@@ -68388,6 +68437,12 @@ input UpdateRepositoryCopilotCodeReviewSettingsInput {
   A unique identifier for the client performing the mutation.
   """
   clientMutationId: String
+
+  """
+  Whether reviews can use public repository search. Can only be set when the
+  public repository search setting is available for the repository.
+  """
+  crossRepoContextEnabled: Boolean
 
   """
   Whether reviews use the repository's custom instructions.
@@ -69805,8 +69860,9 @@ type User implements Actor & Agentic & Node & PackageOwner & ProfileOwner & Proj
   """
   The planning statuses issues in the user's repositories can be in, or null
   when issue statuses aren't available. Planning statuses are returned in
-  display order. Issue statuses are in preview and only available to accounts
-  enrolled in the preview.
+  display order. Issue statuses are in public preview and subject to change.
+  They're rolling out gradually, so they might not be available in your
+  repositories yet.
   """
   planningStatuses(
     """
