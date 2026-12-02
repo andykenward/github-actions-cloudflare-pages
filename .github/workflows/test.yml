@@ -43,7 +43,7 @@ jobs:
       - name: Upload lint results
         # A fork PR's token can't upload, so it gets only the failing step
         if: ${{ !cancelled() && steps.lint.outcome != 'skipped' && !github.event.pull_request.head.repo.fork }}
-        uses: github/codeql-action/upload-sarif@v4.39.1
+        uses: github/codeql-action/upload-sarif@v4.39.5
         with:
           sarif_file: oxlint.sarif
           category: oxlint
