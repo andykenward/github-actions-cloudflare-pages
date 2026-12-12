@@ -36,26 +36,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The action switches the checkout above to the PR branch, fork PRs
-      # included, before it installs plugins. Plugins must come from main, or a
-      # PR could point the marketplace at its own code and run it here.
-      - name: Checkout the plugin marketplace from main
-        uses: actions/checkout@v7.0.1
-        with:
-          ref: main
-          path: trusted
-          sparse-checkout: .claude/marketplace
-          persist-credentials: false
-
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1.0.290
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The marketplace manifest pins the plugin's commit sha; a git URL
-          # here would install the marketplace's default branch unpinned.
-          plugin_marketplaces: ./trusted/.claude/marketplace
-          plugins: ponytail@cloudflare-pages-action
 
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |

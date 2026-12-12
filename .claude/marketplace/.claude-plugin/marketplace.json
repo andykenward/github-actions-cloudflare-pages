@@ -8,16 +8,6 @@
       "name": "typescript-7-lsp",
       "source": "./typescript-7-lsp",
       "description": "TypeScript 7 (typescript-go) language server from the project's node_modules"
-    },
-    {
-      "name": "ponytail",
-      "source": {
-        "source": "github",
-        "repo": "DietrichGebert/ponytail",
-        "ref": "v5.3.3",
-        "sha": "7801d061243d7b753bad0e0b3c057cd250b11755"
-      },
-      "description": "Lazy senior dev mode"
     }
   ]
 }
