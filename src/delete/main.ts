@@ -34,7 +34,7 @@ const DELETE_COUNT_MAX = 500
 
 const HEADING = 'andykenward/github-actions-cloudflare-pages'
 
-/** See the note on `DeployError` in `src/deploy/main.ts`. */
+/** See the note on `DeployError` in `src/common/deploy.ts`. */
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeleteError extends Schema.TaggedError<
   DeleteError,

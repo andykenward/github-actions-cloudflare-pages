@@ -602,7 +602,7 @@ describe('addComment', () => {
 
   describe('eventName: other', () => {
     // `push` is supported but has no pull request; `issues` stands in for the
-    // events `main.ts` rejects before the comment is resolved.
+    // events `runDeploy` rejects before the comment is resolved.
     it.effect.each([
       {eventName: 'push' as const},
       {eventName: 'issues' as const}
