@@ -1,6 +1,12 @@
 {
   "version": 2,
   "skills": {
+    "claude-md-improver": {
+      "source": "anthropics/claude-plugins-official",
+      "sourceType": "github",
+      "skillPath": "plugins/claude-md-management/skills/claude-md-improver/SKILL.md",
+      "computedHash": "d6067bb87758243b6817ae021a0b72e409db8919cec22a4cdfc053cd5b269622"
+    },
     "gh": {
       "source": "cli/cli",
       "sourceType": "github",
