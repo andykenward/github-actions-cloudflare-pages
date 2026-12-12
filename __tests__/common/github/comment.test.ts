@@ -115,6 +115,34 @@ describe('addComment', () => {
       }).pipe(Effect.provide(CommonLayer))
     )
 
+    it.effect.each([
+      {output: 'before\n```\n@everyone', fence: '````'},
+      {output: 'before\n`````\nafter ```', fence: '``````'},
+      {output: 'run `npx wrangler`', fence: '```'}
+    ])(
+      'fences the Wrangler output with $fence so it cannot close the block',
+      ({output, fence}) =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          // The interceptor matches the request body, so it pins the fence.
+          mockApi.interceptGithub(
+            {
+              query: AddPullRequestCommentDocument,
+              variables: {
+                input: {
+                  subjectId: 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3',
+                  body: `## Cloudflare Pages Deployment\n**Event Name:** pull_request\n**Environment:** production\n**Project:** cloudflare-pages-action\n**Built with commit:** ffac537e6cbbf934b08745a378932722df287a53\n**Preview URL:** https://206e215c.cloudflare-pages-action-a5z.pages.dev\n**Branch Preview URL:** https://unknown-branch.cloudflare-pages-action-a5z.pages.dev\n\n### Wrangler Output\n${fence}\n${output}\n${fence}`
+                }
+              }
+            },
+            {data: {addComment: {commentEdge: {node: {id: '1'}}}}}
+          )
+
+          expect(yield* comment(mockData, output)).toBe('1')
+        }).pipe(Effect.provide(CommonLayer))
+    )
+
     it.effect('leaves the Wrangler Output section out when given none', () =>
       Effect.gen(function* () {
         expect.assertions(1)
