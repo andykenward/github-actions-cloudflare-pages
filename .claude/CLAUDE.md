@@ -8,7 +8,7 @@ Dual-mode GitHub Action for Cloudflare Pages: **deploy** runs `wrangler pages de
 2. **GraphQL lives in `.graphql` files.** After editing one, run `pnpm run codegen`, then update every test mock for it (`grep -rn XDocument __tests__/`).
 3. **Import with `@/` aliases and a `.js` extension** (`@/common/utils.js`), except `@/input-keys`; import JSON `with {type: 'json'}`. Keep `tsconfig.json` `paths` and `vitest.config.ts` `resolve.alias` identical, or `vi.mock()` silently fails.
 4. **Never hand-edit `__generated__/gql/`, `__generated__/cloudflare/`, `__generated__/types/` or `__generated__/payloads/`** — regenerate them (see Commands). `__generated__/responses/` is hand-maintained fixtures.
-5. **No `console.log`** — use `@actions/core` (`info`, `debug`, `warning`, `error`). Only entry points call `setFailed` (via `reportFailure`); a helper that calls it before failing duplicates the error annotation.
+5. **No `console.log` in `src/`** — use `@actions/core` (`info`, `debug`, `warning`, `error`). Only entry points call `setFailed` (via `reportFailure`); a helper that calls it before failing duplicates the error annotation.
 6. **Changed an exported function → update its tests.** Tests for `bin/` scripts go in `__tests__/scripts/` (vitest excludes `__tests__/bin/`).
 7. **Run scripts with `node`**, or `tsx` when they transitively import `__generated__/gql/` (its enums and `.js` imports break type-stripping).
 8. **`dist/` is committed and is what runs.** After changing bundled code, run `pnpm run build` and commit `dist/` — CI fails on any diff. On a rebase or stash pop, `dist/` always conflicts: take main's (`git checkout origin/main -- dist`), continue, then rebuild and amend — never hand-merge it.
@@ -37,7 +37,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
 ## Before you finish
 
-- Run `pnpm run all` before opening a PR — CI's `test.yml` only runs `lint`, `tsc:check` and `test:ci`, and `check-dist.yml` adds `gql` codegen drift, so knip, the events and Cloudflare codegen and format go unchecked.
+- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, format (`prek.yml`), `gql` codegen drift and `dist/`, but not knip or the events and Cloudflare codegen.
 - Added or changed `src/` code → check its uncovered lines with `pnpm run test:coverage --coverage.include=<file> --coverage.reporter=text` (see the testing rule).
 - User-visible change (input, output, behavior) → update `README.md` (deploy) or `delete/README.md` (delete).
 - `wrangler` version changed → follow [wrangler-upgrade.md](rules/wrangler-upgrade.md) and report what the new version allows.
@@ -56,7 +56,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 - Effect **v4** (`effect/Schema`, `effect/Config`, `effect/Result`) — never v3 APIs.
 - Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow its links.
 - Treat `repos/effect/` (the vendored Effect source) as the source of truth for idiomatic usage and APIs; prefer it over web search or recall.
-- `repos/effect/` can be a newer rc than the installed `effect`; confirm an API exists in `node_modules/effect/dist/*.d.ts` before using it, or pick one present in both.
+- `repos/effect/` can lag the installed `effect` until `pnpm run sync:effect` runs; if their versions differ, confirm an API in `node_modules/effect/dist/*.d.ts` before using it.
 
 ## Path-scoped rules
 
