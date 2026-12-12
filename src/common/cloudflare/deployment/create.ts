@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
+import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
@@ -128,6 +129,26 @@ const createCloudflareDeploymentSummary =
       ])
   }
 
+/** What the comment and the GitHub Deployment record of a Pages deployment. */
+export const pagesDeployment = (
+  deployment: PagesDeployment,
+  accountId: string
+): Deployment => {
+  const {id, url, environment, project_name: projectName} = deployment
+  const cloudflare = {id, accountId, projectName}
+  return {
+    product: 'Cloudflare Pages',
+    id,
+    url,
+    alias: getCloudflareDeploymentAlias(deployment),
+    environment,
+    nameLabel: 'Project',
+    name: projectName,
+    logUrl: getCloudflareLogEndpoint(cloudflare),
+    cloudflare
+  }
+}
+
 export const createCloudflareDeployment = Effect.fn(
   'createCloudflareDeployment'
 )(function* ({
@@ -195,5 +216,8 @@ export const createCloudflareDeployment = Effect.fn(
     })
   }
 
-  return {deployment, wranglerOutput: stdout}
+  return {
+    deployment: pagesDeployment(deployment, accountId),
+    wranglerOutput: stdout
+  }
 })

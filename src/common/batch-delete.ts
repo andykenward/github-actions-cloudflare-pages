@@ -14,6 +14,7 @@ import type {CloudflareApi} from './cloudflare/api/client.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
+import {getCloudflareLogEndpoint} from './cloudflare/api/endpoints.js'
 import {deleteCloudflareDeployment} from './cloudflare/deployment/delete.js'
 import {errorMessage} from './errors.js'
 import {formatGraphqlErrors, GitHubApi} from './github/api/client.js'
@@ -83,7 +84,7 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
         deploymentId: deployment.node_id,
         environment: deployment.environment,
         url,
-        cloudflare,
+        logUrl: getCloudflareLogEndpoint(cloudflare),
         state: DeploymentStatusState.Inactive
       }),
       deployment: {id: deployment.node_id}

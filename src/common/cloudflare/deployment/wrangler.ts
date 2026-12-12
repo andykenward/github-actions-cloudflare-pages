@@ -44,7 +44,7 @@ const WRANGLER_TIMEOUT_MINUTES = 30
  */
 const WRANGLER_OUTPUT_SIZE_MAX = 67_108_864
 
-/** How long `wrangler pages deploy` may run before the step fails. */
+/** How long a wrangler command may run before the step fails. */
 export const WranglerTimeout = Context.Reference<Duration.Duration>(
   'github-actions-cloudflare-pages/common/cloudflare/deployment/wrangler/WranglerTimeout',
   {defaultValue: () => Duration.minutes(WRANGLER_TIMEOUT_MINUTES)}
@@ -144,31 +144,6 @@ const outputDirectory = Effect.acquireRelease(
 const isNoEntry = (cause: unknown): boolean =>
   Predicate.hasProperty(cause, 'code') && cause.code === 'ENOENT'
 
-/** The `npx` arguments for `wrangler pages deploy`. */
-const wranglerPagesDeployArguments = ({
-  wranglerVersion,
-  directory,
-  projectName,
-  branch,
-  commitHash
-}: {
-  wranglerVersion: string
-  directory: string
-  projectName: string
-  branch: string
-  commitHash: string
-}): ReadonlyArray<string> => [
-  `wrangler@${wranglerVersion}`,
-  'pages',
-  'deploy',
-  directory,
-  // `=` binds each value, so one starting with `-` can't read as a flag.
-  `--project-name=${projectName}`,
-  `--branch=${branch}`,
-  '--commit-dirty=true',
-  `--commit-hash=${commitHash}`
-]
-
 /**
  * The child's environment. The credentials are scoped to the wrangler child
  * process rather than assigned onto the global `process.env`, which left the
@@ -177,7 +152,7 @@ const wranglerPagesDeployArguments = ({
  * scripts are off: a compromised dependency's `postinstall` would otherwise
  * run with the token.
  */
-const wranglerPagesDeployEnvironment = (
+const runWranglerEnvironment = (
   apiToken: Redacted.Redacted<string>,
   accountId: string,
   outputFile: string
@@ -189,81 +164,53 @@ const wranglerPagesDeployEnvironment = (
   npm_config_ignore_scripts: 'true'
 })
 
-/**
- * The deployment id from wrangler's output file, or `undefined` when wrangler
- * wrote none (a version too old to write the file).
- */
-const wranglerPagesDeployOutput = Effect.fn('wranglerPagesDeployOutput')(
-  function* (outputFile: string) {
-    // A missing file is the one tolerated failure: an old wrangler writes
-    // none. Anything else (unreadable, a directory) is reported.
-    const output = yield* Effect.tryPromise({
-      try: () => readFile(outputFile, 'utf8'),
-      catch: WranglerError.from
-    }).pipe(
-      Effect.catch(error =>
-        isNoEntry(error.cause) ? Effect.succeed('') : Effect.fail(error)
-      )
+/** The contents of wrangler's output file; empty when it wrote none. */
+const runWranglerOutput = (
+  outputFile: string
+): Effect.Effect<string, WranglerError> =>
+  // A missing file is the one tolerated failure: an old wrangler writes
+  // none. Anything else (unreadable, a directory) is reported.
+  Effect.tryPromise({
+    try: () => readFile(outputFile, 'utf8'),
+    catch: WranglerError.from
+  }).pipe(
+    Effect.catch(error =>
+      isNoEntry(error.cause) ? Effect.succeed('') : Effect.fail(error)
     )
+  )
 
-    const deploymentId = deploymentIdFrom(output)
-
-    if (deploymentId === undefined) {
-      debug(
-        `${PREFIX} wrangler reported no deployment id; finding the deployment by commit hash`
-      )
-    }
-
-    return deploymentId
-  }
-)
-
-/**
- * Runs `wrangler pages deploy`, returning its stdout and the id of the
- * deployment it created. The id comes from wrangler's output file; it is
- * `undefined` when there is none — a `wrangler-version` too old to write it.
- */
-export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
-  wranglerVersion,
-  apiToken,
-  accountId,
-  projectName,
-  directory,
-  branch,
-  commitHash,
-  workingDirectory
-}: {
+/** What every wrangler command needs, whatever it deploys. */
+type WranglerOptions = {
   wranglerVersion: string
   apiToken: Redacted.Redacted<string>
   accountId: string
-  projectName: string
-  directory: string
-  branch: string
-  commitHash: string
   workingDirectory: string
-}) {
+}
+
+/**
+ * Runs a wrangler command with `npx`, returning its stdout and the contents
+ * of its output file: one JSON object per line, empty when it wrote none.
+ */
+const runWrangler = Effect.fn('runWrangler')(function* (
+  commandArguments: ReadonlyArray<string>,
+  {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions
+) {
   assert.ok(wranglerVersion.length > 0)
-  assert.ok(commitHash.length > 0)
+  assert.ok(commandArguments.length > 0)
 
   const outputFile = path.join(yield* outputDirectory, 'output.jsonl')
   // The child resolves the path from its own `cwd`, so it must be absolute.
   assert.ok(path.isAbsolute(outputFile))
   const wranglerTimeout = yield* WranglerTimeout
 
-  // Not wrangler's `unstable_pages.deploy`: at 8 MB+ it can't be tree-shaken.
+  // Not wrangler's programmatic API: at 8 MB+ it can't be tree-shaken.
   const {stdout, stderr} = yield* Effect.tryPromise({
     try: signal =>
       execFileAsync(
         'npx',
-        wranglerPagesDeployArguments({
-          wranglerVersion,
-          directory,
-          projectName,
-          branch,
-          commitHash
-        }),
+        [`wrangler@${wranglerVersion}`, ...commandArguments],
         {
-          env: wranglerPagesDeployEnvironment(apiToken, accountId, outputFile),
+          env: runWranglerEnvironment(apiToken, accountId, outputFile),
           cwd: workingDirectory,
           maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
           /** Interrupting the deploy (e.g. a failed check) kills wrangler. */
@@ -289,7 +236,50 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
     logVerbatim(stderr)
   }
 
-  const deploymentId = yield* wranglerPagesDeployOutput(outputFile)
+  const output = yield* runWranglerOutput(outputFile)
+
+  return {stdout, output}
+}, Effect.scoped)
+
+/**
+ * Runs `wrangler pages deploy`, returning its stdout and the id of the
+ * deployment it created. The id comes from wrangler's output file; it is
+ * `undefined` when there is none — a `wrangler-version` too old to write it.
+ */
+export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
+  projectName,
+  directory,
+  branch,
+  commitHash,
+  ...options
+}: WranglerOptions & {
+  projectName: string
+  directory: string
+  branch: string
+  commitHash: string
+}) {
+  assert.ok(commitHash.length > 0)
+
+  const {stdout, output} = yield* runWrangler(
+    [
+      'pages',
+      'deploy',
+      directory,
+      // `=` binds each value, so one starting with `-` can't read as a flag.
+      `--project-name=${projectName}`,
+      `--branch=${branch}`,
+      '--commit-dirty=true',
+      `--commit-hash=${commitHash}`
+    ],
+    options
+  )
+
+  const deploymentId = deploymentIdFrom(output)
+  if (deploymentId === undefined) {
+    debug(
+      `${PREFIX} wrangler reported no deployment id; finding the deployment by commit hash`
+    )
+  }
 
   return {stdout, deploymentId}
-}, Effect.scoped)
+})

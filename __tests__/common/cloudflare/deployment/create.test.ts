@@ -186,7 +186,23 @@ describe('createCloudflareDeployment', () => {
         )
 
         expect(wranglerOutput).toMatchInlineSnapshot(`"success"`)
-        expect(deployment).toStrictEqual(RESPONSE_DEPLOYMENTS.result[0])
+        expect(deployment).toStrictEqual({
+          product: 'Cloudflare Pages',
+          id: MOCK_DEPLOYMENT_ID,
+          url: 'https://206e215c.cloudflare-pages-action-a5z.pages.dev',
+          alias:
+            RESPONSE_DEPLOYMENTS.result[0]?.aliases?.[0] ??
+            RESPONSE_DEPLOYMENTS.result[0]?.url,
+          environment: RESPONSE_DEPLOYMENTS.result[0]?.environment,
+          nameLabel: 'Project',
+          name: 'cloudflare-pages-action',
+          logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/cloudflare-pages-action/${MOCK_DEPLOYMENT_ID}`,
+          cloudflare: {
+            id: MOCK_DEPLOYMENT_ID,
+            accountId: 'mock-cloudflare-account-id',
+            projectName: 'cloudflare-pages-action'
+          }
+        })
         expect(info).toHaveBeenCalledWith('success')
 
         expect(setOutput).toHaveBeenCalledTimes(5)

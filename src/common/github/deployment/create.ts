@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {PagesDeployment} from '@/common/cloudflare/types.js'
+import type {Deployment} from '@/common/deployment.js'
 
 import {
   CreateGitHubDeploymentDocument,
@@ -32,13 +32,11 @@ const encodePayload = Schema.encodeSync(Schema.fromJsonString(PayloadV2))
 
 export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
   function* ({
-    cloudflareDeployment: {id, url, project_name: projectName},
-    cloudflareAccountId: accountId,
+    deployment: {product, id, url, logUrl, cloudflare},
     commentId,
     environment: {name, refId}
   }: {
-    cloudflareDeployment: PagesDeployment
-    cloudflareAccountId: string
+    deployment: Deployment
     commentId: string | undefined
     environment: Environment
   }) {
@@ -49,27 +47,25 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
     const {repo} = yield* GitHubContext
     const github = yield* GitHubApi
 
-    const cloudflare = {id, projectName, accountId}
-
     /**
      * Create GitHub Deployment. `autoMerge` and `requiredContexts` are off:
      * the deployment records what Cloudflare already deployed.
      */
-    const deployment = yield* github.request({
+    const created = yield* github.request({
       query: CreateGitHubDeploymentDocument,
       variables: {
         input: {
           repositoryId: repo.node_id,
           refId,
           environment: name,
-          description: `Cloudflare Pages Deployment: ${id}`,
+          description: `${product} Deployment: ${id}`,
           payload: encodePayload({url, commentId, cloudflare}),
           autoMerge: false,
           requiredContexts: []
         }
       }
     })
-    const gitHubDeploymentId = deployment.data?.createDeployment?.deployment?.id
+    const gitHubDeploymentId = created.data?.createDeployment?.deployment?.id
 
     if (!gitHubDeploymentId) {
       return yield* new GitHubDeploymentError({
@@ -84,7 +80,7 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
           deploymentId: gitHubDeploymentId,
           environment: name,
           url,
-          cloudflare,
+          logUrl,
           state: DeploymentStatusState.Success
         })
       }
