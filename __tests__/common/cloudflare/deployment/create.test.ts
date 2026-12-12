@@ -179,6 +179,7 @@ describe('createCloudflareDeployment', () => {
               CLOUDFLARE_API_TOKEN: 'mock-cloudflare-api-token'
             }),
             cwd: 'mock-working-directory',
+            maxBuffer: 64 * 1024 * 1024,
             // oxlint-disable-next-line typescript/no-unsafe-assignment
             signal: expect.any(AbortSignal)
           }
@@ -303,6 +304,7 @@ describe('createCloudflareDeployment', () => {
               CLOUDFLARE_API_TOKEN: 'mock-cloudflare-api-token'
             }),
             cwd: '',
+            maxBuffer: 64 * 1024 * 1024,
             // oxlint-disable-next-line typescript/no-unsafe-assignment
             signal: expect.any(AbortSignal)
           }

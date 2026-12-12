@@ -37,11 +37,23 @@ const PREFIX = `Wrangler:`
  */
 const WRANGLER_TIMEOUT_MINUTES = 30
 
+/**
+ * The most wrangler may write to stdout, and to stderr, before Node kills it.
+ * Node's default is 1 MiB, which a build with many warnings can pass; 64 MiB
+ * is far beyond any real output and still bounds this process's memory.
+ */
+const WRANGLER_OUTPUT_SIZE_MAX = 67_108_864
+
 /** How long `wrangler pages deploy` may run before the step fails. */
 export const WranglerTimeout = Context.Reference<Duration.Duration>(
   'github-actions-cloudflare-pages/common/cloudflare/deployment/wrangler/WranglerTimeout',
   {defaultValue: () => Duration.minutes(WRANGLER_TIMEOUT_MINUTES)}
 )
+
+/** Node killed the child because stdout or stderr passed `maxBuffer`. */
+const isOutputSizeExceeded = (cause: unknown): boolean =>
+  Predicate.hasProperty(cause, 'code') &&
+  cause.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class WranglerError extends Schema.TaggedError<
@@ -55,9 +67,16 @@ class WranglerError extends Schema.TaggedError<
    * Wrangler's own stderr is the message when there is one: a rejected
    * `execFile` carries it, and its `Error` message only prepends the command
    * line. A spawn failure has an empty stderr, so its `Error` message
-   * (e.g. `ENOENT`) is used instead.
+   * (e.g. `ENOENT`) is used instead. So it is when Node killed wrangler for
+   * writing too much: the cut-off stderr would hide why.
    */
   static readonly from = (cause: unknown): WranglerError => {
+    if (isOutputSizeExceeded(cause)) {
+      return new WranglerError({
+        message: `${PREFIX} stopped after writing more than ${WRANGLER_OUTPUT_SIZE_MAX} bytes of output`,
+        cause
+      })
+    }
     if (
       Predicate.hasProperty(cause, 'stderr') &&
       Predicate.isString(cause.stderr) &&
@@ -246,6 +265,7 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
         {
           env: wranglerPagesDeployEnvironment(apiToken, accountId, outputFile),
           cwd: workingDirectory,
+          maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
           /** Interrupting the deploy (e.g. a failed check) kills wrangler. */
           signal
         }

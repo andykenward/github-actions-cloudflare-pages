@@ -10,6 +10,9 @@ import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
+import type * as utils from '@/common/utils.js'
+import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
+
 import {
   deploymentIdFrom,
   wranglerPagesDeploy,
@@ -156,6 +159,38 @@ describe('wranglerPagesDeploy', () => {
     })
   })
 
+  it.live('accepts more output than the 1 MiB Node allows by default', () => {
+    vi.stubEnv('RUNNER_TEMP', runnerTemp)
+
+    return Effect.gen(function* () {
+      expect.assertions(2)
+
+      const {execFileAsync: execFileAsyncReal} = yield* Effect.promise(() =>
+        vi.importActual<typeof utils>('@/common/utils.js')
+      )
+      const size = 2 * 1024 * 1024
+      // A real child process, run with the options wrangler gets.
+      vi.mocked(execFileAsync).mockImplementationOnce(((
+        _file: string,
+        _args: ReadonlyArray<string>,
+        options: ExecFileOptions
+      ) =>
+        execFileAsyncReal(
+          process.execPath,
+          [
+            '-e',
+            `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
+          ],
+          {...options, cwd: runnerTemp}
+        )) as never)
+
+      const {stdout} = yield* wranglerPagesDeploy(DEPLOY_ARGS)
+
+      expect(stdout).toHaveLength(size)
+      expect(info).toHaveBeenCalledWith('x'.repeat(size))
+    })
+  })
+
   it.effect('fails when the output file cannot be read', () => {
     vi.stubEnv('RUNNER_TEMP', runnerTemp)
 
@@ -252,6 +287,16 @@ describe('wranglerPagesDeploy', () => {
       title: 'falls back to the Error message when stderr is empty',
       rejection: Object.assign(new Error('spawn npx ENOENT'), {stderr: ''}),
       message: 'spawn npx ENOENT'
+    },
+    {
+      // The stderr is cut off at the limit, so it can't say what went wrong.
+      title: 'says so when Node stopped wrangler for writing too much',
+      rejection: Object.assign(
+        new RangeError('stderr maxBuffer length exceeded'),
+        {code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stderr: '▲ [WARNING] …'}
+      ),
+      message:
+        'Wrangler: stopped after writing more than 67108864 bytes of output'
     },
     {
       title: 'names an unrecognised rejection',

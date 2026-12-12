@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import {info} from '@actions/core'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
@@ -161,6 +163,24 @@ export const pullRequestToComment = Effect.fn('pullRequestToComment')(
   }
 )
 
+/** The shortest fence Markdown accepts. */
+const FENCE_LENGTH_MIN = 3
+
+/**
+ * `text` in a Markdown code block. Only a fence at least as long as the
+ * opening one closes the block, so this one is longer than any run of
+ * backticks in `text`.
+ */
+const codeBlock = (text: string): string => {
+  let fenceLength = FENCE_LENGTH_MIN
+  for (const [run] of text.matchAll(/`+/g)) {
+    fenceLength = Math.max(fenceLength, run.length + 1)
+  }
+  const fence = '`'.repeat(fenceLength)
+  assert.ok(!text.includes(fence))
+  return `${fence}\n${text}\n${fence}`
+}
+
 /**
  * Posts the deployment comment on `pullRequestId`, when there is one.
  * `wranglerOutput` is appended in its own section; pass `undefined` to leave
@@ -191,7 +211,7 @@ export const addComment = Effect.fn('addComment')(function* (
     `**Branch Preview URL:** ${getCloudflareDeploymentAlias(deployment)}`,
     ...(wranglerOutput === undefined
       ? []
-      : ['', '### Wrangler Output', '```', wranglerOutput, '```'])
+      : ['', '### Wrangler Output', codeBlock(wranglerOutput)])
   ].join('\n')
 
   const comment = yield* github.request({
