@@ -7,6 +7,10 @@ rules:
   # release.yml checks out main at its own ref, never pull request code, and
   # pushes with an app token; the workflow_run hazard this audit targets does
   # not apply.
+  # claude.yml needs issue_comment for @claude mentions on pull requests; its
+  # job runs only for OWNER, MEMBER or COLLABORATOR authors, with a read-only
+  # token and persist-credentials: false.
   dangerous-triggers:
     ignore:
       - release.yml:5
+      - claude.yml:4

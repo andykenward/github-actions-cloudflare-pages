@@ -1,47 +1,60 @@
 {
-  "version": 2,
   "skills": {
+    "claude-md-improver": {
+      "commit": "c976f697a0dd0ea98e9836908c6954f490674239",
+      "computedHash": "d6067bb87758243b6817ae021a0b72e409db8919cec22a4cdfc053cd5b269622",
+      "skillPath": "plugins/claude-md-management/skills/claude-md-improver/SKILL.md",
+      "source": "anthropics/claude-plugins-official",
+      "sourceType": "github"
+    },
     "gh": {
-      "source": "cli/cli",
-      "sourceType": "github",
+      "computedHash": "52f38621a77e54b3eae06a7efbf74899a6a6bc319bd40ca47dbe10ddd5dc0f3d",
       "skillPath": "skills/gh/SKILL.md",
-      "computedHash": "52f38621a77e54b3eae06a7efbf74899a6a6bc319bd40ca47dbe10ddd5dc0f3d"
+      "source": "cli/cli",
+      "sourceType": "github"
     },
     "gh-stack": {
-      "source": "github/gh-stack",
-      "sourceType": "github",
+      "commit": "80b6d6e910cc1b7eaa26b961d7721ade21084fed",
+      "computedHash": "4ff26e30a0103af77552e5eebbabfbf80734fd23b1485f0c513a0b35a3126613",
       "skillPath": "skills/gh-stack/SKILL.md",
-      "computedHash": "4ff26e30a0103af77552e5eebbabfbf80734fd23b1485f0c513a0b35a3126613"
+      "source": "github/gh-stack",
+      "sourceType": "github"
     },
     "github-actions-docs": {
-      "source": "xixu-me/skills",
-      "sourceType": "github",
+      "commit": "0383bef0b27b6ddb8046b48d03635c78b38e8139",
+      "computedHash": "ec59228f9aa91ea81587cdb4d135d7bdd007ec406ecf9c4a34f6fa8409bac201",
       "skillPath": "skills/github-actions-docs/SKILL.md",
-      "computedHash": "ec59228f9aa91ea81587cdb4d135d7bdd007ec406ecf9c4a34f6fa8409bac201"
+      "source": "xixu-me/skills",
+      "sourceType": "github"
     },
     "graphql-operations": {
-      "source": "apollographql/skills",
-      "sourceType": "github",
+      "commit": "02e1fc572a830921a7109d34b566289d05117389",
+      "computedHash": "fbd5cf6835031c44a882369774d4e1b18060a31c96672ae3871304c6842db9aa",
       "skillPath": "skills/graphql-operations/SKILL.md",
-      "computedHash": "fbd5cf6835031c44a882369774d4e1b18060a31c96672ae3871304c6842db9aa"
+      "source": "apollographql/skills",
+      "sourceType": "github"
     },
     "vitest": {
-      "source": "antfu/skills",
-      "sourceType": "github",
+      "commit": "4d26183aa3b91563455ad335ddaecd110711b59c",
+      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
       "skillPath": "skills/vitest/SKILL.md",
-      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d"
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "wrangler": {
-      "source": "cloudflare/skills",
-      "sourceType": "github",
+      "commit": "a1a43d22585ad23bc4e51dc45dd70be030315939",
+      "computedHash": "182e370d8c26e6bcb896a57a63e6cab006b253b9278cc3515f7b9db2c4d07661",
       "skillPath": "skills/wrangler/SKILL.md",
-      "computedHash": "182e370d8c26e6bcb896a57a63e6cab006b253b9278cc3515f7b9db2c4d07661"
+      "source": "cloudflare/skills",
+      "sourceType": "github"
     },
     "write-pr-description": {
-      "source": "warpdotdev/common-skills",
-      "sourceType": "github",
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "computedHash": "8524241b7f7a4fcbd6c786f873953764beab9d98c6a2a3334f27b270708e567b",
       "skillPath": ".agents/skills/write-pr-description/SKILL.md",
-      "computedHash": "8524241b7f7a4fcbd6c786f873953764beab9d98c6a2a3334f27b270708e567b"
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

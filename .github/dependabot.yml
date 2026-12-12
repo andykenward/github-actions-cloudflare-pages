@@ -81,6 +81,10 @@ updates:
       - '/repos/**'
     schedule:
       interval: weekly
+    # Never opens a pull request; the cooldown only satisfies zizmor's
+    # dependabot-cooldown audit.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 0
     ignore:
       - dependency-name: '*'

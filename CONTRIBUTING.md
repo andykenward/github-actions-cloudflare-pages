@@ -33,7 +33,7 @@ pnpm refuses package versions published less than 7 days ago (`minimumReleaseAge
 
 ## Pull requests
 
-- **Run `pnpm run all` before pushing.** CI's test workflow only runs lint, type-check and tests, so knip, formatting and generated-code drift are yours to catch.
+- **Run `pnpm run all` before pushing.** CI doesn't run knip or check the generated event names and Cloudflare client for drift, so those are yours to catch.
 - **Test what you change.** `pnpm run test:coverage --coverage.include=<file> --coverage.reporter=text` lists a file's uncovered lines; the test workflow also posts a coverage report on your pull request.
 - **Commit `dist/`.** The action runs the committed bundle, and CI fails if it differs from a fresh `pnpm run build`.
 - **Sign your commits.** Every branch requires [signed commits].
