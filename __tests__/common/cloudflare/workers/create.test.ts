@@ -1,5 +1,3 @@
-import {readFileSync} from 'node:fs'
-
 import {setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -15,25 +13,22 @@ import {
   productionDeployment,
   targetUrl
 } from '@/common/cloudflare/workers/create.js'
-import {deployEntryFrom} from '@/common/cloudflare/workers/wrangler.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_PREVIEW_ID,
+  MOCK_WORKER_LOG_URL,
   MOCK_WORKER_NAME
 } from '@/tests/helpers/api.js'
-import {wranglerWriting} from '@/tests/helpers/wrangler.js'
+import {wranglerWriting, wranglerFixture} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@actions/core'))
 
-const fixture = (name: string): string =>
-  readFileSync(`__fixtures__/wrangler/${name}.output.jsonl`, 'utf8')
-
-const PREVIEW_OUTPUT = fixture('preview')
-const DEPLOY_OUTPUT = fixture('deploy')
+const PREVIEW_OUTPUT = wranglerFixture('preview')
+const DEPLOY_OUTPUT = wranglerFixture('deploy')
 
 const SHA = 'ffac537e6cbbf934b08745a378932722df287a53'
 
@@ -96,7 +91,7 @@ describe(productionDeployment, () => {
   })
 
   test("falls back to the Worker's dashboard page without one", () => {
-    const url = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/${MOCK_WORKER_NAME}/production`
+    const url = MOCK_WORKER_LOG_URL
     expect(productionDeployment(entry, MOCK_ACCOUNT_ID)).toMatchObject({
       url,
       alias: url,
@@ -137,7 +132,7 @@ describe('createWorkersDeployment', () => {
         environment: 'preview',
         nameLabel: 'Worker',
         name: MOCK_WORKER_NAME,
-        logUrl: `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/${MOCK_WORKER_NAME}/production`,
+        logUrl: MOCK_WORKER_LOG_URL,
         cloudflare: {
           id: MOCK_PREVIEW_DEPLOYMENT_ID,
           accountId: MOCK_ACCOUNT_ID,
@@ -251,7 +246,7 @@ describe('createWorkersDeployment', () => {
     {
       environment: 'preview' as const,
       command: 'preview',
-      output: fixture('preview-4.135.0')
+      output: wranglerFixture('preview-4.135.0')
     }
   ])(
     'fails when wrangler $command reports no usable entry',
@@ -307,17 +302,4 @@ describe('createWorkersDeployment', () => {
       expect(error.message).toBe('Workers Deployment: Oh no!')
     }).pipe(Effect.provide(CommonLayer))
   )
-})
-
-describe(deployEntryFrom, () => {
-  test('reads the deploy entry from wrangler’s output', () => {
-    expect(deployEntryFrom(DEPLOY_OUTPUT)).toMatchObject({
-      worker_name: MOCK_WORKER_NAME,
-      targets: ['https://gha-pages-spike.example.workers.dev']
-    })
-  })
-
-  test('ignores other entries and invalid lines', () => {
-    expect(deployEntryFrom(`${PREVIEW_OUTPUT}not json\n`)).toBeUndefined()
-  })
 })

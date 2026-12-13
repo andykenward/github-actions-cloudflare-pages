@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 
-import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
-import {pipe} from 'effect/Function'
-import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 
 import type {WranglerOptions} from '@/common/cloudflare/deployment/wrangler.js'
 
-import {runWrangler} from '@/common/cloudflare/deployment/wrangler.js'
+import {
+  entryFrom,
+  runWrangler
+} from '@/common/cloudflare/deployment/wrangler.js'
 
 /**
  * The entry `wrangler preview` writes once the Preview deployment is live.
@@ -46,25 +46,6 @@ const decodeDeploy = Schema.decodeUnknownOption(
   Schema.fromJsonString(DeployEntry)
 )
 
-/** The first line of wrangler's output file that `decode` accepts. */
-const entryFrom = <A>(
-  output: string,
-  decode: (line: string) => Option.Option<A>
-): A | undefined =>
-  pipe(
-    output.split(/\r?\n/),
-    Arr.findFirst(line => decode(line)),
-    Option.getOrUndefined
-  )
-
-/** The `preview` entry in wrangler's output file contents, if it wrote one. */
-const previewEntryFrom = (output: string): PreviewEntry | undefined =>
-  entryFrom(output, decodePreview)
-
-/** The `deploy` entry in wrangler's output file contents, if it wrote one. */
-export const deployEntryFrom = (output: string): DeployEntry | undefined =>
-  entryFrom(output, decodeDeploy)
-
 /** `undefined` leaves the Worker to the Wrangler config file's `name`. */
 type WorkerName = string | undefined
 
@@ -97,7 +78,7 @@ export const wranglerPreview = Effect.fn('wranglerPreview')(function* ({
     options
   )
 
-  return {stdout, entry: previewEntryFrom(output)}
+  return {stdout, entry: entryFrom(output, decodePreview)}
 })
 
 /**
@@ -123,5 +104,5 @@ export const wranglerDeploy = Effect.fn('wranglerDeploy')(function* ({
     options
   )
 
-  return {stdout, entry: deployEntryFrom(output)}
+  return {stdout, entry: entryFrom(output, decodeDeploy)}
 })

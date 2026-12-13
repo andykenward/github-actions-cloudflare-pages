@@ -1,4 +1,5 @@
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
+import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 
 import {
   MOCK_ACCOUNT_ID,
@@ -25,19 +26,22 @@ export const DEPLOYMENT: GitHubDeployment = {
 }
 
 /** A listed Workers preview deployment, as the Workers action records it. */
+/** Where the Workers preview deployment below lives. */
+export const WORKERS_PREVIEW_CLOUDFLARE: WorkersCloudflare = {
+  id: MOCK_PREVIEW_DEPLOYMENT_ID,
+  accountId: MOCK_ACCOUNT_ID,
+  workerName: MOCK_WORKER_NAME,
+  environment: 'preview',
+  previewId: MOCK_PREVIEW_ID
+}
+
 export const WORKERS_PREVIEW_DEPLOYMENT: GitHubDeployment = {
   node_id: 'DE_kwDOJn0nrM5WorkersPreview',
   environment: 'preview',
   payload: {
     url: 'https://7250a33c-gha-pages-spike.example.workers.dev',
     commentId: 'IC_kwDOJn0nrM5WorkersComment',
-    cloudflare: {
-      id: MOCK_PREVIEW_DEPLOYMENT_ID,
-      accountId: MOCK_ACCOUNT_ID,
-      workerName: MOCK_WORKER_NAME,
-      environment: 'preview',
-      previewId: MOCK_PREVIEW_ID
-    }
+    cloudflare: WORKERS_PREVIEW_CLOUDFLARE
   }
 }
 

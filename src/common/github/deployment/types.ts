@@ -16,6 +16,9 @@ const PagesCloudflare = Schema.Struct({
   projectName: Schema.String
 })
 
+/** Where a Workers deployment went: the action's `cloudflare-environment`. */
+export const WorkersEnvironment = Schema.Literals(['production', 'preview'])
+
 /**
  * Where a Cloudflare Workers deployment lives. `id` is a preview deployment's
  * id, or a production deploy's version id; `previewId` is the Preview a
@@ -28,7 +31,7 @@ export const WorkersCloudflare = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
   workerName: Schema.String,
-  environment: Schema.Literals(['production', 'preview']),
+  environment: WorkersEnvironment,
   previewId: Schema.optional(Schema.String)
 })
 

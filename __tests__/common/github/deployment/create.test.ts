@@ -18,7 +18,12 @@ import {
   DeploymentStatusState
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {MOCK_ACCOUNT_ID, getMockApi} from '@/tests/helpers/api.js'
+import {
+  getMockApi,
+  MOCK_ACCOUNT_ID,
+  MOCK_WORKER_LOG_URL,
+  MOCK_WORKER_NAME
+} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
 
@@ -181,9 +186,9 @@ describe('createGitHubDeployment', () => {
       expect.assertions(1)
 
       const url = 'https://7250a33c-gha-pages-spike.example.workers.dev'
-      const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/gha-pages-spike/production`
+      const logUrl = MOCK_WORKER_LOG_URL
       interceptCreateDeployment(
-        `{"url":"${url}","cloudflare":{"id":"d-1","accountId":"${MOCK_ACCOUNT_ID}","workerName":"gha-pages-spike","environment":"preview","previewId":"p-1"}}`,
+        `{"url":"${url}","cloudflare":{"id":"d-1","accountId":"${MOCK_ACCOUNT_ID}","workerName":"${MOCK_WORKER_NAME}","environment":"preview","previewId":"p-1"}}`,
         {data: {createDeployment: {deployment: {id: GITHUB_DEPLOYMENT_ID}}}},
         'Cloudflare Workers Deployment: d-1'
       )
@@ -212,7 +217,7 @@ describe('createGitHubDeployment', () => {
             cloudflare: {
               id: 'd-1',
               accountId: MOCK_ACCOUNT_ID,
-              workerName: 'gha-pages-spike',
+              workerName: MOCK_WORKER_NAME,
               environment: 'preview',
               previewId: 'p-1'
             }

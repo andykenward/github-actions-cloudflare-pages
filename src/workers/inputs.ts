@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 
 import {optionalInput, readInputs} from '@/common/config/provider.js'
 import {deployConfigShared} from '@/common/deploy-inputs.js'
+import {WorkersEnvironment} from '@/common/github/deployment/types.js'
 import {
   INPUT_KEY_CLOUDFLARE_ENVIRONMENT,
   INPUT_KEY_CLOUDFLARE_WORKER_NAME
@@ -17,7 +18,7 @@ import {
  * branch to infer it from, and a guess could deploy a branch to production.
  */
 const CloudflareEnvironment = Schema.Trim.pipe(
-  Schema.decodeTo(Schema.Literals(['production', 'preview']))
+  Schema.decodeTo(WorkersEnvironment)
 )
 
 const workersConfig = Config.all({

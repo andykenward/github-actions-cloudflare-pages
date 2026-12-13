@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict'
 
-import {setOutput} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
+import type {WranglerOptions} from '@/common/cloudflare/deployment/wrangler.js'
 import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 import type {Summary} from '@/common/summary.js'
 
 import {getWorkersLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import {
+  setDeploymentOutputs,
+  summaryCommitRows,
+  summaryUrlRows
+} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {code, escapeHtml, githubUrl, headerRow, link} from '@/common/html.js'
+import {escapeHtml, headerRow} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
 import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
@@ -31,8 +36,6 @@ const PREVIEW_NAME_LENGTH_MAX = 256
 
 /** Cloudflare's rule for a Preview name; `feature/x` is valid. */
 const PREVIEW_NAME_PATTERN = /^[\dA-Za-z](?:[\w+./=-]*[\dA-Za-z])?$/
-
-export type WorkersEnvironment = WorkersCloudflare['environment']
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class WorkersDeploymentError extends Schema.TaggedError<
@@ -160,7 +163,12 @@ type WorkersRunOptions = {
   workerName: string | undefined
   workingDirectory: string
   wranglerVersion: string
+}
+
+/** What both wrangler commands are run with: the inputs, the tag, the token. */
+type WranglerRunOptions = WorkersRunOptions & {
   tag: string
+  apiToken: WranglerOptions['apiToken']
 }
 
 /** Runs `wrangler preview` for `previewName` and checks what it reported. */
@@ -168,27 +176,22 @@ const createWorkersDeploymentPreview = Effect.fn(
   'createWorkersDeploymentPreview'
 )(function* (
   previewName: string,
-  {accountId, ...options}: WorkersRunOptions
-): Effect.fn.Return<WorkersRun, WorkersDeploymentError, CommonInputs> {
+  options: WranglerRunOptions
+): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
   if (!isPreviewName(previewName)) {
     return yield* new WorkersDeploymentError({
       message: `${PREFIX} '${previewName}' is not a valid Preview name: at most ${PREVIEW_NAME_LENGTH_MAX} letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name.`
     })
   }
-  const {cloudflareApiToken} = yield* CommonInputs
-
   const {stdout, entry} = yield* wranglerPreview({
     ...options,
-    previewName,
-    apiToken: cloudflareApiToken,
-    accountId
+    previewName
   }).pipe(Effect.mapError(WorkersDeploymentError.from))
-  logVerbatim(stdout)
 
   if (entry === undefined) {
     return yield* WorkersDeploymentError.noEntry('preview')
   }
-  const deployment = previewDeployment(entry, accountId)
+  const deployment = previewDeployment(entry, options.accountId)
   if (deployment === undefined) {
     return yield* new WorkersDeploymentError({
       message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
@@ -200,27 +203,17 @@ const createWorkersDeploymentPreview = Effect.fn(
 /** Runs `wrangler deploy` and checks what it reported. */
 const createWorkersDeploymentProduction = Effect.fn(
   'createWorkersDeploymentProduction'
-)(function* ({
-  accountId,
-  ...options
-}: WorkersRunOptions): Effect.fn.Return<
-  WorkersRun,
-  WorkersDeploymentError,
-  CommonInputs
-> {
-  const {cloudflareApiToken} = yield* CommonInputs
-
-  const {stdout, entry} = yield* wranglerDeploy({
-    ...options,
-    apiToken: cloudflareApiToken,
-    accountId
-  }).pipe(Effect.mapError(WorkersDeploymentError.from))
-  logVerbatim(stdout)
+)(function* (
+  options: WranglerRunOptions
+): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
+  const {stdout, entry} = yield* wranglerDeploy(options).pipe(
+    Effect.mapError(WorkersDeploymentError.from)
+  )
 
   if (entry === undefined) {
     return yield* WorkersDeploymentError.noEntry('deploy')
   }
-  return {deployment: productionDeployment(entry, accountId), stdout}
+  return {deployment: productionDeployment(entry, options.accountId), stdout}
 })
 
 /** The job summary table; every cell is built with `src/common/html.ts`. */
@@ -240,20 +233,8 @@ const createWorkersDeploymentSummary =
         headerRow('Name', 'Result'),
         ['Environment:', escapeHtml(deployment.environment)],
         ['Worker:', escapeHtml(deployment.name)],
-        [
-          'Branch:',
-          link(githubUrl(repo.owner, repo.repo, 'tree', branch), code(branch))
-        ],
-        [
-          'Commit Hash:',
-          link(githubUrl(repo.owner, repo.repo, 'commit', sha), code(sha))
-        ],
-        ['Preview URL:', link(deployment.url, escapeHtml(deployment.url))],
-        [
-          'Branch Preview URL:',
-          link(deployment.alias, escapeHtml(deployment.alias))
-        ],
-        ['Wrangler Output:', escapeHtml(stdout)]
+        ...summaryCommitRows({repo, branch, sha}),
+        ...summaryUrlRows({...deployment, stdout})
       ])
 
 /**
@@ -266,25 +247,24 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
     environment,
     branch: branchOverride,
     ...options
-  }: Omit<WorkersRunOptions, 'tag'> & {
-    environment: WorkersEnvironment
+  }: WorkersRunOptions & {
+    environment: WorkersCloudflare['environment']
     branch: string | undefined
   }) {
+    const {cloudflareApiToken} = yield* CommonInputs
     const {repo, branch: contextBranch, sha} = yield* GitHubContext
     const branch = branchOverride ?? contextBranch
+    const runOptions = {...options, tag: sha, apiToken: cloudflareApiToken}
 
     const run =
       environment === 'preview'
-        ? yield* createWorkersDeploymentPreview(branch, {...options, tag: sha})
-        : yield* createWorkersDeploymentProduction({...options, tag: sha})
+        ? yield* createWorkersDeploymentPreview(branch, runOptions)
+        : yield* createWorkersDeploymentProduction(runOptions)
     const {deployment, stdout} = run
+    logVerbatim(stdout)
     assert.equal(deployment.environment, environment)
 
-    setOutput('id', deployment.id)
-    setOutput('url', deployment.url)
-    setOutput('environment', deployment.environment)
-    setOutput('alias', deployment.alias)
-    setOutput('wrangler', stdout)
+    setDeploymentOutputs(deployment, stdout)
 
     yield* writeSummary(
       createWorkersDeploymentSummary({...run, branch, sha, repo}),

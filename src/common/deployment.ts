@@ -1,4 +1,11 @@
+import assert from 'node:assert/strict'
+
+import {setOutput} from '@actions/core'
+
+import type {Repo} from './github/context.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
+
+import {code, escapeHtml, githubUrl, link} from './html.js'
 
 /**
  * A finished Cloudflare deployment, whichever product it is on: what the pull
@@ -21,4 +28,66 @@ export type Deployment = {
   logUrl: string
   /** Recorded in the payload, for the delete action to find it by. */
   cloudflare: PayloadGithubDeploymentV2['cloudflare']
+}
+
+/** The deploy actions' outputs, the same for both products. */
+export const setDeploymentOutputs = (
+  {
+    id,
+    url,
+    environment,
+    alias
+  }: Pick<Deployment, 'id' | 'url' | 'environment' | 'alias'>,
+  stdout: string
+): void => {
+  assert.ok(id.length > 0)
+  assert.ok(url.length > 0)
+  setOutput('id', id)
+  setOutput('url', url)
+  setOutput('environment', environment)
+  setOutput('alias', alias)
+  setOutput('wrangler', stdout)
+}
+
+/** The job summary's branch and commit rows, linked to GitHub. */
+export const summaryCommitRows = ({
+  repo,
+  branch,
+  sha
+}: {
+  repo: Repo
+  branch: string
+  sha: string
+}): Array<Array<string>> => {
+  assert.ok(branch.length > 0)
+  assert.ok(sha.length > 0)
+  return [
+    [
+      'Branch:',
+      link(githubUrl(repo.owner, repo.repo, 'tree', branch), code(branch))
+    ],
+    [
+      'Commit Hash:',
+      link(githubUrl(repo.owner, repo.repo, 'commit', sha), code(sha))
+    ]
+  ]
+}
+
+/** The job summary's URL and wrangler output rows. */
+export const summaryUrlRows = ({
+  url,
+  alias,
+  stdout
+}: {
+  url: string
+  alias: string
+  stdout: string
+}): Array<Array<string>> => {
+  assert.ok(url.length > 0)
+  assert.ok(alias.length > 0)
+  return [
+    ['Preview URL:', link(url, escapeHtml(url))],
+    ['Branch Preview URL:', link(alias, escapeHtml(alias))],
+    ['Wrangler Output:', escapeHtml(stdout)]
+  ]
 }

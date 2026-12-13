@@ -8,11 +8,7 @@ import type {
 } from '@/common/github/deployment/types.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {
-  getPayload,
-  isPayloadV1,
-  payloadProduct
-} from '@/common/github/deployment/payload.js'
+import {getPayload, payloadProduct} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -70,6 +66,7 @@ describe('getPayload', () => {
             "projectName": "cf-project",
           },
           "commentId": "comment-id-123",
+          "legacy": false,
           "url": "https://example.com",
         }
       `)
@@ -90,6 +87,7 @@ describe('getPayload', () => {
             "projectName": "mock-cloudflare-project-name",
           },
           "commentId": "comment-id-123",
+          "legacy": true,
           "url": "https://example.com",
         }
       `)
@@ -105,7 +103,7 @@ describe('getPayload', () => {
       // destructured `undefined`s out of it.
       const result = yield* decode(JSON.stringify(PAYLOAD_V2))
 
-      expect(result).toStrictEqual(PAYLOAD_V2)
+      expect(result).toStrictEqual({...PAYLOAD_V2, legacy: false})
     })
   )
 
@@ -122,7 +120,8 @@ describe('getPayload', () => {
           projectName: 'mock-cloudflare-project-name'
         },
         commentId: 'comment-id-123',
-        url: 'https://example.com'
+        url: 'https://example.com',
+        legacy: true
       })
     })
   )
@@ -203,9 +202,10 @@ describe('getPayload', () => {
     Effect.gen(function* () {
       expect.assertions(2)
 
-      expect(yield* decode(PAYLOAD_WORKERS)).toStrictEqual(PAYLOAD_WORKERS)
+      const expected = {...PAYLOAD_WORKERS, legacy: false}
+      expect(yield* decode(PAYLOAD_WORKERS)).toStrictEqual(expected)
       expect(yield* decode(JSON.stringify(PAYLOAD_WORKERS))).toStrictEqual(
-        PAYLOAD_WORKERS
+        expected
       )
     })
   )
@@ -221,17 +221,5 @@ describe(payloadProduct, () => {
     {payload: 'not json', product: 'pages'}
   ])('reads $payload as $product', ({payload, product}) => {
     expect(payloadProduct(payload)).toBe(product)
-  })
-})
-
-describe(isPayloadV1, () => {
-  test.each([
-    {payload: PAYLOAD_V1, expected: true},
-    {payload: JSON.stringify(PAYLOAD_V1), expected: true},
-    {payload: PAYLOAD_V2, expected: false},
-    {payload: PAYLOAD_WORKERS, expected: false},
-    {payload: 'not json', expected: false}
-  ])('is $expected for $payload', ({payload, expected}) => {
-    expect(isPayloadV1(payload)).toBe(expected)
   })
 })

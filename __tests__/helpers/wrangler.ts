@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import {appendFile} from 'node:fs/promises'
 
 import {WRANGLER_OUTPUT_FILE_PATH} from '@/common/cloudflare/deployment/wrangler.js'
@@ -13,17 +14,14 @@ export type ExecFileOptions = {env: NodeJS.ProcessEnv}
 export const wranglerReporting =
   (deploymentId: string, onOutputFile: (file: string) => void) =>
   async (
-    _file: string,
-    _args: ReadonlyArray<string>,
-    {env}: ExecFileOptions
+    file: string,
+    args: ReadonlyArray<string>,
+    options: ExecFileOptions
   ) => {
-    const outputFile = env[WRANGLER_OUTPUT_FILE_PATH] ?? ''
-    onOutputFile(outputFile)
-    await appendFile(
-      outputFile,
+    onOutputFile(options.env[WRANGLER_OUTPUT_FILE_PATH] ?? '')
+    return wranglerWriting(
       `${JSON.stringify({type: 'pages-deploy-detailed', version: 1, deployment_id: deploymentId})}\n`
-    )
-    return {stdout: 'success', stderr: ''}
+    )(file, args, options)
   }
 
 /**
@@ -41,3 +39,7 @@ export const wranglerWriting =
     await appendFile(env[WRANGLER_OUTPUT_FILE_PATH] ?? '', output)
     return {stdout, stderr: ''}
   }
+
+/** The contents of `__fixtures__/wrangler/<name>.output.jsonl`. */
+export const wranglerFixture = (name: string): string =>
+  readFileSync(`__fixtures__/wrangler/${name}.output.jsonl`, 'utf8')

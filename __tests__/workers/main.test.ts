@@ -1,5 +1,3 @@
-import {readFileSync} from 'node:fs'
-
 import {setOutput} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
@@ -18,7 +16,7 @@ import {
   setMockApi
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
-import {wranglerWriting} from '@/tests/helpers/wrangler.js'
+import {wranglerWriting, wranglerFixture} from '@/tests/helpers/wrangler.js'
 import {run, WorkersLayer} from '@/workers/main.js'
 
 vi.mock(import('@actions/core'))
@@ -29,9 +27,6 @@ vi.mock(import('@/common/github/comment.js'))
 const REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
 
 const ENVIRONMENT = {name: 'preview', id: 'EN_kwDOJn0nrM5D_l8n'}
-
-const output = (name: string): string =>
-  readFileSync(`__fixtures__/wrangler/${name}.output.jsonl`, 'utf8')
 
 describe('workers', () => {
   let mockApi: MockApi
@@ -62,7 +57,7 @@ describe('workers', () => {
     Effect.gen(function* () {
       expect.assertions(3)
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(output('preview')) as never
+        wranglerWriting(wranglerFixture('preview')) as never
       )
 
       yield* run
@@ -92,7 +87,7 @@ describe('workers', () => {
     return Effect.gen(function* () {
       expect.assertions(2)
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(output('deploy')) as never
+        wranglerWriting(wranglerFixture('deploy')) as never
       )
 
       yield* run

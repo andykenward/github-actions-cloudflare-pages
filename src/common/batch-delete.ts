@@ -24,7 +24,7 @@ import {deleteWorkersDeployment} from './cloudflare/workers/delete.js'
 import {errorMessage} from './errors.js'
 import {formatGraphqlErrors, GitHubApi} from './github/api/client.js'
 import {deploymentStatusInput} from './github/deployment/deployment-status.js'
-import {getPayload, isPayloadV1} from './github/deployment/payload.js'
+import {getPayload} from './github/deployment/payload.js'
 import {isWorkersCloudflare} from './github/deployment/types.js'
 
 /**
@@ -67,26 +67,33 @@ const batchDeleteRow = (
 
 type Cloudflare = PayloadGithubDeploymentV2['cloudflare']
 
-/** The deployment's page in the Cloudflare dashboard, for either product. */
-const batchDeleteLogUrl = (cloudflare: Cloudflare): string =>
-  isWorkersCloudflare(cloudflare)
-    ? getWorkersLogEndpoint(cloudflare)
-    : getCloudflareLogEndpoint(cloudflare)
-
 /**
- * Deletes what Cloudflare holds of the deployment, on whichever product it
- * is. A Pages project that is gone took its deployments with it, but only a
- * project name the payload embeds is trusted to say so: a legacy payload's
- * comes from an input, where a typo gives the same error.
+ * The deployment's product, picked once: its dashboard page, and the delete of
+ * what Cloudflare holds of it. A Pages project that is gone took its
+ * deployments with it, but only a project name the payload embeds is trusted
+ * to say so: a legacy payload's comes from an input, where a typo gives the
+ * same error.
  */
-const batchDeleteCloudflare = (cloudflare: Cloudflare, payload: unknown) =>
-  Effect.result(
-    isWorkersCloudflare(cloudflare)
-      ? deleteWorkersDeployment(cloudflare)
-      : deleteCloudflareDeployment(cloudflare, {
-          projectGoneIsDeleted: !isPayloadV1(payload)
-        })
-  )
+const batchDeleteProduct = ({
+  cloudflare,
+  legacy
+}: {
+  cloudflare: Cloudflare
+  legacy: boolean
+}) => {
+  if (isWorkersCloudflare(cloudflare)) {
+    return {
+      logUrl: getWorkersLogEndpoint(cloudflare),
+      remove: Effect.result(deleteWorkersDeployment(cloudflare))
+    }
+  }
+  return {
+    logUrl: getCloudflareLogEndpoint(cloudflare),
+    remove: Effect.result(
+      deleteCloudflareDeployment(cloudflare, {projectGoneIsDeleted: !legacy})
+    )
+  }
+}
 
 /**
  * One GraphQL request that marks the GitHub deployment inactive and deletes
@@ -99,11 +106,11 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
     {
       url,
       commentId,
-      cloudflare
+      logUrl
     }: {
       url: string
       commentId: string | undefined
-      cloudflare: Cloudflare
+      logUrl: string
     }
   ) {
     const github = yield* GitHubApi
@@ -113,7 +120,7 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
         deploymentId: deployment.node_id,
         environment: deployment.environment,
         url,
-        logUrl: batchDeleteLogUrl(cloudflare),
+        logUrl,
         state: DeploymentStatusState.Inactive
       }),
       deployment: {id: deployment.node_id}
@@ -147,11 +154,12 @@ export const batchDelete: (
   CloudflareApi | GitHubApi | PayloadV1Inputs
 > = Effect.fn('batchDelete')(
   function* (deployment: GitHubDeployment) {
-    const {commentId, url, cloudflare} = yield* getPayload(deployment.payload)
+    const decoded = yield* getPayload(deployment.payload)
+    const {commentId, url, cloudflare} = decoded
     const payload = {url, commentId}
-
     // Delete the Cloudflare deployment first; GitHub's record follows it.
-    const deleted = yield* batchDeleteCloudflare(cloudflare, deployment.payload)
+    const {logUrl, remove} = batchDeleteProduct(decoded)
+    const deleted = yield* remove
 
     if (Result.isFailure(deleted)) {
       // Include the reason, so a failed delete says why.
@@ -170,7 +178,7 @@ export const batchDelete: (
     const {data, errors} = yield* batchDeleteGitHubRequest(deployment, {
       url,
       commentId,
-      cloudflare
+      logUrl
     })
 
     const warn = (what: string): void => {

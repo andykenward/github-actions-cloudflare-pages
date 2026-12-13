@@ -116,8 +116,9 @@ export const MOCK_GITHUB_PATH_DEPLOYMENTS =
 /** The Worker, Preview and deployment of the `__fixtures__/wrangler/` files. */
 export const MOCK_WORKER_NAME = 'gha-pages-spike'
 export const MOCK_PREVIEW_ID = '08a85d437dc54c4cae54121c024faaac'
+/** The Worker's dashboard page, its deployments' log URL. */
+export const MOCK_WORKER_LOG_URL = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/${MOCK_WORKER_NAME}/production`
 export const MOCK_PREVIEW_DEPLOYMENT_ID = '7250a33c-b495-4e38-9d67-e802f70ba787'
 
-const MOCK_API_PATH_PREVIEW = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews/${MOCK_PREVIEW_ID}`
-export const MOCK_API_PATH_PREVIEW_DELETE = MOCK_API_PATH_PREVIEW
-export const MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE = `${MOCK_API_PATH_PREVIEW}/deployments/${MOCK_PREVIEW_DEPLOYMENT_ID}`
+export const MOCK_API_PATH_PREVIEW_DELETE = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews/${MOCK_PREVIEW_ID}`
+export const MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments/${MOCK_PREVIEW_DEPLOYMENT_ID}`

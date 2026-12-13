@@ -104,14 +104,20 @@ const decodeEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(PagesDeployDetailed)
 )
 
-/** The deployment id in wrangler's output file contents, if it wrote one. */
-export const deploymentIdFrom = (output: string): string | undefined => {
-  const deploymentId = pipe(
+/** The first line of wrangler's output file contents that `decode` accepts. */
+export const entryFrom = <A>(
+  output: string,
+  decode: (line: string) => Option.Option<A>
+): A | undefined =>
+  pipe(
     output.split(/\r?\n/),
-    Arr.findFirst(line => decodeEntry(line)),
-    Option.map(entry => entry.deployment_id),
+    Arr.findFirst(line => decode(line)),
     Option.getOrUndefined
   )
+
+/** The deployment id in wrangler's output file contents, if it wrote one. */
+export const deploymentIdFrom = (output: string): string | undefined => {
+  const deploymentId = entryFrom(output, decodeEntry)?.deployment_id
   assert.ok(deploymentId === undefined || deploymentId.length > 0)
   return deploymentId
 }

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 
-import {setOutput} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -10,9 +9,14 @@ import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
 import {getCloudflareLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import {
+  setDeploymentOutputs,
+  summaryCommitRows,
+  summaryUrlRows
+} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {code, escapeHtml, githubUrl, headerRow, link} from '@/common/html.js'
+import {escapeHtml, headerRow} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
 import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
@@ -72,19 +76,6 @@ class CreateDeploymentError extends Schema.TaggedError<
   }
 }
 
-/** The action's outputs, once the deployment reached a terminal stage. */
-const createCloudflareDeploymentOutputs = (
-  deployment: PagesDeployment,
-  alias: string,
-  stdout: string
-): void => {
-  setOutput('id', deployment.id)
-  setOutput('url', deployment.url)
-  setOutput('environment', deployment.environment)
-  setOutput('alias', alias)
-  setOutput('wrangler', stdout)
-}
-
 /** The job summary table; every cell is built with `src/common/html.ts`. */
 const createCloudflareDeploymentSummary =
   ({
@@ -109,25 +100,14 @@ const createCloudflareDeploymentSummary =
       .addTable([
         headerRow('Name', 'Result'),
         ['Environment:', escapeHtml(deployment.environment)],
-        [
-          'Branch:',
-          link(
-            githubUrl(repo.owner, repo.repo, 'tree', metadata.branch),
-            code(metadata.branch)
-          )
-        ],
-        [
-          'Commit Hash:',
-          link(
-            githubUrl(repo.owner, repo.repo, 'commit', metadata.commit_hash),
-            code(metadata.commit_hash)
-          )
-        ],
+        ...summaryCommitRows({
+          repo,
+          branch: metadata.branch,
+          sha: metadata.commit_hash
+        }),
         ['Commit Message:', escapeHtml(metadata.commit_message)],
         ['Status:', `<strong>${escapeHtml(status.toUpperCase())}</strong>`],
-        ['Preview URL:', link(deployment.url, escapeHtml(deployment.url))],
-        ['Branch Preview URL:', link(alias, escapeHtml(alias))],
-        ['Wrangler Output:', escapeHtml(stdout)]
+        ...summaryUrlRows({url: deployment.url, alias, stdout})
       ])
   }
 
@@ -197,7 +177,7 @@ export const createCloudflareDeployment = Effect.fn(
   })
 
   const alias = getCloudflareDeploymentAlias(deployment)
-  createCloudflareDeploymentOutputs(deployment, alias, stdout)
+  setDeploymentOutputs({...deployment, alias}, stdout)
 
   yield* writeSummary(
     createCloudflareDeploymentSummary({

@@ -6,6 +6,7 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import {optionalInput, readInputs} from '@/common/config/provider.js'
+import {CloudflareProduct} from '@/common/github/deployment/payload.js'
 import {
   INPUT_KEY_CLOUDFLARE_PRODUCT,
   INPUT_KEY_GITHUB_ENVIRONMENT,
@@ -24,8 +25,8 @@ const KeepLatest = Schema.Natural.check(
  * One Cloudflare product, to limit the deletion to. Blank means both, so a
  * whitespace-only input gets the default like an absent one.
  */
-const CloudflareProduct = Schema.Trim.pipe(
-  Schema.decodeTo(Schema.Literals(['', 'pages', 'workers']))
+const CloudflareProductInput = Schema.Trim.pipe(
+  Schema.decodeTo(Schema.Literals(['', ...CloudflareProduct.literals]))
 )
 
 const deleteConfig = Config.all({
@@ -43,7 +44,7 @@ const deleteConfig = Config.all({
    * each keeping its own `keepLatest`.
    */
   cloudflareProduct: Config.schema(
-    CloudflareProduct,
+    CloudflareProductInput,
     INPUT_KEY_CLOUDFLARE_PRODUCT
   ).pipe(
     Config.withDefault(''),

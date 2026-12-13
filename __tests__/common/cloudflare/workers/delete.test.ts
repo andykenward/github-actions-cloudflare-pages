@@ -4,10 +4,10 @@ import * as Effect from 'effect/Effect'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type {FetchResult} from '@/common/cloudflare/types.js'
-import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {deleteWorkersDeployment} from '@/common/cloudflare/workers/delete.js'
+import {WORKERS_PREVIEW_CLOUDFLARE} from '@/fixtures/github-deployment.js'
 import RESPONSE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import RESPONSE_ACTIVE from '@/responses/api.cloudflare.com/workers/previews/deployment-active.response.json' with {type: 'json'}
 import RESPONSE_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
@@ -28,13 +28,7 @@ import {CloudflareApiTestLayer} from '@/tests/helpers/layers.js'
 
 vi.mock(import('@actions/core'))
 
-const PREVIEW: WorkersCloudflare = {
-  id: MOCK_PREVIEW_DEPLOYMENT_ID,
-  accountId: MOCK_ACCOUNT_ID,
-  workerName: MOCK_WORKER_NAME,
-  environment: 'preview',
-  previewId: MOCK_PREVIEW_ID
-}
+const PREVIEW = WORKERS_PREVIEW_CLOUDFLARE
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title

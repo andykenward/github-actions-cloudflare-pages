@@ -28,16 +28,22 @@ const decodeV1 = Schema.decodeUnknownOption(
   Schema.Union([PayloadV1, Schema.fromJsonString(PayloadV1)])
 )
 
+/**
+ * A decoded payload. `legacy` marks a V1 one, whose account and project come
+ * from inputs rather than from the payload.
+ */
+export type DecodedPayload = PayloadGithubDeploymentV2 & {legacy: boolean}
+
 export const getPayload = Effect.fn('getPayload')(function* (
   payload: unknown
 ): Effect.fn.Return<
-  PayloadGithubDeploymentV2,
+  DecodedPayload,
   PayloadError | Effect.Error<PayloadV1Inputs['Service']['cloudflare']>,
   PayloadV1Inputs
 > {
   const payloadV2 = decodeV2(payload)
   if (Option.isSome(payloadV2)) {
-    return payloadV2.value
+    return {...payloadV2.value, legacy: false}
   }
 
   const payloadV1 = decodeV1(payload)
@@ -55,7 +61,8 @@ export const getPayload = Effect.fn('getPayload')(function* (
         id: payloadV1.value.cloudflareId,
         accountId,
         projectName
-      }
+      },
+      legacy: true
     }
   }
 
@@ -63,7 +70,9 @@ export const getPayload = Effect.fn('getPayload')(function* (
 })
 
 /** The Cloudflare products a deployment payload can belong to. */
-export type CloudflareProduct = 'pages' | 'workers'
+export const CloudflareProduct = Schema.Literals(['pages', 'workers'])
+
+export type CloudflareProduct = typeof CloudflareProduct.Type
 
 /**
  * Which product the payload's deployment is on, without reading any input.
@@ -77,10 +86,3 @@ export const payloadProduct = (payload: unknown): CloudflareProduct => {
     ? 'workers'
     : 'pages'
 }
-
-/**
- * Whether the payload is a legacy V1 one, whose project name comes from an
- * input rather than from the payload.
- */
-export const isPayloadV1 = (payload: unknown): boolean =>
-  Option.isNone(decodeV2(payload)) && Option.isSome(decodeV1(payload))
