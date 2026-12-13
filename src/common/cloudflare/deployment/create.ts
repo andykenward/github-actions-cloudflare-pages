@@ -1,8 +1,11 @@
+import assert from 'node:assert/strict'
+
 import {setOutput} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
+import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
@@ -128,6 +131,30 @@ const createCloudflareDeploymentSummary =
       ])
   }
 
+/** What the comment and the GitHub Deployment record of a Pages deployment. */
+export const pagesDeployment = (
+  deployment: PagesDeployment,
+  accountId: string
+): Deployment => {
+  const {id, url, environment, project_name: projectName} = deployment
+  assert.ok(id.length > 0)
+  assert.ok(accountId.length > 0)
+  const cloudflare = {id, accountId, projectName}
+  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  assert.ok(URL.canParse(logUrl))
+  return {
+    product: 'Cloudflare Pages',
+    id,
+    url,
+    alias: getCloudflareDeploymentAlias(deployment),
+    environment,
+    nameLabel: 'Project',
+    name: projectName,
+    logUrl,
+    cloudflare
+  }
+}
+
 export const createCloudflareDeployment = Effect.fn(
   'createCloudflareDeployment'
 )(function* ({
@@ -195,5 +222,8 @@ export const createCloudflareDeployment = Effect.fn(
     })
   }
 
-  return {deployment, wranglerOutput: stdout}
+  return {
+    deployment: pagesDeployment(deployment, accountId),
+    wranglerOutput: stdout
+  }
 })

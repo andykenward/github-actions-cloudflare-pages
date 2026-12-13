@@ -8,6 +8,7 @@ import type {Environment} from '@/common/github/environment.js'
 import type {CreateGitHubDeploymentMutation} from '@/gql/graphql.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
+import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
@@ -41,8 +42,7 @@ const PAYLOAD = `{"url":"https://206e215c.cloudflare-pages-action-a5z.pages.dev"
 
 const create = (commentId: string | undefined) =>
   createGitHubDeployment({
-    cloudflareDeployment: CLOUDFLARE_DEPLOYMENT,
-    cloudflareAccountId: MOCK_ACCOUNT_ID,
+    deployment: pagesDeployment(CLOUDFLARE_DEPLOYMENT, MOCK_ACCOUNT_ID),
     commentId,
     environment: ENVIRONMENT
   })

@@ -110,11 +110,14 @@ describe('deploy', () => {
           expect(vi.mocked(addComment).mock.calls[0]?.[2]).toBe('success')
           expect(createGitHubDeployment).toHaveBeenCalledExactlyOnceWith({
             // oxlint-disable-next-line typescript/no-unsafe-assignment
-            cloudflareDeployment: expect.objectContaining({
-              id: '206e215c-33b3-4ce4-adf4-7fc6c9b65483'
+            deployment: expect.objectContaining({
+              id: '206e215c-33b3-4ce4-adf4-7fc6c9b65483',
+              // oxlint-disable-next-line typescript/no-unsafe-assignment
+              cloudflare: expect.objectContaining({
+                accountId: 'mock-cloudflare-account-id'
+              })
             }),
             commentId: 'mock-comment-id',
-            cloudflareAccountId: 'mock-cloudflare-account-id',
             environment: {
               name: 'unlike-dev (Preview)',
               id: 'EN_kwDOJn0nrM5D_l8n',

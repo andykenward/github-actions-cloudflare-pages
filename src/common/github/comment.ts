@@ -5,10 +5,9 @@ import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {PagesDeployment} from '@/common/cloudflare/types.js'
+import type {Deployment} from '@/common/deployment.js'
 import type {WorkflowEvent} from '@/common/github/workflow-event/types.js'
 
-import {getCloudflareDeploymentAlias} from '@/common/cloudflare/deployment/get.js'
 import {
   AddPullRequestCommentDocument,
   GetOpenPullRequestByBranchDocument,
@@ -188,7 +187,7 @@ const codeBlock = (text: string): string => {
  */
 export const addComment = Effect.fn('addComment')(function* (
   pullRequestId: string | undefined,
-  deployment: PagesDeployment,
+  deployment: Deployment,
   wranglerOutput: string | undefined
 ) {
   if (!pullRequestId) {
@@ -202,13 +201,13 @@ export const addComment = Effect.fn('addComment')(function* (
   // Wrangler's output goes in a code block, so nothing in it is read as
   // markdown.
   const rawBody = [
-    '## Cloudflare Pages Deployment',
+    `## ${deployment.product} Deployment`,
     `**Event Name:** ${event.eventName}`,
     `**Environment:** ${deployment.environment}`,
-    `**Project:** ${deployment.project_name}`,
+    `**${deployment.nameLabel}:** ${deployment.name}`,
     `**Built with commit:** ${sha}`,
     `**Preview URL:** ${deployment.url}`,
-    `**Branch Preview URL:** ${getCloudflareDeploymentAlias(deployment)}`,
+    `**Branch Preview URL:** ${deployment.alias}`,
     ...(wranglerOutput === undefined
       ? []
       : ['', '### Wrangler Output', codeBlock(wranglerOutput)])
