@@ -6,13 +6,17 @@ import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
 import * as Layer from 'effect/Layer'
 
-import type {CloudflarePages} from '@/cloudflare/pages.js'
+import type {Cloudflare} from '@/cloudflare/api.js'
 
-import {make} from '@/cloudflare/pages.js'
+import {make} from '@/cloudflare/api.js'
 import {CommonInputs} from '@/common/inputs.js'
 
 import type {CloudflareApiError} from './error.js'
-import type {ClientResponse, OperationError} from './fetch-result.js'
+import type {
+  ClientResponse,
+  ClientResponseBody,
+  OperationError
+} from './fetch-result.js'
 
 import {operationFailure, unwrap, unwrapSuccess} from './fetch-result.js'
 
@@ -35,13 +39,13 @@ export const WITH_RESPONSE = {config: {includeResponse: true}} as const
  * `WITH_RESPONSE`. Interrupting the effect aborts the fetch.
  */
 type Operation<R> = (
-  client: CloudflarePages
+  client: Cloudflare
 ) => Effect.Effect<ClientResponse<R>, OperationError>
 
 /**
- * The Cloudflare Pages REST API. Each method makes one request with the
+ * The Cloudflare REST API (Pages and Workers Previews). Each method makes one request with the
  * generated client — one typed method per operation, from Cloudflare's OpenAPI
- * schema ([`__generated__/cloudflare/pages.ts`](../../../../__generated__/cloudflare/pages.ts))
+ * schema ([`__generated__/cloudflare/api.ts`](../../../../__generated__/cloudflare/api.ts))
  * — and unwraps the `{success, result, errors}` envelope with `unwrap` /
  * `unwrapSuccess` ([`fetch-result.ts`](./fetch-result.ts)). A transport
  * failure or an error envelope fails with `CloudflareApiError`, whose
@@ -54,7 +58,9 @@ export class CloudflareApi extends Context.Service<
     result<R>(operation: Operation<R>): Effect.Effect<R, CloudflareApiError>
     /** For requests with no meaningful `result` (e.g. DELETE). */
     success(
-      operation: Operation<unknown>
+      operation: (
+        client: Cloudflare
+      ) => Effect.Effect<ClientResponseBody, OperationError>
     ): Effect.Effect<void, CloudflareApiError>
   }
 >()(
@@ -82,7 +88,9 @@ export class CloudflareApi extends Context.Service<
         )
       )
 
-      const send = <R>(operation: Operation<R>) =>
+      const send = <A extends ClientResponseBody>(
+        operation: (client: Cloudflare) => Effect.Effect<A, OperationError>
+      ) =>
         operation(client).pipe(
           Effect.catch(operationFailure),
           // No tracer is exported, so `traceparent` / `b3` headers would only

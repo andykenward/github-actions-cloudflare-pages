@@ -25,3 +25,19 @@ export const wranglerReporting =
     )
     return {stdout: 'success', stderr: ''}
   }
+
+/**
+ * An `execFileAsync` that behaves like wrangler writing `output` (lines of
+ * ND-JSON, such as a `__fixtures__/wrangler/` file) to its output file, then
+ * succeeding with `stdout`.
+ */
+export const wranglerWriting =
+  (output: string, stdout = 'success') =>
+  async (
+    _file: string,
+    _args: ReadonlyArray<string>,
+    {env}: ExecFileOptions
+  ) => {
+    await appendFile(env[WRANGLER_OUTPUT_FILE_PATH] ?? '', output)
+    return {stdout, stderr: ''}
+  }

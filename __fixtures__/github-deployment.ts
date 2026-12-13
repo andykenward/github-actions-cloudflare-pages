@@ -3,7 +3,10 @@ import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_DEPLOYMENT_ID,
-  MOCK_PROJECT_NAME
+  MOCK_PREVIEW_DEPLOYMENT_ID,
+  MOCK_PREVIEW_ID,
+  MOCK_PROJECT_NAME,
+  MOCK_WORKER_NAME
 } from '@/tests/helpers/api.js'
 
 /** A listed deployment, as `getGitHubDeployments` decodes one. */
@@ -19,4 +22,36 @@ export const DEPLOYMENT: GitHubDeployment = {
     url: 'https://4834e1f5.cloudflare-pages-action-a5z.pages.dev',
     commentId: 'IC_kwDOJn0nrM55B77z'
   }
+}
+
+/** A listed Workers preview deployment, as the Workers action records it. */
+export const WORKERS_PREVIEW_DEPLOYMENT: GitHubDeployment = {
+  node_id: 'DE_kwDOJn0nrM5WorkersPreview',
+  environment: 'preview',
+  payload: {
+    url: 'https://7250a33c-gha-pages-spike.example.workers.dev',
+    commentId: 'IC_kwDOJn0nrM5WorkersComment',
+    cloudflare: {
+      id: MOCK_PREVIEW_DEPLOYMENT_ID,
+      accountId: MOCK_ACCOUNT_ID,
+      workerName: MOCK_WORKER_NAME,
+      environment: 'preview',
+      previewId: MOCK_PREVIEW_ID
+    }
+  }
+}
+
+/** A listed Workers production deploy: no Preview, and no comment. */
+export const WORKERS_PRODUCTION_DEPLOYMENT: GitHubDeployment = {
+  node_id: 'DE_kwDOJn0nrM5WorkersProduction',
+  environment: 'production',
+  payload: JSON.stringify({
+    url: 'https://gha-pages-spike.example.workers.dev',
+    cloudflare: {
+      id: '52be4293-2262-49cc-b721-9bbd4a663001',
+      accountId: MOCK_ACCOUNT_ID,
+      workerName: MOCK_WORKER_NAME,
+      environment: 'production'
+    }
+  })
 }

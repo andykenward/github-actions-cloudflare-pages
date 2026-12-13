@@ -48,7 +48,8 @@ export default defineConfig({
       '@/payloads/': `${path.resolve(process.cwd(), '__generated__/payloads')}/`,
       '@/responses/': `${path.resolve(process.cwd(), '__generated__/responses')}/`,
       '@/tests/': `${path.resolve(process.cwd(), '__tests__')}/`,
-      '@/types/': `${path.resolve(process.cwd(), '__generated__/types')}/`
+      '@/types/': `${path.resolve(process.cwd(), '__generated__/types')}/`,
+      '@/workers/': `${path.resolve(process.cwd(), 'src/workers')}/`
     }
   }
 })

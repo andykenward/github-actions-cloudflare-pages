@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+
+name: 'GitHub Action for Cloudflare Workers'
+description: 'Deploy a Cloudflare Worker with static assets to production or a Preview with Wrangler, record a GitHub Deployment, and comment the preview URL on the pull request'
+branding:
+  icon: 'upload-cloud'
+  color: 'orange'
+inputs:
+  cloudflare-api-token:
+    description: 'Cloudflare API token with the Workers Scripts Edit permission. Pass it from a secret; it is masked in logs.'
+    required: true
+  cloudflare-account-id:
+    description: 'Cloudflare account ID'
+    required: true
+  cloudflare-environment:
+    description: 'Where to deploy: production (wrangler deploy) or preview (wrangler preview, a Preview named after the branch). There is no default.'
+    required: true
+  cloudflare-worker-name:
+    description: 'Name of the Worker to deploy. Defaults to the name in the Wrangler config file. With cloudflare-environment preview, a Worker that does not exist yet is created.'
+    required: false
+  github-token:
+    description: 'GitHub token. With GITHUB_TOKEN, grant contents: read, deployments: write and pull-requests: write (plus actions: read for private repositories).'
+    required: true
+  github-environment:
+    description: 'Existing GitHub Environment to record the deployment in, e.g. production or preview. The action cannot create it: create it in the repository settings first.'
+    required: true
+  pr-number:
+    description: 'Pull request number to comment on. If not set, it is detected from the event; for workflow_dispatch and workflow_run the step fails when no pull request matches. Set it for pull requests from forks under workflow_run.'
+    required: false
+  working-directory:
+    description: 'Directory to run Wrangler from: where the Wrangler config file is. Defaults to the job working directory.'
+    required: false
+  wrangler-version:
+    description: 'Exact Wrangler version to run with npx, 4.136.0 or newer (no tags or ranges). Defaults to the version this release of the action pins.'
+    required: false
+  branch:
+    description: 'Name of the Preview to deploy to, with cloudflare-environment preview. Defaults to the branch from the GitHub context.'
+    required: false
+  wrangler-comment-output:
+    description: 'Whether the pull request comment includes the Wrangler CLI output: true or false. Defaults to true. The wrangler output and the job summary are unaffected.'
+    required: false
+    default: 'true'
+
+outputs:
+  id:
+    description: 'Preview deployment ID, or the version ID of a production deploy'
+  url:
+    description: 'URL of this preview deployment, or the production URL'
+  environment:
+    description: 'Cloudflare environment of the deployment: production or preview'
+  alias:
+    description: 'Preview URL that follows the branch, or the production URL'
+  wrangler:
+    description: 'Wrangler CLI output'
+
+runs:
+  using: node24
+  main: ../dist/workers/index.js

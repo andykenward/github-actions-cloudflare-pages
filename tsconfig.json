@@ -28,7 +28,8 @@
       "@/payloads/*": ["./__generated__/payloads/*"],
       "@/responses/*": ["./__generated__/responses/*"],
       "@/tests/*": ["./__tests__/*"],
-      "@/types/*": ["./__generated__/types/*"]
+      "@/types/*": ["./__generated__/types/*"],
+      "@/workers/*": ["./src/workers/*"]
     },
     "plugins": [
       {

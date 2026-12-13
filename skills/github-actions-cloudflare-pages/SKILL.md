@@ -5,7 +5,9 @@ description: Set up the andykenward/github-actions-cloudflare-pages GitHub Actio
 
 # Deploy to Cloudflare Pages with andykenward/github-actions-cloudflare-pages
 
-Full docs: [README](https://github.com/andykenward/github-actions-cloudflare-pages#readme) · [delete action](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/delete/README.md) · [action.yml](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/action.yml)
+Full docs: [README](https://github.com/andykenward/github-actions-cloudflare-pages#readme) · [delete action](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/delete/README.md) · [workers action](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/workers/README.md) · [action.yml](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/action.yml)
+
+This skill covers Cloudflare Pages. If the project deploys a Worker with static assets (a Wrangler config with `assets`), or the user is moving off Pages, set up the [`/workers` sub-action](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/workers/README.md) instead: it takes `cloudflare-environment` (`production` or `preview`) in place of `cloudflare-project-name` and `directory`, and its token needs **Workers Scripts: Edit**. The delete action cleans up both.
 
 ## 1. Learn the project
 

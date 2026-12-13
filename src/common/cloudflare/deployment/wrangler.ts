@@ -180,7 +180,7 @@ const runWranglerOutput = (
   )
 
 /** What every wrangler command needs, whatever it deploys. */
-type WranglerOptions = {
+export type WranglerOptions = {
   wranglerVersion: string
   apiToken: Redacted.Redacted<string>
   accountId: string
@@ -191,7 +191,7 @@ type WranglerOptions = {
  * Runs a wrangler command with `npx`, returning its stdout and the contents
  * of its output file: one JSON object per line, empty when it wrote none.
  */
-const runWrangler = Effect.fn('runWrangler')(function* (
+export const runWrangler = Effect.fn('runWrangler')(function* (
   commandArguments: ReadonlyArray<string>,
   {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions
 ) {

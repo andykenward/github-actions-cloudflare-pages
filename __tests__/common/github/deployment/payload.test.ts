@@ -1,6 +1,6 @@
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import {describe, expect, vi} from 'vitest'
+import {describe, expect, test, vi} from 'vitest'
 
 import type {
   PayloadGithubDeploymentV1,
@@ -8,7 +8,11 @@ import type {
 } from '@/common/github/deployment/types.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {getPayload} from '@/common/github/deployment/payload.js'
+import {
+  getPayload,
+  isPayloadV1,
+  payloadProduct
+} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -29,6 +33,17 @@ const PAYLOAD_V2 = {
     projectName: 'cf-project'
   },
   commentId: 'comment-id-123',
+  url: 'https://example.com'
+} as const satisfies PayloadGithubDeploymentV2
+
+const PAYLOAD_WORKERS = {
+  cloudflare: {
+    id: 'cf-id',
+    accountId: 'cf-account-id',
+    workerName: 'cf-worker',
+    environment: 'preview',
+    previewId: 'cf-preview-id'
+  },
   url: 'https://example.com'
 } as const satisfies PayloadGithubDeploymentV2
 
@@ -182,5 +197,41 @@ describe('getPayload', () => {
         expect(cloudflare.accountId).toBe('mock-cloudflare-account-id')
       })
     )
+  })
+
+  it.effect('decodes a Workers payload, object or JSON string', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      expect(yield* decode(PAYLOAD_WORKERS)).toStrictEqual(PAYLOAD_WORKERS)
+      expect(yield* decode(JSON.stringify(PAYLOAD_WORKERS))).toStrictEqual(
+        PAYLOAD_WORKERS
+      )
+    })
+  )
+})
+
+describe(payloadProduct, () => {
+  test.each([
+    {payload: PAYLOAD_WORKERS, product: 'workers'},
+    {payload: JSON.stringify(PAYLOAD_WORKERS), product: 'workers'},
+    {payload: PAYLOAD_V2, product: 'pages'},
+    {payload: PAYLOAD_V1, product: 'pages'},
+    // Counted as it always was, before Workers support.
+    {payload: 'not json', product: 'pages'}
+  ])('reads $payload as $product', ({payload, product}) => {
+    expect(payloadProduct(payload)).toBe(product)
+  })
+})
+
+describe(isPayloadV1, () => {
+  test.each([
+    {payload: PAYLOAD_V1, expected: true},
+    {payload: JSON.stringify(PAYLOAD_V1), expected: true},
+    {payload: PAYLOAD_V2, expected: false},
+    {payload: PAYLOAD_WORKERS, expected: false},
+    {payload: 'not json', expected: false}
+  ])('is $expected for $payload', ({payload, expected}) => {
+    expect(isPayloadV1(payload)).toBe(expected)
   })
 })

@@ -17,23 +17,34 @@ import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
 const DEPLOYMENT_NOT_FOUND_CODE = 8_000_009
 
 /**
+ * Cloudflare's "project does not exist" code, sent with HTTP 404. Once a Pages
+ * project is deleted, so are all its deployments.
+ */
+const PROJECT_NOT_FOUND_CODE = 8_000_007
+
+/**
  * Deletes the deployment. Succeeds once it is gone — including when Cloudflare
- * says it never existed — and fails with `CloudflareApiError` otherwise; the
- * caller decides what a failed delete means.
+ * says it never existed, or, with `projectGoneIsDeleted`, that its project
+ * doesn't — and fails with `CloudflareApiError` otherwise; the caller decides
+ * what a failed delete means.
  */
 export const deleteCloudflareDeployment = Effect.fn(
   'deleteCloudflareDeployment'
 )(
-  function* ({
-    id,
-    accountId,
-    projectName
-  }: {
-    /** The Cloudflare deployment id. */
-    id: string
-    accountId: string
-    projectName: string
-  }) {
+  function* (
+    {
+      id,
+      accountId,
+      projectName
+    }: {
+      /** The Cloudflare deployment id. */
+      id: string
+      accountId: string
+      projectName: string
+    },
+    // Read by the pipe argument below.
+    _options: {projectGoneIsDeleted: boolean}
+  ) {
     const cloudflare = yield* CloudflareApi
 
     yield* cloudflare.success(client =>
@@ -45,13 +56,24 @@ export const deleteCloudflareDeployment = Effect.fn(
 
     info(`Cloudflare Deployment Deleted: ${id}`)
   },
-  (effect, {id}) =>
+  (effect, {id, projectName}, {projectGoneIsDeleted}) =>
     Effect.catch(effect, failure => {
-      if (
-        failure.reason._tag === 'ApiErrors' &&
-        failure.reason.code === DEPLOYMENT_NOT_FOUND_CODE
-      ) {
+      if (failure.reason._tag !== 'ApiErrors') {
+        return Effect.fail(failure)
+      }
+      if (failure.reason.code === DEPLOYMENT_NOT_FOUND_CODE) {
         warning(`Cloudflare Deployment might have been deleted already: ${id}`)
+        return Effect.void
+      }
+      // A project name read from an input (legacy payloads) may be a typo,
+      // which gives this same error, so only an embedded name is trusted.
+      if (
+        projectGoneIsDeleted &&
+        failure.reason.code === PROJECT_NOT_FOUND_CODE
+      ) {
+        warning(
+          `Cloudflare Pages project ${projectName} no longer exists, so neither does deployment ${id}`
+        )
         return Effect.void
       }
       return Effect.fail(failure)

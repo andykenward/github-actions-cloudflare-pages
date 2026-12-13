@@ -6,12 +6,15 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
+import type {GitHubDeployment} from '@/common/github/deployment/get.js'
+import type {CloudflareProduct} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
 import {batchDelete, PREFIX} from '@/common/batch-delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
+import {payloadProduct} from '@/common/github/deployment/payload.js'
 import {code, escapeHtml, headerRow, link} from '@/common/html.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -95,22 +98,51 @@ export const DeleteLayer = Layer.mergeAll(
   PayloadV1Inputs.layer
 )
 
+/**
+ * The deployments to delete, newest first: those of `product` (both when
+ * `undefined`), less the newest `keepLatest` of each product. Counting each
+ * product apart keeps a live deployment of both while a repository moves from
+ * Pages to Workers: shared, a run of Workers deploys would push the live Pages
+ * one out of the count.
+ */
+const runSelect = (
+  deployments: ReadonlyArray<GitHubDeployment>,
+  keepLatest: number,
+  product: CloudflareProduct | undefined
+): ReadonlyArray<GitHubDeployment> => {
+  const counts: Record<CloudflareProduct, number> = {pages: 0, workers: 0}
+  const selected = deployments.filter(deployment => {
+    const deploymentProduct = payloadProduct(deployment.payload)
+    if (product !== undefined && deploymentProduct !== product) {
+      return false
+    }
+    counts[deploymentProduct] += 1
+    return counts[deploymentProduct] > keepLatest
+  })
+  assert.ok(selected.length <= deployments.length)
+  assert.ok(counts.pages + counts.workers <= deployments.length)
+  return selected
+}
+
 /** See the note on `run` in `src/deploy/main.ts`. */
 export const run = Effect.gen(function* () {
-  const {keepLatest, gitHubEnvironment} = yield* DeleteInputs
+  const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
   const deploymentsListed = yield* getGitHubDeployments({
     environment: gitHubEnvironment
   })
 
   if (deploymentsListed.length > 0 && keepLatest) {
-    info(`${PREFIX} Keeping latest ${keepLatest} deployments`)
+    info(
+      `${PREFIX} Keeping the latest ${keepLatest} deployments of each Cloudflare product`
+    )
   }
-  // Listed newest first, so the first `keepLatest` are the ones to keep.
-  const deploymentsRemaining = keepLatest
-    ? deploymentsListed.slice(keepLatest)
-    : deploymentsListed
-  assert.ok(deploymentsRemaining.length <= deploymentsListed.length)
+  // Listed newest first, so the first `keepLatest` of each are kept.
+  const deploymentsRemaining = runSelect(
+    deploymentsListed,
+    keepLatest,
+    cloudflareProduct
+  )
 
   if (deploymentsRemaining.length > DELETE_COUNT_MAX) {
     warning(

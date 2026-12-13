@@ -27,6 +27,12 @@ const DEPLOYMENT = {
   projectName: MOCK_PROJECT_NAME
 }
 
+/** The project name came from the payload, so a missing project is trusted. */
+const EMBEDDED = {projectGoneIsDeleted: true}
+
+/** The project name came from an input (a V1 payload), which may be a typo. */
+const FROM_INPUT = {projectGoneIsDeleted: false}
+
 const REQUEST_FAILED = `A request to the Cloudflare API (https://api.cloudflare.com${MOCK_API_PATH_DEPLOYMENTS_DELETE}) failed.`
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
@@ -55,7 +61,9 @@ describe('deleteCloudflareDeployment', () => {
         'DELETE'
       )
 
-      expect(yield* deleteCloudflareDeployment(DEPLOYMENT)).toBeUndefined()
+      expect(
+        yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+      ).toBeUndefined()
       expect(info).toHaveBeenCalledWith(
         `Cloudflare Deployment Deleted: ${MOCK_DEPLOYMENT_ID}`
       )
@@ -74,13 +82,37 @@ describe('deleteCloudflareDeployment', () => {
         'DELETE'
       )
 
-      expect(yield* deleteCloudflareDeployment(DEPLOYMENT)).toBeUndefined()
+      expect(
+        yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+      ).toBeUndefined()
       expect(warning).toHaveBeenCalledWith(
         `Cloudflare Deployment might have been deleted already: ${MOCK_DEPLOYMENT_ID}`
       )
       expect(info).not.toHaveBeenCalled()
       // A tolerated error leaves no error annotation on the run.
     }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect(
+    'counts a deployment as deleted when the project the payload names is gone',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(2)
+
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENTS_DELETE,
+          RESPONSE_PROJECT_NOT_FOUND,
+          404,
+          'DELETE'
+        )
+
+        expect(
+          yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+        ).toBeUndefined()
+        expect(warning).toHaveBeenCalledWith(
+          `Cloudflare Pages project ${MOCK_PROJECT_NAME} no longer exists, so neither does deployment ${MOCK_DEPLOYMENT_ID}`
+        )
+      }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 
   it.effect.each<{
@@ -90,7 +122,7 @@ describe('deleteCloudflareDeployment', () => {
     reason: string
   }>([
     {
-      title: 'the project does not exist',
+      title: 'the project does not exist, named by an input',
       response: RESPONSE_PROJECT_NOT_FOUND,
       status: 404,
       reason: `${REQUEST_FAILED} Project not found. The specified project name does not match any of your existing projects. [code: 8000007]`
@@ -112,7 +144,9 @@ describe('deleteCloudflareDeployment', () => {
         'DELETE'
       )
 
-      const failure = yield* Effect.flip(deleteCloudflareDeployment(DEPLOYMENT))
+      const failure = yield* Effect.flip(
+        deleteCloudflareDeployment(DEPLOYMENT, FROM_INPUT)
+      )
 
       expect(failure).toMatchObject({
         _tag: 'CloudflareApiError',
@@ -131,7 +165,9 @@ describe('deleteCloudflareDeployment', () => {
         .interceptCloudflareRaw(MOCK_API_PATH_DEPLOYMENTS_DELETE, 'DELETE')
         .reply(204, '')
 
-      const failure = yield* Effect.flip(deleteCloudflareDeployment(DEPLOYMENT))
+      const failure = yield* Effect.flip(
+        deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+      )
 
       expect(failure).toMatchObject({
         _tag: 'CloudflareApiError',
@@ -148,7 +184,9 @@ describe('deleteCloudflareDeployment', () => {
         .interceptCloudflareRaw(MOCK_API_PATH_DEPLOYMENTS_DELETE, 'DELETE')
         .replyWithError(new Error('socket hang up'))
 
-      const failure = yield* Effect.flip(deleteCloudflareDeployment(DEPLOYMENT))
+      const failure = yield* Effect.flip(
+        deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+      )
 
       expect(failure).toMatchObject({
         _tag: 'CloudflareApiError',

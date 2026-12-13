@@ -9,22 +9,30 @@ import type {GitHubGraphQLError} from '@/common/github/api/client.js'
 import {batchDelete} from '@/common/batch-delete.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
-import {DEPLOYMENT} from '@/fixtures/github-deployment.js'
+import {
+  DEPLOYMENT,
+  WORKERS_PREVIEW_DEPLOYMENT,
+  WORKERS_PRODUCTION_DEPLOYMENT
+} from '@/fixtures/github-deployment.js'
 import {
   DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
   DeactivateAndDeleteGitHubDeploymentDocument,
   DeploymentStatusState
 } from '@/gql/graphql.js'
 import RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE from '@/responses/api.cloudflare.com/pages/deployments/deployments-delete.response.json' with {type: 'json'}
+import RESPONSE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/projects/project-not-found.response.json' with {type: 'json'}
 import RESPONSE_CLOUDFLARE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
+import RESPONSE_WORKERS_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
 
 import type {MockApi} from '../helpers/api.js'
 
 import {
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENTS_DELETE,
+  MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
   MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME,
+  MOCK_WORKER_NAME,
   setMockApi
 } from '../helpers/api.js'
 
@@ -295,4 +303,176 @@ describe('batchDelete', () => {
       )
     }).pipe(Effect.provide(TestLayer))
   )
+
+  describe('Workers deployments', () => {
+    const WORKER_LOG_URL = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/${MOCK_WORKER_NAME}/production`
+
+    /** The GitHub request for a Workers deployment with no comment. */
+    const interceptGitHubDelete = (
+      deploymentId: string,
+      environment: string,
+      environmentUrl: string
+    ): void => {
+      mockApi.interceptGithub(
+        {
+          query: DeactivateAndDeleteGitHubDeploymentDocument,
+          variables: {
+            status: {
+              deploymentId,
+              environment,
+              environmentUrl,
+              logUrl: WORKER_LOG_URL,
+              state: DeploymentStatusState.Inactive,
+              autoInactive: false
+            },
+            deployment: {id: deploymentId}
+          }
+        },
+        {
+          data: {
+            createDeploymentStatus: {clientMutationId: null},
+            deleteDeployment: {clientMutationId: null}
+          }
+        }
+      )
+    }
+
+    it.effect('deletes a preview deployment, then its GitHub record', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+          RESPONSE_WORKERS_DELETE,
+          200,
+          'DELETE'
+        )
+        const url = 'https://7250a33c-gha-pages-spike.example.workers.dev'
+        mockApi.interceptGithub(
+          {
+            query: DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
+            variables: {
+              status: {
+                deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
+                environment: 'preview',
+                environmentUrl: url,
+                logUrl: WORKER_LOG_URL,
+                state: DeploymentStatusState.Inactive,
+                autoInactive: false
+              },
+              deployment: {id: WORKERS_PREVIEW_DEPLOYMENT.node_id},
+              comment: {id: 'IC_kwDOJn0nrM5WorkersComment'}
+            }
+          },
+          {
+            data: {
+              createDeploymentStatus: {clientMutationId: null},
+              deleteDeployment: {clientMutationId: null},
+              deleteIssueComment: {clientMutationId: null}
+            }
+          }
+        )
+
+        expect(yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT)).toStrictEqual({
+          deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
+          environment: 'preview',
+          environmentUrl: url,
+          commentId: 'IC_kwDOJn0nrM5WorkersComment',
+          success: true
+        })
+      }).pipe(Effect.provide(TestLayer))
+    )
+
+    it.effect('deletes only the GitHub record of a production deploy', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        const url = 'https://gha-pages-spike.example.workers.dev'
+        // No Cloudflare interceptor: a Cloudflare request would fail the row.
+        interceptGitHubDelete(
+          WORKERS_PRODUCTION_DEPLOYMENT.node_id,
+          'production',
+          url
+        )
+
+        expect(yield* batchDelete(WORKERS_PRODUCTION_DEPLOYMENT)).toStrictEqual(
+          {
+            deploymentId: WORKERS_PRODUCTION_DEPLOYMENT.node_id,
+            environment: 'production',
+            environmentUrl: url,
+            commentId: undefined,
+            success: true
+          }
+        )
+      }).pipe(Effect.provide(TestLayer))
+    )
+  })
+
+  describe('a deleted Pages project', () => {
+    it.effect('counts the deployment deleted when its payload names it', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENTS_DELETE,
+          RESPONSE_PROJECT_NOT_FOUND,
+          404,
+          'DELETE'
+        )
+        mockApi.interceptGithub(
+          {
+            query: DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
+            variables: {
+              status: {
+                deploymentId: 'DE_kwDOJn0nrM5U35aT',
+                environment: 'preview',
+                environmentUrl: ENVIRONMENT_URL,
+                logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/mock-cloudflare-project-name/${MOCK_DEPLOYMENT_ID}`,
+                state: DeploymentStatusState.Inactive,
+                autoInactive: false
+              },
+              deployment: {id: 'DE_kwDOJn0nrM5U35aT'},
+              comment: {id: 'IC_kwDOJn0nrM55B77z'}
+            }
+          },
+          {
+            data: {
+              createDeploymentStatus: {clientMutationId: null},
+              deleteDeployment: {clientMutationId: null},
+              deleteIssueComment: {clientMutationId: null}
+            }
+          }
+        )
+
+        expect((yield* batchDelete(DEPLOYMENT)).success).toBe(true)
+      }).pipe(Effect.provide(TestLayer))
+    )
+
+    it.effect('fails the row when an input names it (a V1 payload)', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENTS_DELETE,
+          RESPONSE_PROJECT_NOT_FOUND,
+          404,
+          'DELETE'
+        )
+
+        expect(
+          yield* batchDelete({
+            ...DEPLOYMENT,
+            payload: {
+              url: ENVIRONMENT_URL,
+              commentId: 'IC_kwDOJn0nrM55B77z',
+              cloudflareId: MOCK_DEPLOYMENT_ID
+            }
+          })
+        ).toMatchObject({
+          success: false,
+          error: 'Deleting Cloudflare deployment failed'
+        })
+      }).pipe(Effect.provide(TestLayer))
+    )
+  })
 })

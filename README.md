@@ -4,13 +4,16 @@
 
 Deploy your build output to [Cloudflare Pages] with [Wrangler], while tracking every release through [GitHub Environments] and [GitHub Deployment]. On a [pull request], it creates a preview deployment and comments the URL on the PR.
 
+> [!TIP]
+> Cloudflare now recommends Workers with static assets over Pages for new sites. To deploy a Worker the same way, with Previews for pull requests, use the [`/workers`](./workers/README.md) sub-action.
+
 **Features**
 
 - Deploy to [Cloudflare Pages] and wait for the deployment to finish — the step fails if the build fails or isn't live within 10 minutes.
 - Track releases with [GitHub Environments] & [GitHub Deployment].
 - Comment the deployment URL on pull requests.
 - Write a [job summary] of each deployment.
-- Delete old deployments with the companion [`/delete`](./delete/README.md) action.
+- Delete old deployments with the companion [`/delete`](./delete/README.md) action, which also deletes [`/workers`](./workers/README.md) deployments.
 - Run Wrangler from a subfolder via the `working-directory` input — handy for monorepos where `functions` isn't in the repo root.
 
 ## Quick start

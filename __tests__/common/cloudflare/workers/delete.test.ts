@@ -1,0 +1,182 @@
+import {info, warning} from '@actions/core'
+import {it} from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
+
+import type {FetchResult} from '@/common/cloudflare/types.js'
+import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
+import type {MockApi} from '@/tests/helpers/api.js'
+
+import {deleteWorkersDeployment} from '@/common/cloudflare/workers/delete.js'
+import RESPONSE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
+import RESPONSE_ACTIVE from '@/responses/api.cloudflare.com/workers/previews/deployment-active.response.json' with {type: 'json'}
+import RESPONSE_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
+import RESPONSE_NOT_FOUND from '@/responses/api.cloudflare.com/workers/previews/deployment-not-found.response.json' with {type: 'json'}
+import RESPONSE_PREVIEW_DELETE from '@/responses/api.cloudflare.com/workers/previews/preview-delete.response.json' with {type: 'json'}
+import RESPONSE_PREVIEW_NOT_FOUND from '@/responses/api.cloudflare.com/workers/previews/preview-not-found.response.json' with {type: 'json'}
+import RESPONSE_WORKER_NOT_FOUND from '@/responses/api.cloudflare.com/workers/previews/worker-not-found.response.json' with {type: 'json'}
+import {
+  getMockApi,
+  MOCK_ACCOUNT_ID,
+  MOCK_API_PATH_PREVIEW_DELETE,
+  MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+  MOCK_PREVIEW_DEPLOYMENT_ID,
+  MOCK_PREVIEW_ID,
+  MOCK_WORKER_NAME
+} from '@/tests/helpers/api.js'
+import {CloudflareApiTestLayer} from '@/tests/helpers/layers.js'
+
+vi.mock(import('@actions/core'))
+
+const PREVIEW: WorkersCloudflare = {
+  id: MOCK_PREVIEW_DEPLOYMENT_ID,
+  accountId: MOCK_ACCOUNT_ID,
+  workerName: MOCK_WORKER_NAME,
+  environment: 'preview',
+  previewId: MOCK_PREVIEW_ID
+}
+
+// `Effect.fn` returns an anonymous function, so the title is a string.
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('deleteWorkersDeployment', () => {
+  let mockApi: MockApi
+
+  beforeEach(() => {
+    mockApi = getMockApi()
+  })
+
+  afterEach(async () => {
+    mockApi.mockAgent.assertNoPendingInterceptors()
+    await mockApi.mockAgent.close()
+  })
+
+  it.effect('leaves a production version on Cloudflare', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      // No interceptor: any request would fail.
+      yield* deleteWorkersDeployment({
+        id: 'v1',
+        accountId: MOCK_ACCOUNT_ID,
+        workerName: MOCK_WORKER_NAME,
+        environment: 'production'
+      })
+
+      expect(info).toHaveBeenCalledWith(
+        'Cloudflare Workers production version kept: v1'
+      )
+      expect(warning).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('deletes a preview deployment', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        RESPONSE_DELETE,
+        200,
+        'DELETE'
+      )
+
+      yield* deleteWorkersDeployment(PREVIEW)
+
+      expect(info).toHaveBeenCalledWith(
+        `Cloudflare Workers preview deployment deleted: ${MOCK_PREVIEW_DEPLOYMENT_ID}`
+      )
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect(
+    "deletes the Preview when it is the Preview's latest deployment",
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+          RESPONSE_ACTIVE,
+          409,
+          'DELETE'
+        )
+        // Not forced: a Preview another Worker still references stays.
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_PREVIEW_DELETE,
+          RESPONSE_PREVIEW_DELETE,
+          200,
+          'DELETE'
+        )
+
+        yield* deleteWorkersDeployment(PREVIEW)
+
+        expect(info).toHaveBeenCalledWith(
+          `Cloudflare Workers Preview deleted, as ${MOCK_PREVIEW_DEPLOYMENT_ID} was its latest deployment: ${MOCK_PREVIEW_ID}`
+        )
+      }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect.each<{gone: string; response: FetchResult}>([
+    {gone: 'deployment', response: RESPONSE_NOT_FOUND},
+    {gone: 'Preview', response: RESPONSE_PREVIEW_NOT_FOUND},
+    {gone: 'Worker', response: RESPONSE_WORKER_NOT_FOUND}
+  ])('counts a deployment whose  is gone as deleted', ({gone, response}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        response,
+        404,
+        'DELETE'
+      )
+
+      yield* deleteWorkersDeployment(PREVIEW)
+
+      expect(warning).toHaveBeenCalledWith(
+        `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${MOCK_PREVIEW_DEPLOYMENT_ID}`
+      )
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('counts a Preview deleted meanwhile as deleted', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        RESPONSE_ACTIVE,
+        409,
+        'DELETE'
+      )
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DELETE,
+        RESPONSE_PREVIEW_NOT_FOUND,
+        404,
+        'DELETE'
+      )
+
+      yield* deleteWorkersDeployment(PREVIEW)
+
+      expect(warning).toHaveBeenCalledOnce()
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('fails on any other error, such as a missing permission', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        RESPONSE_UNAUTHORIZED,
+        403,
+        'DELETE'
+      )
+
+      const failure = yield* Effect.flip(deleteWorkersDeployment(PREVIEW))
+
+      expect(failure._tag).toBe('CloudflareApiError')
+      expect(warning).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+})

@@ -9,15 +9,38 @@ export const PayloadV1 = Schema.Struct({
   cloudflareId: Schema.String
 })
 
-/** The current payload shape, written by `createGitHubDeployment`. */
+/** Where a Cloudflare Pages deployment lives. */
+const PagesCloudflare = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  projectName: Schema.String
+})
+
+/**
+ * Where a Cloudflare Workers deployment lives. `id` is a preview deployment's
+ * id, or a production deploy's version id; `previewId` is the Preview a
+ * preview deployment belongs to, and absent for production.
+ *
+ * It has no `projectName`, so a delete action released before Workers support
+ * rejects it as an invalid payload instead of calling the Pages API with it.
+ */
+export const WorkersCloudflare = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  workerName: Schema.String,
+  environment: Schema.Literals(['production', 'preview']),
+  previewId: Schema.optional(Schema.String)
+})
+
+/**
+ * The current payload shape, written by `createGitHubDeployment`. Pages comes
+ * first in the union: a Pages payload has no `workerName`, a Workers one no
+ * `projectName`, so each decodes as exactly one member.
+ */
 export const PayloadV2 = Schema.Struct({
   url: Schema.String,
   commentId: CommentId,
-  cloudflare: Schema.Struct({
-    id: Schema.String,
-    accountId: Schema.String,
-    projectName: Schema.String
-  })
+  cloudflare: Schema.Union([PagesCloudflare, WorkersCloudflare])
 })
 
 export type PayloadGithubDeploymentV1 = typeof PayloadV1.Type
@@ -36,3 +59,10 @@ export const GitHubDeployment = Schema.Struct({
 export type GitHubDeployment = typeof GitHubDeployment.Type
 
 export type PayloadGithubDeploymentV2 = typeof PayloadV2.Type
+
+export type WorkersCloudflare = typeof WorkersCloudflare.Type
+
+/** Narrows a payload's `cloudflare` to the Workers member. */
+export const isWorkersCloudflare = (
+  cloudflare: PayloadGithubDeploymentV2['cloudflare']
+): cloudflare is WorkersCloudflare => 'workerName' in cloudflare

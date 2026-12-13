@@ -1,0 +1,2 @@
+{"type":"wrangler-session","version":1,"wrangler_version":"4.171.0","command_line_args":["deploy","--tag=ccc3333"],"log_file_path":"/home/runner/.config/.wrangler/logs/wrangler.log","timestamp":"2026-12-13T19:15:08.829Z"}
+{"type":"deploy","version":1,"worker_name":"gha-pages-spike","worker_tag":"99ecd11a8dd54a579e3eff169ae9b0bc","version_id":"52be4293-2262-49cc-b721-9bbd4a663001","targets":["https://gha-pages-spike.example.workers.dev"],"worker_name_overridden":false,"bundle_size":{"raw_bytes":443,"gzip_bytes":298},"timestamp":"2026-12-13T19:15:15.304Z"}

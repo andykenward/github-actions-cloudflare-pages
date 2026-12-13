@@ -9,6 +9,7 @@ import type {CreateGitHubDeploymentMutation} from '@/gql/graphql.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
+import {workersDeployment} from '@/common/cloudflare/workers/create.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
@@ -55,7 +56,8 @@ describe('createGitHubDeployment', () => {
   /** Expects the `createDeployment` mutation recording `payload`. */
   const interceptCreateDeployment = (
     payload: string,
-    response: GraphqlResponse<CreateGitHubDeploymentMutation>
+    response: GraphqlResponse<CreateGitHubDeploymentMutation>,
+    description = 'Cloudflare Pages Deployment: 206e215c-33b3-4ce4-adf4-7fc6c9b65483'
   ) =>
     mockApi.interceptGithub(
       {
@@ -66,8 +68,7 @@ describe('createGitHubDeployment', () => {
             repositoryId: 'MDEwOlJlcG9zaXRvcnkxODY4NTMwMDI=',
             refId: ENVIRONMENT.refId,
             environment: 'preview',
-            description:
-              'Cloudflare Pages Deployment: 206e215c-33b3-4ce4-adf4-7fc6c9b65483',
+            description,
             payload,
             autoMerge: false,
             requiredContexts: []
@@ -173,5 +174,53 @@ describe('createGitHubDeployment', () => {
           'Resource not accessible by integration'
         )
       }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('records a Workers deployment with a Workers payload', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const url = 'https://7250a33c-gha-pages-spike.example.workers.dev'
+      const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/gha-pages-spike/production`
+      interceptCreateDeployment(
+        `{"url":"${url}","cloudflare":{"id":"d-1","accountId":"${MOCK_ACCOUNT_ID}","workerName":"gha-pages-spike","environment":"preview","previewId":"p-1"}}`,
+        {data: {createDeployment: {deployment: {id: GITHUB_DEPLOYMENT_ID}}}},
+        'Cloudflare Workers Deployment: d-1'
+      )
+      mockApi.interceptGithub(
+        {
+          query: CreateGitHubDeploymentStatusDocument,
+          variables: {
+            input: {
+              deploymentId: GITHUB_DEPLOYMENT_ID,
+              environment: 'preview',
+              environmentUrl: url,
+              logUrl,
+              state: DeploymentStatusState.Success,
+              autoInactive: false
+            }
+          }
+        },
+        {data: {createDeploymentStatus: {clientMutationId: null}}}
+      )
+
+      expect(
+        yield* createGitHubDeployment({
+          deployment: workersDeployment({
+            url,
+            alias: url,
+            cloudflare: {
+              id: 'd-1',
+              accountId: MOCK_ACCOUNT_ID,
+              workerName: 'gha-pages-spike',
+              environment: 'preview',
+              previewId: 'p-1'
+            }
+          }),
+          commentId: undefined,
+          environment: ENVIRONMENT
+        })
+      ).toBeUndefined()
+    }).pipe(Effect.provide(CommonLayer))
   )
 })

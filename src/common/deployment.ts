@@ -6,7 +6,7 @@ import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
  */
 export type Deployment = {
   /** The Cloudflare product, as the comment and descriptions word it. */
-  product: 'Cloudflare Pages'
+  product: 'Cloudflare Pages' | 'Cloudflare Workers'
   id: string
   /** The URL that always points to this deployment. */
   url: string
@@ -15,7 +15,7 @@ export type Deployment = {
   /** The Cloudflare environment: production or preview. */
   environment: string
   /** What `name` is, as the comment words it. */
-  nameLabel: 'Project'
+  nameLabel: 'Project' | 'Worker'
   name: string
   /** The deployment's page in the Cloudflare dashboard. */
   logUrl: string

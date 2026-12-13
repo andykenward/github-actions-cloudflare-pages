@@ -7,7 +7,7 @@ import * as HttpClientError from 'effect/http/HttpClientError'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
-import type {CloudflarePagesError} from '@/cloudflare/pages.js'
+import type {CloudflareError} from '@/cloudflare/api.js'
 
 import {Envelope} from '../types.js'
 import {
@@ -35,12 +35,22 @@ export type ClientResponse<Result> = readonly [
 ]
 
 /**
- * What a generated operation fails with: `CloudflarePagesError` for a 4xx
+ * A 2xx response whose body's `result` isn't read (e.g. DELETE). Some
+ * operations' bodies declare no `result` at all, so they don't fit
+ * `ClientResponse`.
+ */
+export type ClientResponseBody = readonly [
+  body: object,
+  response: HttpClientResponse.HttpClientResponse
+]
+
+/**
+ * What a generated operation fails with: `CloudflareError` for a 4xx
  * with a JSON body, `HttpClientError` for everything else.
  */
 export type OperationError =
   | HttpClientError.HttpClientError
-  | CloudflarePagesError<string, unknown>
+  | CloudflareError<string, unknown>
 
 const fail = (
   reason: CloudflareApiError['reason']
@@ -79,7 +89,7 @@ const errorReason = (
  * The envelope of a 2xx response, or the reason it has none that reports
  * success: a body that is no envelope, or one that still says `success: false`.
  */
-const envelope = ([body, response]: ClientResponse<unknown>): Result.Result<
+const envelope = ([body, response]: ClientResponseBody): Result.Result<
   Envelope,
   CloudflareApiError
 > => {
@@ -113,7 +123,7 @@ export const unwrap = <R>(
 
 /** For a request with no meaningful `result` (e.g. DELETE): success or why not. */
 export const unwrapSuccess = (
-  clientResponse: ClientResponse<unknown>
+  clientResponse: ClientResponseBody
 ): Result.Result<void, CloudflareApiError> =>
   envelope(clientResponse).pipe(Result.map(() => void 0))
 

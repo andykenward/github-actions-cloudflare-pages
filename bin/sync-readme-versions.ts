@@ -21,7 +21,7 @@ const TOKEN = process.env['GITHUB_TOKEN']
  * references in a file's content with the given SHA and version.
  *
  * Handles both tag-only (`@v3.0.0`) and SHA+tag (`@abc123 #v3.0.0`) forms, for
- * the main action and its /delete sub-action.
+ * the main action and its /delete and /workers sub-actions.
  */
 export function replaceVersionReferences(
   content: string,
@@ -30,7 +30,7 @@ export function replaceVersionReferences(
 ): string {
   return content
     .replaceAll(
-      /(andykenward\/github-actions-cloudflare-pages\/delete)@\S+(?:\s+#v[\d.]+)?/g,
+      /(andykenward\/github-actions-cloudflare-pages\/(?:delete|workers))@\S+(?:\s+#v[\d.]+)?/g,
       `$1@${sha} #v${version}`
     )
     .replaceAll(
@@ -113,8 +113,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const files = [
     path.join(root, 'README.md'),
     path.join(root, 'delete', 'README.md'),
+    path.join(root, 'workers', 'README.md'),
     path.join(root, '.github', 'workflow-templates', 'deploy.yml'),
     path.join(root, '.github', 'workflow-templates', 'delete.yml'),
+    path.join(root, '.github', 'workflow-templates', 'workers.yml'),
     path.join(root, 'skills', 'github-actions-cloudflare-pages', 'SKILL.md')
   ]
 

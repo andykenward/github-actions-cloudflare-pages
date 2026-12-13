@@ -67,6 +67,16 @@ export type Pages_source_config = {
   readonly repo_name: string
 } & {readonly [x: string]: Schema.Json}
 export type Pages_source_type = 'github' | 'gitlab'
+export type Workers_messages = ReadonlyArray<
+  {
+    readonly code: number
+    readonly documentation_url?: string
+    readonly message: string
+    readonly source?: {readonly pointer?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  } & {readonly [x: string]: Schema.Json}
+>
 export type Pages_api_response_common_failure = {
   readonly errors: ReadonlyArray<
     {
@@ -88,6 +98,26 @@ export type Pages_env_vars = {
 export type Pages_source = {
   readonly config: Pages_source_config
   readonly type: Pages_source_type
+} & {readonly [x: string]: Schema.Json}
+export type Workers_api_response_common = {
+  readonly errors: Workers_messages
+  readonly messages: Workers_messages
+  readonly success: true
+} & {readonly [x: string]: Schema.Json}
+export type Workers_api_response_common_failure = {
+  readonly errors: ReadonlyArray<
+    {
+      readonly code: number
+      readonly documentation_url?: string
+      readonly message: string
+      readonly source?: {readonly pointer?: string} & {
+        readonly [x: string]: Schema.Json
+      }
+    } & {readonly [x: string]: Schema.Json}
+  >
+  readonly messages: Workers_messages
+  readonly result: null
+  readonly success: false
 } & {readonly [x: string]: Schema.Json}
 export type Pages_deployment = {
   readonly aliases: ReadonlyArray<string> | null
@@ -161,6 +191,12 @@ export type PagesDeploymentDeleteDeployment200 = {
 } & {readonly [x: string]: Schema.Json}
 export type PagesDeploymentDeleteDeployment4XX =
   Pages_api_response_common_failure
+export type WorkersPreviewsDeleteParams = {readonly force?: boolean}
+export type WorkersPreviewsDelete200 = Workers_api_response_common
+export type WorkersPreviewsDelete4XX = Workers_api_response_common_failure
+export type WorkersPreviewsDeploymentsDelete200 = Workers_api_response_common
+export type WorkersPreviewsDeploymentsDelete4XX =
+  Workers_api_response_common_failure
 
 export interface OperationConfig {
   /**
@@ -200,7 +236,7 @@ export const make = <E, R>(
         ) => Effect.Effect<HttpClient.HttpClient.With<E, R>>)
       | undefined
   } = {}
-): CloudflarePages<E, R> => {
+): Cloudflare<E, R> => {
   const unexpectedStatus = (response: HttpClientResponse.HttpClientResponse) =>
     Effect.flatMap(
       Effect.orElseSucceed(response.json, () => 'Unexpected status code'),
@@ -291,11 +327,11 @@ export const make = <E, R>(
       response: HttpClientResponse.HttpClientResponse
     ): Effect.Effect<
       never,
-      CloudflarePagesError<Tag, E> | HttpClientError.HttpClientError
+      CloudflareError<Tag, E> | HttpClientError.HttpClientError
     > =>
       Effect.flatMap(
         response.json as Effect.Effect<E, HttpClientError.HttpClientError>,
-        cause => Effect.fail(CloudflarePagesError(tag, cause, response))
+        cause => Effect.fail(CloudflareError(tag, cause, response))
       )
   const onRequest =
     <Config extends OperationConfig>(config: Config | undefined) =>
@@ -322,7 +358,7 @@ export const make = <E, R>(
     pagesDeploymentGetDeployments: (
       accountId,
       projectName,
-      options: Parameters<CloudflarePages['pagesDeploymentGetDeployments']>[2]
+      options: Parameters<Cloudflare['pagesDeploymentGetDeployments']>[2]
     ) =>
       __makePathRequest(
         HttpClientRequest.get,
@@ -351,9 +387,7 @@ export const make = <E, R>(
       accountId,
       projectName,
       deploymentId,
-      options: Parameters<
-        CloudflarePages['pagesDeploymentGetDeploymentInfo']
-      >[3]
+      options: Parameters<Cloudflare['pagesDeploymentGetDeploymentInfo']>[3]
     ) =>
       __makePathRequest(
         HttpClientRequest.get,
@@ -379,7 +413,7 @@ export const make = <E, R>(
       accountId,
       projectName,
       deploymentId,
-      options: Parameters<CloudflarePages['pagesDeploymentDeleteDeployment']>[3]
+      options: Parameters<Cloudflare['pagesDeploymentDeleteDeployment']>[3]
     ) =>
       __makePathRequest(
         HttpClientRequest.delete,
@@ -403,14 +437,69 @@ export const make = <E, R>(
             })
           )
         )
+      ),
+    workersPreviewsDelete: (
+      accountId,
+      workerId,
+      previewId,
+      options: Parameters<Cloudflare['workersPreviewsDelete']>[3]
+    ) =>
+      __makePathRequest(
+        HttpClientRequest.delete,
+        [accountId, workerId, previewId],
+        () =>
+          '/accounts/' +
+          __encodePathParam(accountId) +
+          '/workers/workers/' +
+          __encodePathParam(workerId) +
+          '/previews/' +
+          __encodePathParam(previewId) +
+          ''
+      ).pipe(
+        Effect.flatMap(request =>
+          request.pipe(
+            HttpClientRequest.setUrlParams({
+              force: options?.params?.['force'] as any
+            }),
+            onRequest(options?.config)(['2xx'], {
+              '4xx': 'WorkersPreviewsDelete4XX'
+            })
+          )
+        )
+      ),
+    workersPreviewsDeploymentsDelete: (
+      accountId,
+      workerId,
+      previewId,
+      deploymentId,
+      options: Parameters<Cloudflare['workersPreviewsDeploymentsDelete']>[4]
+    ) =>
+      __makePathRequest(
+        HttpClientRequest.delete,
+        [accountId, workerId, previewId, deploymentId],
+        () =>
+          '/accounts/' +
+          __encodePathParam(accountId) +
+          '/workers/workers/' +
+          __encodePathParam(workerId) +
+          '/previews/' +
+          __encodePathParam(previewId) +
+          '/deployments/' +
+          __encodePathParam(deploymentId) +
+          ''
+      ).pipe(
+        Effect.flatMap(request =>
+          request.pipe(
+            onRequest(options?.config)(['2xx'], {
+              '4xx': 'WorkersPreviewsDeploymentsDelete4XX'
+            })
+          )
+        )
       )
   }
 }
 
-export interface CloudflarePages<
-  E = HttpClientError.HttpClientError,
-  R = never
-> {
+export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
   readonly httpClient: HttpClient.HttpClient.With<E, R>
   /**
    * List the production or preview deployments for a Cloudflare Pages project.
@@ -427,7 +516,7 @@ export interface CloudflarePages<
       WithOptionalResponse<PagesDeploymentGetDeployments200, Config>,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentGetDeployments4XX',
           PagesDeploymentGetDeployments4XX
         >,
@@ -449,7 +538,7 @@ export interface CloudflarePages<
       >,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentGetDeployments4XX',
           PagesDeploymentGetDeployments4XX
         >,
@@ -469,7 +558,7 @@ export interface CloudflarePages<
       WithOptionalResponse<PagesDeploymentGetDeploymentInfo200, Config>,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentGetDeploymentInfo4XX',
           PagesDeploymentGetDeploymentInfo4XX
         >,
@@ -487,7 +576,7 @@ export interface CloudflarePages<
       >,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentGetDeploymentInfo4XX',
           PagesDeploymentGetDeploymentInfo4XX
         >,
@@ -510,7 +599,7 @@ export interface CloudflarePages<
       WithOptionalResponse<PagesDeploymentDeleteDeployment200, Config>,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentDeleteDeployment4XX',
           PagesDeploymentDeleteDeployment4XX
         >,
@@ -533,35 +622,112 @@ export interface CloudflarePages<
       >,
       | E
       | HttpClientError.HttpClientError
-      | CloudflarePagesError<
+      | CloudflareError<
           'PagesDeploymentDeleteDeployment4XX',
           PagesDeploymentDeleteDeployment4XX
         >,
       R
     >
   }
+  /**
+   * Delete a Preview.
+   */
+  readonly workersPreviewsDelete: {
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      options: {
+        readonly params?: WorkersPreviewsDeleteParams | undefined
+        readonly config: Config
+      }
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsDelete200, Config>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<'WorkersPreviewsDelete4XX', WorkersPreviewsDelete4XX>,
+      R
+    >
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      options:
+        | {
+            readonly params?: WorkersPreviewsDeleteParams | undefined
+            readonly config?: Config | undefined
+          }
+        | undefined
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsDelete200, Config | undefined>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<'WorkersPreviewsDelete4XX', WorkersPreviewsDelete4XX>,
+      R
+    >
+  }
+  /**
+   * Delete a preview deployment.
+   */
+  readonly workersPreviewsDeploymentsDelete: {
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      deploymentId: string,
+      options: {readonly config: Config}
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsDeploymentsDelete200, Config>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<
+          'WorkersPreviewsDeploymentsDelete4XX',
+          WorkersPreviewsDeploymentsDelete4XX
+        >,
+      R
+    >
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      deploymentId: string,
+      options: {readonly config?: Config | undefined} | undefined
+    ): Effect.Effect<
+      WithOptionalResponse<
+        WorkersPreviewsDeploymentsDelete200,
+        Config | undefined
+      >,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<
+          'WorkersPreviewsDeploymentsDelete4XX',
+          WorkersPreviewsDeploymentsDelete4XX
+        >,
+      R
+    >
+  }
 }
 
-export interface CloudflarePagesError<Tag extends string, E> {
+export interface CloudflareError<Tag extends string, E> {
   readonly _tag: Tag
   readonly request: HttpClientRequest.HttpClientRequest
   readonly response: HttpClientResponse.HttpClientResponse
   readonly cause: E
 }
 
-class CloudflarePagesErrorImpl extends Data.Error<{
+class CloudflareErrorImpl extends Data.Error<{
   _tag: string
   cause: any
   request: HttpClientRequest.HttpClientRequest
   response: HttpClientResponse.HttpClientResponse
 }> {}
 
-export const CloudflarePagesError = <Tag extends string, E>(
+export const CloudflareError = <Tag extends string, E>(
   tag: Tag,
   cause: E,
   response: HttpClientResponse.HttpClientResponse
-): CloudflarePagesError<Tag, E> =>
-  new CloudflarePagesErrorImpl({
+): CloudflareError<Tag, E> =>
+  new CloudflareErrorImpl({
     _tag: tag,
     cause,
     response,

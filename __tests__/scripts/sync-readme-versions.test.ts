@@ -86,6 +86,18 @@ describe(replaceVersionReferences, () => {
     })
   })
 
+  test('replaces a workers sub-action reference', () => {
+    expect(
+      replaceVersionReferences(
+        'uses: andykenward/github-actions-cloudflare-pages/workers@oldsha123 #v3.6.1',
+        SHA,
+        VERSION
+      )
+    ).toBe(
+      `uses: andykenward/github-actions-cloudflare-pages/workers@${SHA} #v${VERSION}`
+    )
+  })
+
   test('replaces both main and delete references in the same content', () => {
     const content = [
       'uses: andykenward/github-actions-cloudflare-pages@v3.0.0',

@@ -1,6 +1,6 @@
 # GitHub Actions Cloudflare Pages — AI Agent Instructions
 
-Dual-mode GitHub Action for Cloudflare Pages: **deploy** runs `wrangler pages deploy` and records a GitHub Deployment/Environment; **delete** batch-removes old deployments. TypeScript ESM (strict, `verbatimModuleSyntax`, `checkJs`), Effect v4, GraphQL-typed GitHub API, vitest, pnpm.
+GitHub Action for Cloudflare Pages and Workers: **deploy** runs `wrangler pages deploy` and records a GitHub Deployment/Environment; **workers** does the same with `wrangler deploy` / `wrangler preview`; **delete** batch-removes old deployments of either product. TypeScript ESM (strict, `verbatimModuleSyntax`, `checkJs`), Effect v4, GraphQL-typed GitHub API, vitest, pnpm.
 
 ## Critical rules
 
@@ -23,7 +23,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build |
 | `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                       |
-| `pnpm run codegen:cloudflare` | Cloudflare Pages types and client → `__generated__/cloudflare/`                                                            |
+| `pnpm run codegen:cloudflare` | Cloudflare Pages and Workers types and client → `__generated__/cloudflare/`                                                |
 | `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                        |
 | `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                 |
 | `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                     |
@@ -46,7 +46,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
 ## Layout
 
-- `src/deploy/`, `src/delete/` — entry points (`index.ts` → `main.ts`), bundled to `dist/` and run by `action.yml` / `delete/action.yml`.
+- `src/deploy/`, `src/workers/`, `src/delete/` — entry points (`index.ts` → `main.ts`), bundled to `dist/` and run by `action.yml` / `workers/action.yml` / `delete/action.yml`.
 - `src/common/` — shared Effect services and logic: `github/`, `cloudflare/`, inputs, batch delete.
 - `__tests__/` mirrors `src/` with `.test.ts` files; `__fixtures__/` is hand-maintained test data; `input-keys.ts` names every action input.
 - `bin/` — dev scripts (codegen, payload download, version sync). `example/` — the static site + Pages Function this repo's workflows deploy (dogfooding). `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
@@ -62,17 +62,17 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
 These load automatically when you read a matching file. If one hasn't loaded — e.g. in a subagent, or before you've opened a matching file — read it directly.
 
-| Rule                                             | Loads for                                                                                                                   | Covers                                                                                                       |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [graphql.md](rules/graphql.md)                   | `src/**/*.graphql`, `bin/**/*.graphql`, `graphql.config.ts`, `__generated__/gql/`                                           | Writing operations, codegen, mocks                                                                           |
-| [effect.md](rules/effect.md)                     | `src/**/*.ts`, `__tests__/**/*.ts`                                                                                          | Services and layers, entry points, errors, inputs, secrets, polling, summaries, lint                         |
-| [action-runtime.md](rules/action-runtime.md)     | `src/**`, `action.yml`, `delete/action.yml`, `input-keys.ts`, `bin/codegen/cloudflare-pages.ts`                             | Deploy/delete flow, GitHub and Cloudflare clients, adding inputs and Pages endpoints                         |
-| [wrangler-upgrade.md](rules/wrangler-upgrade.md) | `__generated__/cloudflare/`, `src/common/inputs.ts`, `src/common/cloudflare/deployment/wrangler.ts`, `bin/sync-versions.ts` | Checking a wrangler bump for improvements: release notes, type diff, bundle checks, verdicts already reached |
-| [testing.md](rules/testing.md)                   | `__tests__/**`, `**/__mocks__/**`, vitest config                                                                            | Helpers, Effect tests, mocks, wrangler, snapshots                                                            |
-| [tooling.md](rules/tooling.md)                   | `package.json`, TS/lint/format/bundler config, `bin/**`, `.claude/` config, `.devcontainer/**`                              | Dependencies, TypeScript 7, `@effect/tsgo`, scripts, bundling, hooks, debugging                              |
-| [workflows.md](rules/workflows.md)               | `.github/**`                                                                                                                | CI, release, Dependabot, workflow hygiene, signed bot commits                                                |
-| [repos.md](rules/repos.md)                       | `repos/**`, the configs that exclude it, `bin/sync-effect.ts`                                                               | Vendored-source exclusions and the snapshot sync                                                             |
-| [tiger-style.md](rules/tiger-style.md)           | `src/**/*.ts`, `bin/**/*.ts`, `__tests__/**/*.ts`, `.oxlintrc.json`                                                         | Function size, bounds, assertions, explicit errors, naming, and the lint rules behind them                   |
-| [docs.md](rules/docs.md)                         | READMEs, `CONTRIBUTING.md`, `action.yml`, workflow templates, `skills/**`, `.claude/**/*.md`                                | User and contributor docs, Markdown gotchas, maintaining these instructions                                  |
+| Rule                                             | Loads for                                                                                                                                                     | Covers                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [graphql.md](rules/graphql.md)                   | `src/**/*.graphql`, `bin/**/*.graphql`, `graphql.config.ts`, `__generated__/gql/`                                                                             | Writing operations, codegen, mocks                                                                           |
+| [effect.md](rules/effect.md)                     | `src/**/*.ts`, `__tests__/**/*.ts`                                                                                                                            | Services and layers, entry points, errors, inputs, secrets, polling, summaries, lint                         |
+| [action-runtime.md](rules/action-runtime.md)     | `src/**`, the three `action.yml`, `input-keys.ts`, `bin/codegen/cloudflare.ts`                                                                                | Deploy/Workers/delete flow, GitHub and Cloudflare clients, adding inputs and Cloudflare endpoints            |
+| [wrangler-upgrade.md](rules/wrangler-upgrade.md) | `__generated__/cloudflare/`, `src/common/inputs.ts`, `src/common/cloudflare/deployment/wrangler.ts`, `src/common/cloudflare/workers/`, `bin/sync-versions.ts` | Checking a wrangler bump for improvements: release notes, type diff, bundle checks, verdicts already reached |
+| [testing.md](rules/testing.md)                   | `__tests__/**`, `**/__mocks__/**`, vitest config                                                                                                              | Helpers, Effect tests, mocks, wrangler, snapshots                                                            |
+| [tooling.md](rules/tooling.md)                   | `package.json`, TS/lint/format/bundler config, `bin/**`, `.claude/` config, `.devcontainer/**`                                                                | Dependencies, TypeScript 7, `@effect/tsgo`, scripts, bundling, hooks, debugging                              |
+| [workflows.md](rules/workflows.md)               | `.github/**`                                                                                                                                                  | CI, release, Dependabot, workflow hygiene, signed bot commits                                                |
+| [repos.md](rules/repos.md)                       | `repos/**`, the configs that exclude it, `bin/sync-effect.ts`                                                                                                 | Vendored-source exclusions and the snapshot sync                                                             |
+| [tiger-style.md](rules/tiger-style.md)           | `src/**/*.ts`, `bin/**/*.ts`, `__tests__/**/*.ts`, `.oxlintrc.json`                                                                                           | Function size, bounds, assertions, explicit errors, naming, and the lint rules behind them                   |
+| [docs.md](rules/docs.md)                         | READMEs, `CONTRIBUTING.md`, `action.yml`, workflow templates, `skills/**`, `.claude/**/*.md`                                                                  | User and contributor docs, Markdown gotchas, maintaining these instructions                                  |
 
 Record new learnings where they apply: session-wide rules here, path-specific ones in the matching rule.

@@ -9,8 +9,11 @@ import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 import {batchDelete} from '@/common/batch-delete.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
-import {DEPLOYMENT} from '@/fixtures/github-deployment.js'
-import {INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {
+  DEPLOYMENT,
+  WORKERS_PREVIEW_DEPLOYMENT
+} from '@/fixtures/github-deployment.js'
+import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -25,6 +28,28 @@ const withId = (node_id: string): GitHubDeployment => ({
   ...DEPLOYMENT,
   node_id
 })
+
+/** A Workers preview deployment with this id. */
+const workersWithId = (node_id: string): GitHubDeployment => ({
+  ...WORKERS_PREVIEW_DEPLOYMENT,
+  node_id
+})
+
+/** The ids `batchDelete` was called with, in order. */
+const deletedIds = (): ReadonlyArray<string> =>
+  vi.mocked(batchDelete).mock.calls.map(([{node_id}]) => node_id)
+
+/**
+ * A branch moving from Pages to Workers: newest first, three Workers
+ * deployments, then the two Pages ones from before.
+ */
+const MIGRATING = [
+  workersWithId('W_3'),
+  workersWithId('W_2'),
+  workersWithId('W_1'),
+  withId('P_2'),
+  withId('P_1')
+]
 
 /**
  * A `GitHubRestApi` that lists `deployments`. Provided inside `DeleteLayer`, so
@@ -167,7 +192,7 @@ describe('delete', () => {
         yield* run
 
         expect(info).toHaveBeenCalledWith(
-          'delete - Keeping latest 1 deployments'
+          'delete - Keeping the latest 1 deployments of each Cloudflare product'
         )
         // Listed newest first, so the first is kept.
         expect(
@@ -179,6 +204,42 @@ describe('delete', () => {
         ),
         Effect.provide(DeleteLayer)
       )
+    })
+
+    it.effect('keeps the newest keep-latest of each product', () => {
+      stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+
+      return Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        // The live Pages deployment stays, however many Workers ones follow.
+        expect(deletedIds()).toStrictEqual(['W_2', 'W_1', 'P_1'])
+      }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
+    })
+
+    it.effect.each([
+      {product: 'pages', deleted: ['P_2', 'P_1']},
+      {product: 'workers', deleted: ['W_3', 'W_2', 'W_1']}
+    ])('deletes only $product deployments when asked', ({product, deleted}) => {
+      stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, product)
+
+      return Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        expect(deletedIds()).toStrictEqual(deleted)
+      }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
     })
 
     it.effect('deletes at most 500 of the oldest, and says so', () =>

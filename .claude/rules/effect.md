@@ -11,13 +11,13 @@ paths:
 ## Structure
 
 - Write a helper as `Effect.fn('name')`, or as an Effect value when it takes no arguments (`effecttsgo/lazy-effect`). Take dependencies from services, never module state.
-- Services are `Context.Service` classes with a `static readonly layer`: `CommonInputs` and `PayloadV1Inputs` (`src/common/inputs.ts`), `DeployInputs`, `DeleteInputs`, `GitHubContext` (`src/common/github/context.ts`), `GitHubApi` (`src/common/github/api/client.ts`), `GitHubRestApi` (`src/common/github/api/paginate.ts`), `CloudflareApi` (`src/common/cloudflare/api/client.ts`). API clients capture their token when the layer is built.
-- Layers: `CommonLayer` (`src/common/layer.ts`) = inputs, context, both API clients. `DeployLayer` (`src/deploy/main.ts`) adds `DeployInputs`. `DeleteLayer` (`src/delete/main.ts`) adds `DeleteInputs`, `PayloadV1Inputs` and `GitHubRestApi`.
+- Services are `Context.Service` classes with a `static readonly layer`: `CommonInputs` and `PayloadV1Inputs` (`src/common/inputs.ts`), `DeployInputs`, `WorkersInputs`, `DeleteInputs`, `GitHubContext` (`src/common/github/context.ts`), `GitHubApi` (`src/common/github/api/client.ts`), `GitHubRestApi` (`src/common/github/api/paginate.ts`), `CloudflareApi` (`src/common/cloudflare/api/client.ts`). API clients capture their token when the layer is built.
+- Layers: `CommonLayer` (`src/common/layer.ts`) = inputs, context, both API clients. `DeployLayer` (`src/deploy/main.ts`) adds `DeployInputs`; `WorkersLayer` (`src/workers/main.ts`) adds `WorkersInputs`. `DeleteLayer` (`src/delete/main.ts`) adds `DeleteInputs`, `PayloadV1Inputs` and `GitHubRestApi`.
 - Memoise in the layer, not the module: `Effect.provide` builds each layer once per run and shares it by reference. A layer that needs `CommonInputs` gets `CommonLayer` via `Layer.provideMerge` (`GitHubRestApi.layer` in `DeleteLayer`), not `CommonInputs.layer` again — a test asserts it is built once. With no module-level caches, a failed build never leaks into the next test. Use `Effect.cached` only to defer layer work: `PayloadV1Inputs.cloudflare` parses the optional V1 fallback inputs on first use.
 - Export `run` as an `Effect` value that requires the services, so tests can provide their own layers.
 - `GitHubContext.branch` is required: the delete action lists deployments by it, and GitHub lists the whole repository's when `ref` is omitted.
 
-## Entry points (`src/deploy/index.ts`, `src/delete/index.ts`)
+## Entry points (`src/deploy/index.ts`, `src/workers/index.ts`, `src/delete/index.ts`)
 
 - Run `Effect.runPromiseExit(run.pipe(Effect.provide(DeployLayer)))` with `// oxlint-disable-next-line effecttsgo/strict-effect-provide`, then `reportFailure(exit.cause)` (`src/common/errors.ts`) unless interrupt-only. `setFailed` gets a one-line `errorMessage()`; the full `Cause.pretty` goes to `debug()`.
 - A missing or invalid input fails the layer build and is reported the same way: `errorMessage()` maps `ConfigError` to `Input required and not supplied: <key>` / `Input '<key>' is invalid: …`.
