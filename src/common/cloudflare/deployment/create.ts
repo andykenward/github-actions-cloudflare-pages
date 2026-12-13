@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import {setOutput} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -135,7 +137,11 @@ export const pagesDeployment = (
   accountId: string
 ): Deployment => {
   const {id, url, environment, project_name: projectName} = deployment
+  assert.ok(id.length > 0)
+  assert.ok(accountId.length > 0)
   const cloudflare = {id, accountId, projectName}
+  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  assert.ok(URL.canParse(logUrl))
   return {
     product: 'Cloudflare Pages',
     id,
@@ -144,7 +150,7 @@ export const pagesDeployment = (
     environment,
     nameLabel: 'Project',
     name: projectName,
-    logUrl: getCloudflareLogEndpoint(cloudflare),
+    logUrl,
     cloudflare
   }
 }

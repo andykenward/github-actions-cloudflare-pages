@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import {warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -47,6 +49,7 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
   pullRequestNumber: number | undefined
   wranglerCommentOutput: boolean
 }) {
+  assert.ok(gitHubEnvironment.length > 0)
   const {event} = yield* GitHubContext
 
   if (!SUPPORTED_EVENT_NAMES.has(event.eventName)) {
@@ -70,6 +73,7 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
       ],
       {concurrency: 'unbounded'}
     )
+  assert.ok(deployment.id.length > 0)
 
   // A failed comment must not lose the GitHub Deployment: without that record
   // the delete action can never find the Cloudflare deployment. Warn and go on.

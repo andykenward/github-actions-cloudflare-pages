@@ -41,8 +41,11 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
     environment: Environment
   }) {
     assert.ok(id.length > 0)
+    // The description names `id`; the delete action finds `cloudflare.id`.
+    assert.equal(cloudflare.id, id)
     assert.ok(refId.length > 0)
     assert.ok(URL.canParse(url))
+    assert.ok(URL.canParse(logUrl))
 
     const {repo} = yield* GitHubContext
     const github = yield* GitHubApi
