@@ -1,7 +1,12 @@
 import {info, warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 
+import type {DeleteOutcome} from '../delete-outcome.js'
+
 import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
+
+/** A Pages project keeps nothing back, so its record always goes. */
+const DELETED: DeleteOutcome = 'delete-record'
 
 /**
  * Cloudflare's "deployment does not exist" code. Treated as success: the
@@ -53,6 +58,7 @@ export const deletePagesDeployment = Effect.fn('deletePagesDeployment')(
     )
 
     info(`Cloudflare Deployment Deleted: ${id}`)
+    return DELETED
   },
   (effect, {id, projectName}, {projectGoneIsDeleted}) =>
     Effect.catchReason(
@@ -64,7 +70,7 @@ export const deletePagesDeployment = Effect.fn('deletePagesDeployment')(
           warning(
             `Cloudflare Deployment might have been deleted already: ${id}`
           )
-          return Effect.void
+          return Effect.succeed(DELETED)
         }
         // A project name read from an input (legacy payloads) may be a typo,
         // which gives this same error, so only an embedded name is trusted.
@@ -72,7 +78,7 @@ export const deletePagesDeployment = Effect.fn('deletePagesDeployment')(
           warning(
             `Cloudflare Pages project ${projectName} no longer exists, so neither does deployment ${id}`
           )
-          return Effect.void
+          return Effect.succeed(DELETED)
         }
         return Effect.fail(failure)
       }

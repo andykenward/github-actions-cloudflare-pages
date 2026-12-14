@@ -20,7 +20,6 @@ import {execFileAsync} from '@/common/utils.js'
 import {WORKERS_PREVIEW_CLOUDFLARE} from '@/fixtures/github-deployment.js'
 import {
   MOCK_ACCOUNT_ID,
-  MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_WORKER_LOG_URL,
   MOCK_WORKER_NAME,
   MOCK_PREVIEW_DEPLOYMENT_URL,
@@ -163,8 +162,7 @@ describe(productionDeployment, () => {
     const url = MOCK_WORKER_LOG_URL
     expect(productionDeployment(entry, MOCK_ACCOUNT_ID)).toMatchObject({
       url,
-      alias: url,
-      logUrl: url
+      alias: url
     })
   })
 })
@@ -226,14 +224,9 @@ describe('createWorkersDeployment', () => {
         `--tag=${SHA}`
       ])
       expect(deployment).toStrictEqual({
-        product: 'Cloudflare Workers',
-        id: MOCK_PREVIEW_DEPLOYMENT_ID,
         url: MOCK_PREVIEW_DEPLOYMENT_URL,
         alias: MOCK_PREVIEW_URL,
         environment: 'preview',
-        nameLabel: 'Worker',
-        name: MOCK_WORKER_NAME,
-        logUrl: MOCK_WORKER_LOG_URL,
         cloudflare: WORKERS_PREVIEW_CLOUDFLARE
       })
       expect(wranglerOutput).toBe('success')
@@ -280,7 +273,6 @@ describe('createWorkersDeployment', () => {
         `--tag=${SHA}`
       ])
       expect(deployment).toMatchObject({
-        id: MOCK_WORKER_VERSION_ID,
         url: MOCK_WORKER_URL,
         environment: 'production',
         cloudflare: {
@@ -389,7 +381,7 @@ describe('createWorkersDeployment', () => {
         workerName: 'from-input'
       })
 
-      expect(deployment.name).toBe('from-input')
+      expect(deployment.cloudflare).toMatchObject({workerName: 'from-input'})
     }).pipe(Effect.provide(CommonLayer))
   )
 

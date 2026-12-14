@@ -78,9 +78,9 @@ describe('deploy', () => {
           expect(createGitHubDeployment).toHaveBeenCalledExactlyOnceWith({
             // oxlint-disable-next-line typescript/no-unsafe-assignment
             deployment: expect.objectContaining({
-              id: '206e215c-33b3-4ce4-adf4-7fc6c9b65483',
               // oxlint-disable-next-line typescript/no-unsafe-assignment
               cloudflare: expect.objectContaining({
+                id: '206e215c-33b3-4ce4-adf4-7fc6c9b65483',
                 accountId: 'mock-cloudflare-account-id'
               })
             }),

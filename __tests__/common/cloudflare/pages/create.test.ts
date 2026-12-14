@@ -187,16 +187,11 @@ describe('createPagesDeployment', () => {
 
         expect(wranglerOutput).toMatchInlineSnapshot(`"success"`)
         expect(deployment).toStrictEqual({
-          product: 'Cloudflare Pages',
-          id: MOCK_DEPLOYMENT_ID,
           url: 'https://206e215c.cloudflare-pages-action-a5z.pages.dev',
           alias:
             RESPONSE_DEPLOYMENTS.result[0]?.aliases?.[0] ??
             RESPONSE_DEPLOYMENTS.result[0]?.url,
           environment: RESPONSE_DEPLOYMENTS.result[0]?.environment,
-          nameLabel: 'Project',
-          name: 'cloudflare-pages-action',
-          logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/cloudflare-pages-action/${MOCK_DEPLOYMENT_ID}`,
           cloudflare: {
             id: MOCK_DEPLOYMENT_ID,
             accountId: 'mock-cloudflare-account-id',
@@ -447,7 +442,7 @@ describe('createPagesDeployment with the deployment id wrangler reports', () => 
         wranglerVersion: WRANGLER_VERSION
       })
 
-      expect(deployment.id).toBe(RESPONSE_DEPLOYMENTS.result[0]?.id)
+      expect(deployment.cloudflare.id).toBe(RESPONSE_DEPLOYMENTS.result[0]?.id)
     }).pipe(Effect.provide(TestLayer))
   )
 

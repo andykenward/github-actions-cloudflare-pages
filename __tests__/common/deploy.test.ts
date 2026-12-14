@@ -23,14 +23,9 @@ vi.mock(import('@/common/github/deployment/create.js'))
 vi.mock(import('@/common/github/comment.js'))
 
 const DEPLOYMENT: Deployment = {
-  product: 'Cloudflare Workers',
-  id: 'd-1',
   url: 'https://d-1.example.workers.dev',
   alias: 'https://branch.example.workers.dev',
   environment: 'preview',
-  nameLabel: 'Worker',
-  name: 'worker',
-  logUrl: 'https://dash.cloudflare.com/',
   cloudflare: {
     id: 'd-1',
     accountId: MOCK_ACCOUNT_ID,

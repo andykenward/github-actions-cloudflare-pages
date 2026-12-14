@@ -1,56 +1,74 @@
 import assert from 'node:assert/strict'
 
 import {setOutput} from '@actions/core'
+import * as Effect from 'effect/Effect'
 
 import type {Repo} from './github/context.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 
-import {code, escapeHtml, githubUrl, link} from './html.js'
+import {
+  getPagesLogEndpoint,
+  getWorkersLogEndpoint
+} from './cloudflare/api/endpoints.js'
+import {isWorkersCloudflare} from './github/deployment/types.js'
+import {code, escapeHtml, githubUrl, headerRow, link} from './html.js'
+import {writeSummary} from './summary.js'
+
+/** Where a deployment lives on Cloudflare, as its payload records it. */
+export type DeploymentCloudflare = PayloadGithubDeploymentV2['cloudflare']
 
 /**
  * A finished Cloudflare deployment, whichever product it is on: what the pull
- * request comment and the GitHub Deployment record about it.
+ * request comment and the GitHub Deployment record about it. Everything that
+ * follows from the product comes from `cloudflareFacts(cloudflare)`.
  */
 export type Deployment = {
-  /** The Cloudflare product, as the comment and descriptions word it. */
-  product: 'Cloudflare Pages' | 'Cloudflare Workers'
-  id: string
   /** The URL that always points to this deployment. */
   url: string
   /** The URL that follows the branch, or `url` when there is none. */
   alias: string
   /** The Cloudflare environment: production or preview. */
   environment: string
+  /** Recorded in the payload, for the delete action to find it by. */
+  cloudflare: DeploymentCloudflare
+}
+
+/** What a deployment's product makes of it, for the comment and records. */
+export type CloudflareFacts = {
+  /** The Cloudflare product, as the comment and descriptions word it. */
+  product: 'Cloudflare Pages' | 'Cloudflare Workers'
   /** What `name` is, as the comment words it. */
   nameLabel: 'Project' | 'Worker'
   name: string
   /** The deployment's page in the Cloudflare dashboard. */
   logUrl: string
-  /** Recorded in the payload, for the delete action to find it by. */
-  cloudflare: PayloadGithubDeploymentV2['cloudflare']
 }
 
-/** The deploy actions' outputs, the same for both products. */
-export const setDeploymentOutputs = (
-  {
-    id,
-    url,
-    environment,
-    alias
-  }: Pick<Deployment, 'id' | 'url' | 'environment' | 'alias'>,
-  stdout: string
-): void => {
-  assert.ok(id.length > 0)
-  assert.ok(url.length > 0)
-  setOutput('id', id)
-  setOutput('url', url)
-  setOutput('environment', environment)
-  setOutput('alias', alias)
-  setOutput('wrangler', stdout)
+/** The one place that branches on which product a deployment is. */
+export const cloudflareFacts = (
+  cloudflare: DeploymentCloudflare
+): CloudflareFacts => {
+  assert.ok(cloudflare.id.length > 0)
+  assert.ok(cloudflare.accountId.length > 0)
+  const facts: CloudflareFacts = isWorkersCloudflare(cloudflare)
+    ? {
+        product: 'Cloudflare Workers',
+        nameLabel: 'Worker',
+        name: cloudflare.workerName,
+        logUrl: getWorkersLogEndpoint(cloudflare)
+      }
+    : {
+        product: 'Cloudflare Pages',
+        nameLabel: 'Project',
+        name: cloudflare.projectName,
+        logUrl: getPagesLogEndpoint(cloudflare)
+      }
+  assert.ok(URL.canParse(facts.logUrl))
+  return facts
 }
 
 /** The job summary's branch and commit rows, linked to GitHub. */
-export const summaryCommitRows = ({
+const summaryCommitRows = ({
   repo,
   branch,
   sha
@@ -95,7 +113,7 @@ export const deploymentUrls = ({
 }
 
 /** The job summary's URL and wrangler output rows. */
-export const summaryUrlRows = ({
+const summaryUrlRows = ({
   url,
   alias,
   stdout
@@ -111,3 +129,64 @@ export const summaryUrlRows = ({
   assert.ok(rows.length > 0)
   return [...rows, ['Wrangler Output:', escapeHtml(stdout)]]
 }
+
+/** The deploy actions' outputs, the same for both products. */
+const reportDeploymentOutputs = (
+  {url, environment, alias, cloudflare}: Deployment,
+  stdout: string
+): void => {
+  assert.ok(cloudflare.id.length > 0)
+  assert.ok(url.length > 0)
+  setOutput('id', cloudflare.id)
+  setOutput('url', url)
+  setOutput('environment', environment)
+  setOutput('alias', alias)
+  setOutput('wrangler', stdout)
+}
+
+/** A job summary row: a label and its cell, built with `src/common/html.ts`. */
+export type SummaryRow = Array<string>
+
+/**
+ * Sets the outputs and writes the job summary, the same table for both
+ * products: `leadingRows` go after the environment, `trailingRows` after the
+ * commit. `branch` and `sha` are the ones Cloudflare deployed.
+ */
+export const reportDeployment = Effect.fn('reportDeployment')(function* <E>(
+  {
+    deployment,
+    stdout,
+    repo,
+    branch,
+    sha,
+    leadingRows = [],
+    trailingRows = []
+  }: {
+    deployment: Deployment
+    stdout: string
+    repo: Repo
+    branch: string
+    sha: string
+    leadingRows?: ReadonlyArray<SummaryRow>
+    trailingRows?: ReadonlyArray<SummaryRow>
+  },
+  mapError: (cause: unknown) => E
+) {
+  reportDeploymentOutputs(deployment, stdout)
+  const {product} = cloudflareFacts(deployment.cloudflare)
+  yield* writeSummary(
+    summary =>
+      summary
+        .addHeading(`${product} Deployment`)
+        .addBreak()
+        .addTable([
+          headerRow('Name', 'Result'),
+          ['Environment:', escapeHtml(deployment.environment)],
+          ...leadingRows,
+          ...summaryCommitRows({repo, branch, sha}),
+          ...trailingRows,
+          ...summaryUrlRows({...deployment, stdout})
+        ]),
+    mapError
+  )
+})

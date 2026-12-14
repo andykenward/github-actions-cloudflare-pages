@@ -5,21 +5,14 @@ import * as Schema from 'effect/Schema'
 
 import type {PagesEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
-import type {Deployment} from '@/common/deployment.js'
-import type {Repo} from '@/common/github/context.js'
-import type {Summary} from '@/common/summary.js'
+import type {Deployment, SummaryRow} from '@/common/deployment.js'
 
 import {getPagesLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
-import {
-  setDeploymentOutputs,
-  summaryCommitRows,
-  summaryUrlRows
-} from '@/common/deployment.js'
+import {reportDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {escapeHtml, headerRow} from '@/common/html.js'
+import {escapeHtml} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
-import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
 
 import type {DeploymentStatus} from './status.js'
@@ -77,40 +70,17 @@ class CreateDeploymentError extends Schema.TaggedError<
   }
 }
 
-/** The job summary table; every cell is built with `src/common/html.ts`. */
-const createPagesDeploymentSummary =
-  ({
-    deployment,
-    status,
-    alias,
-    stdout,
-    repo
-  }: {
-    deployment: PagesDeployment
-    status: string
-    alias: string
-    stdout: string
-    repo: Repo
-  }) =>
-  (summary: Summary): Summary => {
-    const {metadata} = deployment.deployment_trigger
-
-    return summary
-      .addHeading('Cloudflare Pages Deployment')
-      .addBreak()
-      .addTable([
-        headerRow('Name', 'Result'),
-        ['Environment:', escapeHtml(deployment.environment)],
-        ...summaryCommitRows({
-          repo,
-          branch: metadata.branch,
-          sha: metadata.commit_hash
-        }),
-        ['Commit Message:', escapeHtml(metadata.commit_message)],
-        ['Status:', `<strong>${escapeHtml(status.toUpperCase())}</strong>`],
-        ...summaryUrlRows({url: deployment.url, alias, stdout})
-      ])
-  }
+/** The rows only a Pages deployment has: its commit message and status. */
+const createPagesDeploymentSummaryRows = (
+  deployment: PagesDeployment,
+  status: string
+): ReadonlyArray<SummaryRow> => [
+  [
+    'Commit Message:',
+    escapeHtml(deployment.deployment_trigger.metadata.commit_message)
+  ],
+  ['Status:', `<strong>${escapeHtml(status.toUpperCase())}</strong>`]
+]
 
 /** What the comment and the GitHub Deployment record of a Pages deployment. */
 export const pagesDeployment = (
@@ -120,19 +90,11 @@ export const pagesDeployment = (
   const {id, url, environment, project_name: projectName} = deployment
   assert.ok(id.length > 0)
   assert.ok(accountId.length > 0)
-  const cloudflare = {id, accountId, projectName}
-  const logUrl = getPagesLogEndpoint(cloudflare)
-  assert.ok(URL.canParse(logUrl))
   return {
-    product: 'Cloudflare Pages',
-    id,
     url,
     alias: getPagesDeploymentAlias(deployment),
     environment,
-    nameLabel: 'Project',
-    name: projectName,
-    logUrl,
-    cloudflare
+    cloudflare: {id, accountId, projectName}
   }
 }
 
@@ -177,16 +139,17 @@ export const createPagesDeployment = Effect.fn('createPagesDeployment')(
     })
 
     const record = pagesDeployment(deployment, accountId)
-    setDeploymentOutputs(record, stdout)
-
-    yield* writeSummary(
-      createPagesDeploymentSummary({
-        deployment,
-        status,
-        alias: record.alias,
+    // The branch and commit Cloudflare recorded, which `branch` may override.
+    const {metadata} = deployment.deployment_trigger
+    yield* reportDeployment(
+      {
+        deployment: record,
         stdout,
-        repo
-      }),
+        repo,
+        branch: metadata.branch,
+        sha: metadata.commit_hash,
+        trailingRows: createPagesDeploymentSummaryRows(deployment, status)
+      },
       CreateDeploymentError.from
     )
 

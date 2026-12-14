@@ -14,7 +14,8 @@ import {
   MOCK_PREVIEW_ID,
   setMockApi,
   interceptEnvironmentAndRef,
-  MOCK_REF_ID
+  MOCK_REF_ID,
+  MOCK_WORKER_NAME
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 import {wranglerFixture, mockWrangler} from '@/tests/helpers/wrangler.js'
@@ -50,15 +51,17 @@ describe('workers', () => {
 
       expect(setOutput).toHaveBeenCalledWith('id', MOCK_PREVIEW_DEPLOYMENT_ID)
       expect(vi.mocked(addComment).mock.calls[0]?.[1]).toMatchObject({
-        product: 'Cloudflare Workers',
-        environment: 'preview'
+        environment: 'preview',
+        cloudflare: {workerName: MOCK_WORKER_NAME}
       })
       expect(createGitHubDeployment).toHaveBeenCalledExactlyOnceWith({
         // oxlint-disable-next-line typescript/no-unsafe-assignment
         deployment: expect.objectContaining({
-          id: MOCK_PREVIEW_DEPLOYMENT_ID,
           // oxlint-disable-next-line typescript/no-unsafe-assignment
-          cloudflare: expect.objectContaining({previewId: MOCK_PREVIEW_ID})
+          cloudflare: expect.objectContaining({
+            id: MOCK_PREVIEW_DEPLOYMENT_ID,
+            previewId: MOCK_PREVIEW_ID
+          })
         }),
         commentId: 'mock-comment-id',
         environment: {...ENVIRONMENT, refId: MOCK_REF_ID}

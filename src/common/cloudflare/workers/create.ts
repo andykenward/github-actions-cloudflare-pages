@@ -6,21 +6,14 @@ import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
-import type {Repo} from '@/common/github/context.js'
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
-import type {Summary} from '@/common/summary.js'
 
 import {getWorkersLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
-import {
-  setDeploymentOutputs,
-  summaryCommitRows,
-  summaryUrlRows
-} from '@/common/deployment.js'
+import {cloudflareFacts, reportDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {escapeHtml, headerRow} from '@/common/html.js'
+import {escapeHtml} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
-import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
 
 import type {
@@ -183,19 +176,7 @@ export const workersDeployment = ({
 }): Deployment => {
   assert.ok(cloudflare.id.length > 0)
   assert.ok(cloudflare.workerName.length > 0)
-  const logUrl = getWorkersLogEndpoint(cloudflare)
-  assert.ok(URL.canParse(logUrl))
-  return {
-    product: 'Cloudflare Workers',
-    id: cloudflare.id,
-    url,
-    alias,
-    environment: cloudflare.environment,
-    nameLabel: 'Worker',
-    name: cloudflare.workerName,
-    logUrl,
-    cloudflare
-  }
+  return {url, alias, environment: cloudflare.environment, cloudflare}
 }
 
 /**
@@ -371,27 +352,6 @@ const createWorkersDeploymentProduction = Effect.fn(
   }
 })
 
-/** The job summary table; every cell is built with `src/common/html.ts`. */
-const createWorkersDeploymentSummary =
-  ({
-    deployment,
-    branch,
-    sha,
-    stdout,
-    repo
-  }: WorkersRun & {branch: string; sha: string; repo: Repo}) =>
-  (summary: Summary): Summary =>
-    summary
-      .addHeading('Cloudflare Workers Deployment')
-      .addBreak()
-      .addTable([
-        headerRow('Name', 'Result'),
-        ['Environment:', escapeHtml(deployment.environment)],
-        ['Worker:', escapeHtml(deployment.name)],
-        ...summaryCommitRows({repo, branch, sha}),
-        ...summaryUrlRows({...deployment, stdout})
-      ])
-
 /**
  * Deploys to Cloudflare Workers with wrangler: a Preview named after the
  * branch, or production. Both commands return once the deployment is live, so
@@ -417,7 +377,7 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
     const branch = branchOverride ?? contextBranch
     const runOptions = {...options, tag: sha, apiToken: cloudflareApiToken}
 
-    const run =
+    const {deployment, stdout} =
       environment === 'preview'
         ? yield* createWorkersDeploymentPreview(
             yield* createWorkersDeploymentPreviewName(
@@ -427,14 +387,20 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
             runOptions
           )
         : yield* createWorkersDeploymentProduction(runOptions)
-    const {deployment, stdout} = run
     logVerbatim(stdout)
     assert.equal(deployment.environment, environment)
 
-    setDeploymentOutputs(deployment, stdout)
-
-    yield* writeSummary(
-      createWorkersDeploymentSummary({...run, branch, sha, repo}),
+    yield* reportDeployment(
+      {
+        deployment,
+        stdout,
+        repo,
+        branch,
+        sha,
+        leadingRows: [
+          ['Worker:', escapeHtml(cloudflareFacts(deployment.cloudflare).name)]
+        ]
+      },
       WorkersDeploymentError.from
     )
 

@@ -73,7 +73,7 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
       ],
       {concurrency: 'unbounded'}
     )
-  assert.ok(deployment.id.length > 0)
+  assert.ok(deployment.cloudflare.id.length > 0)
 
   // A failed comment must not lose the GitHub Deployment: without that record
   // the delete action can never find the Cloudflare deployment. Warn and go on.

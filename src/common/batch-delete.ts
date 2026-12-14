@@ -11,17 +11,14 @@ import {
 } from '@/gql/graphql.js'
 
 import type {CloudflareApi} from './cloudflare/api/client.js'
-import type {WorkersDeleteOutcome} from './cloudflare/workers/delete.js'
+import type {DeleteOutcome} from './cloudflare/delete-outcome.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
-import {
-  getPagesLogEndpoint,
-  getWorkersLogEndpoint
-} from './cloudflare/api/endpoints.js'
 import {deletePagesDeployment} from './cloudflare/pages/delete.js'
 import {deleteWorkersDeployment} from './cloudflare/workers/delete.js'
+import {cloudflareFacts} from './deployment.js'
 import {errorMessage} from './errors.js'
 import {formatGraphqlErrors, GitHubApi} from './github/api/client.js'
 import {deploymentStatusInput} from './github/deployment/deployment-status.js'
@@ -67,8 +64,8 @@ const batchDeleteRow = (
 }
 
 /**
- * The deployment's product, picked once: its dashboard page, and the delete of
- * what Cloudflare holds of it. A Pages project that is gone took its
+ * Deletes what Cloudflare holds of the deployment, with its product's delete.
+ * A Pages project that is gone took its
  * deployments with it, but only a project name the payload embeds is trusted
  * to say so: a legacy payload's comes from an input, where a typo gives the
  * same error.
@@ -86,17 +83,9 @@ const batchDeleteProduct = (
   assert.ok(cloudflare.accountId.length > 0)
   assert.ok(!legacy || !isWorkersCloudflare(cloudflare), 'Workers is never V1')
   if (isWorkersCloudflare(cloudflare)) {
-    return {
-      logUrl: getWorkersLogEndpoint(cloudflare),
-      remove: deleteWorkersDeployment(cloudflare, workersDeleting)
-    }
+    return deleteWorkersDeployment(cloudflare, workersDeleting)
   }
-  return {
-    logUrl: getPagesLogEndpoint(cloudflare),
-    remove: deletePagesDeployment(cloudflare, {
-      projectGoneIsDeleted: !legacy
-    }).pipe(Effect.as<WorkersDeleteOutcome>('delete-record'))
-  }
+  return deletePagesDeployment(cloudflare, {projectGoneIsDeleted: !legacy})
 }
 
 /**
@@ -106,7 +95,7 @@ const batchDeleteProduct = (
 const batchDeleteCloudflareRow = (
   deployment: GitHubDeployment,
   cloudflareId: string,
-  deleted: Result.Result<WorkersDeleteOutcome, {message: string}>,
+  deleted: Result.Result<DeleteOutcome, {message: string}>,
   payload: {url: string; commentId: string | undefined}
 ): BatchDeleteItem | undefined => {
   assert.ok(cloudflareId.length > 0)
@@ -142,15 +131,7 @@ const batchDeleteCloudflareRow = (
 const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
   function* (
     deployment: GitHubDeployment,
-    {
-      url,
-      commentId,
-      logUrl
-    }: {
-      url: string
-      commentId: string | undefined
-      logUrl: string
-    }
+    {url, commentId, cloudflare}: PayloadGithubDeploymentV2
   ) {
     const github = yield* GitHubApi
 
@@ -159,7 +140,7 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
         deploymentId: deployment.node_id,
         environment: deployment.environment,
         url,
-        logUrl,
+        logUrl: cloudflareFacts(cloudflare).logUrl,
         state: DeploymentStatusState.Inactive
       }),
       deployment: {id: deployment.node_id}
@@ -198,14 +179,14 @@ export const batchDelete: (
     workersDeleting: ReadonlySet<string>
   ) {
     const decoded = yield* getPayload(deployment.payload)
-    const {commentId, url, cloudflare} = decoded
-    const payload = {url, commentId}
+    const payload = {url: decoded.url, commentId: decoded.commentId}
     // Delete the Cloudflare deployment first; GitHub's record follows it.
-    const {logUrl, remove} = batchDeleteProduct(decoded, workersDeleting)
-    const deleted = yield* Effect.result(remove)
+    const deleted = yield* Effect.result(
+      batchDeleteProduct(decoded, workersDeleting)
+    )
     const stopped = batchDeleteCloudflareRow(
       deployment,
-      cloudflare.id,
+      decoded.cloudflare.id,
       deleted,
       payload
     )
@@ -215,11 +196,7 @@ export const batchDelete: (
 
     // Then mark the GitHub deployment inactive and delete it, with its
     // comment, in one request.
-    const {data, errors} = yield* batchDeleteGitHubRequest(deployment, {
-      url,
-      commentId,
-      logUrl
-    })
+    const {data, errors} = yield* batchDeleteGitHubRequest(deployment, decoded)
 
     const warn = (what: string): void => {
       warning(`${PREFIX} ${what}: ${formatGraphqlErrors(errors ?? [])}`)

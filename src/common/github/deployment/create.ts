@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
 
+import {cloudflareFacts} from '@/common/deployment.js'
 import {
   CreateGitHubDeploymentDocument,
   CreateGitHubDeploymentStatusDocument,
@@ -32,7 +33,7 @@ const encodePayload = Schema.encodeSync(Schema.fromJsonString(PayloadV2))
 
 export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
   function* ({
-    deployment: {product, id, url, logUrl, cloudflare},
+    deployment: {url, cloudflare},
     commentId,
     environment: {name, refId}
   }: {
@@ -40,12 +41,11 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
     commentId: string | undefined
     environment: Environment
   }) {
+    const {id} = cloudflare
     assert.ok(id.length > 0)
-    // The description names `id`; the delete action finds `cloudflare.id`.
-    assert.equal(cloudflare.id, id)
     assert.ok(refId.length > 0)
     assert.ok(URL.canParse(url))
-    assert.ok(URL.canParse(logUrl))
+    const {product, logUrl} = cloudflareFacts(cloudflare)
 
     const {repo} = yield* GitHubContext
     const github = yield* GitHubApi

@@ -6,6 +6,7 @@ import * as Effect from 'effect/Effect'
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 
 import type {CloudflareApiError} from '../api/error.js'
+import type {DeleteOutcome} from '../delete-outcome.js'
 
 import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
 
@@ -34,12 +35,6 @@ const NOT_FOUND_CODES = new Map([
  * `per_page` limit). A Preview with this many may hold more, so it is kept.
  */
 const PREVIEW_DEPLOYMENTS_MAX = 100
-
-/**
- * Whether the deployment's GitHub record goes too. It stays only when its
- * Preview is kept, so a later run can delete them both.
- */
-export type WorkersDeleteOutcome = 'delete-record' | 'keep-record'
 
 /**
  * Deletes the Preview `id` is the latest of, when every deployment it holds
@@ -105,7 +100,7 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
   function* (
     deployment: WorkersCloudflare,
     deleting: ReadonlySet<string>
-  ): Effect.fn.Return<WorkersDeleteOutcome, CloudflareApiError, CloudflareApi> {
+  ): Effect.fn.Return<DeleteOutcome, CloudflareApiError, CloudflareApi> {
     if (deployment.environment === 'production') {
       info(`Cloudflare Workers production version kept: ${deployment.id}`)
       return 'delete-record'
@@ -126,7 +121,7 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
         )
       )
       .pipe(
-        Effect.map((): WorkersDeleteOutcome => {
+        Effect.map((): DeleteOutcome => {
           info(`Cloudflare Workers preview deployment deleted: ${id}`)
           return 'delete-record'
         }),
@@ -156,7 +151,7 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
         warning(
           `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${id}`
         )
-        return Effect.succeed<WorkersDeleteOutcome>('delete-record')
+        return Effect.succeed<DeleteOutcome>('delete-record')
       }
     )
 )

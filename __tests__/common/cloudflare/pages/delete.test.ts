@@ -61,7 +61,9 @@ describe('deletePagesDeployment', () => {
         'DELETE'
       )
 
-      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBeUndefined()
+      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBe(
+        'delete-record'
+      )
       expect(info).toHaveBeenCalledWith(
         `Cloudflare Deployment Deleted: ${MOCK_DEPLOYMENT_ID}`
       )
@@ -80,7 +82,9 @@ describe('deletePagesDeployment', () => {
         'DELETE'
       )
 
-      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBeUndefined()
+      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBe(
+        'delete-record'
+      )
       expect(warning).toHaveBeenCalledWith(
         `Cloudflare Deployment might have been deleted already: ${MOCK_DEPLOYMENT_ID}`
       )
@@ -102,9 +106,9 @@ describe('deletePagesDeployment', () => {
           'DELETE'
         )
 
-        expect(
-          yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)
-        ).toBeUndefined()
+        expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBe(
+          'delete-record'
+        )
         expect(warning).toHaveBeenCalledWith(
           `Cloudflare Pages project ${MOCK_PROJECT_NAME} no longer exists, so neither does deployment ${MOCK_DEPLOYMENT_ID}`
         )

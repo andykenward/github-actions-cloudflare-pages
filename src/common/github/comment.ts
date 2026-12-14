@@ -8,7 +8,7 @@ import * as Schema from 'effect/Schema'
 import type {Deployment} from '@/common/deployment.js'
 import type {WorkflowEvent} from '@/common/github/workflow-event/types.js'
 
-import {deploymentUrls} from '@/common/deployment.js'
+import {cloudflareFacts, deploymentUrls} from '@/common/deployment.js'
 import {
   AddPullRequestCommentDocument,
   GetOpenPullRequestByBranchDocument,
@@ -198,14 +198,15 @@ export const addComment = Effect.fn('addComment')(function* (
 
   const {sha, event} = yield* GitHubContext
   const github = yield* GitHubApi
+  const {product, nameLabel, name} = cloudflareFacts(deployment.cloudflare)
 
   // Wrangler's output goes in a code block, so nothing in it is read as
   // markdown.
   const rawBody = [
-    `## ${deployment.product} Deployment`,
+    `## ${product} Deployment`,
     `**Event Name:** ${event.eventName}`,
     `**Environment:** ${deployment.environment}`,
-    `**${deployment.nameLabel}:** ${deployment.name}`,
+    `**${nameLabel}:** ${name}`,
     `**Built with commit:** ${sha}`,
     ...deploymentUrls(deployment).map(([label, url]) => `**${label}:** ${url}`),
     ...(wranglerOutput === undefined
