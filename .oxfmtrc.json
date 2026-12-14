@@ -16,8 +16,7 @@
     ".cache",
     ".claude/skills",
     ".changeset/*.md",
-    "skills-lock.json",
-    "repos"
+    "skills-lock.json"
   ],
   "printWidth": 80,
   "semi": false,

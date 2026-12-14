@@ -1,5 +1,4 @@
 dist/** -diff linguist-generated=true
-repos/** -diff linguist-vendored=true linguist-generated=true
 * text=auto eol=lf
 
 # The Actions runner runs these actions from GitHub's archive of the repo, not
