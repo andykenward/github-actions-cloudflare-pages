@@ -1,13 +1,14 @@
 # Architecture
 
-How the code in [`src/`](../src/) fits together, for contributors. For using the actions, see [README.md](../README.md) (deploy) and [delete/README.md](../delete/README.md) (delete).
+How the code in [`src/`](../src/) fits together, for contributors. For using the actions, see [README.md](../README.md) (deploy), [workers/README.md](../workers/README.md) (workers) and [delete/README.md](../delete/README.md) (delete).
 
-This repository ships two GitHub Actions from one codebase:
+This repository ships three GitHub Actions from one codebase:
 
 - **deploy** ([`action.yml`](../action.yml) → `src/deploy/`) uploads a directory to Cloudflare Pages with wrangler, waits for the build, comments on the pull request and records a GitHub Deployment.
-- **delete** ([`delete/action.yml`](../delete/action.yml) → `src/delete/`) finds a branch's GitHub Deployments and deletes each one from Cloudflare and GitHub.
+- **workers** ([`workers/action.yml`](../workers/action.yml) → `src/workers/`) runs `wrangler deploy` or `wrangler preview` for a Cloudflare Worker, then comments and records a GitHub Deployment the same way.
+- **delete** ([`delete/action.yml`](../delete/action.yml) → `src/delete/`) finds a branch's GitHub Deployments and deletes each one from Cloudflare (Pages or Workers) and GitHub.
 
-The deploy action writes a payload onto every GitHub Deployment; the delete action reads it back to find the Cloudflare deployment. That payload is the only link between the two.
+The deploy actions write a payload onto every GitHub Deployment; the delete action reads it back to find the Cloudflare deployment. That payload is the only link between them.
 
 > **Keep this file current.** A change to a flow, service, layer or module in `src/` updates the matching diagram and the [module index](#module-index) in the same pull request. Nothing checks it automatically.
 
@@ -30,6 +31,13 @@ flowchart LR
     ghCreate["common/github/deployment/create.ts<br/>createGitHubDeployment"]
   end
 
+  subgraph workersAction["workers action"]
+    workersIndex["workers/index.ts"]
+    workersMain["workers/main.ts<br/>run"]
+    workersCreate["common/cloudflare/workers/create.ts<br/>createWorkersDeployment"]
+    workersWrangler["common/cloudflare/workers/wrangler.ts<br/>wranglerWorkers"]
+  end
+
   subgraph deleteAction["delete action"]
     deleteIndex["delete/index.ts"]
     deleteMain["delete/main.ts<br/>run"]
@@ -38,17 +46,20 @@ flowchart LR
     batchDelete["common/batch-delete.ts<br/>batchDelete"]
     payload["common/github/deployment/payload.ts<br/>getPayload"]
     cfDelete["common/cloudflare/deployment/delete.ts<br/>deleteCloudflareDeployment"]
+    workersDelete["common/cloudflare/workers/delete.ts<br/>deleteWorkersDeployment"]
   end
 
-  subgraph shared["shared by both"]
+  subgraph shared["shared"]
     runAction["common/run.ts<br/>runAction"]
     errors["common/errors.ts<br/>reportFailure"]
     githubApi["common/github/api/client.ts<br/>GitHubApi"]
     cloudflareApi["common/cloudflare/api/client.ts<br/>CloudflareApi"]
     summary["common/summary.ts + common/html.ts"]
+    runWrangler["common/cloudflare/wrangler.ts<br/>runWrangler"]
   end
 
   deployIndex --> runAction
+  workersIndex --> runAction
   deleteIndex --> runAction
   runAction --> errors
 
@@ -58,12 +69,18 @@ flowchart LR
   runDeploy --> environment
   runDeploy --> comment
   runDeploy --> ghCreate
-  cfCreate --> wrangler
+  cfCreate --> wrangler --> runWrangler
   cfCreate --> status --> cfGet --> cloudflareApi
   cfCreate --> summary
   environment --> githubApi
   comment --> githubApi
   ghCreate --> githubApi
+
+  workersIndex --> workersMain --> runDeploy
+  workersMain -. "passes as the deploy step" .-> workersCreate
+  runDeploy --> workersCreate
+  workersCreate --> workersWrangler --> runWrangler
+  workersCreate --> summary
 
   deleteIndex --> deleteMain
   deleteMain --> ghGet --> paginate
@@ -71,17 +88,20 @@ flowchart LR
   deleteMain --> summary
   batchDelete --> payload
   batchDelete --> cfDelete --> cloudflareApi
+  batchDelete --> workersDelete --> cloudflareApi
   batchDelete --> githubApi
 
   classDef deploy fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
   classDef delete fill:#fee2e2,stroke:#b91c1c,color:#4a0d0d
+  classDef workers fill:#fef3c7,stroke:#b45309,color:#451a03
   classDef both fill:#dcfce7,stroke:#15803d,color:#0c3319
   class deployIndex,deployMain,runDeploy,cfCreate,wrangler,status,cfGet,environment,comment,ghCreate deploy
-  class deleteIndex,deleteMain,ghGet,paginate,batchDelete,payload,cfDelete delete
-  class runAction,errors,githubApi,cloudflareApi,summary both
+  class workersIndex,workersMain,workersCreate,workersWrangler workers
+  class deleteIndex,deleteMain,ghGet,paginate,batchDelete,payload,cfDelete,workersDelete delete
+  class runAction,errors,githubApi,cloudflareApi,summary,runWrangler both
 ```
 
-`runDeploy` is product-neutral: it knows nothing about Pages. `src/deploy/main.ts` hands it `createCloudflareDeployment` as the deploy step, and that step returns a `Deployment` (`src/common/deployment.ts`) describing what was deployed. A second Cloudflare product would add its own step and reuse the rest.
+`runDeploy` is product-neutral: it knows nothing about Pages. `src/deploy/main.ts` hands it `createCloudflareDeployment` as the deploy step, and that step returns a `Deployment` (`src/common/deployment.ts`) describing what was deployed. `src/workers/main.ts` does the same with `createWorkersDeployment`, so the environment check, pull request comment and GitHub Deployment are shared, and both steps run wrangler through `runWrangler`. The deploy-flow modules in the Pages box serve both deploy actions.
 
 ## Layers and services
 
@@ -105,6 +125,10 @@ flowchart TD
     DeployInputs["DeployInputs"]
   end
 
+  subgraph workersLayer["WorkersLayer — workers/main.ts"]
+    WorkersInputs["WorkersInputs"]
+  end
+
   subgraph deleteLayer["DeleteLayer — delete/main.ts"]
     DeleteInputs["DeleteInputs"]
     PayloadV1Inputs["PayloadV1Inputs<br/>read lazily, on the first V1 payload"]
@@ -113,6 +137,7 @@ flowchart TD
 
   inputEnv --> CommonInputs
   inputEnv --> DeployInputs
+  inputEnv --> WorkersInputs
   inputEnv --> DeleteInputs
   inputEnv --> PayloadV1Inputs
   githubEnv --> GitHubContext
@@ -124,6 +149,7 @@ flowchart TD
   GitHubContext --> GitHubRestApi
 
   commonLayer --> deployLayer
+  commonLayer --> workersLayer
   commonLayer --> deleteLayer
 ```
 
@@ -177,6 +203,32 @@ sequenceDiagram
 ```
 
 The GitHub Deployment is created even when the comment fails: without it the delete action could never find the Cloudflare deployment.
+
+### Workers deploy step
+
+`createWorkersDeployment` (`src/common/cloudflare/workers/create.ts`) takes the place of the Pages step in the flow above. It runs wrangler and doesn't poll: `wrangler deploy` and `wrangler preview` return once the Worker is live.
+
+```mermaid
+flowchart TD
+  start(["createWorkersDeployment"]) --> env{"cloudflare-environment"}
+  env -- preview --> name{"Preview name valid?<br/>at most 256 of A-Z a-z 0-9 - _ / . + ="}
+  name -- no --> fail["Fail: WorkersDeploymentError"]
+  name -- yes --> run["wrangler preview --name branch, or wrangler deploy<br/>--tag sha, 30 min limit"]
+  env -- production --> run
+  run --> entry{"Entry in the output file?"}
+  entry -- no --> fail
+  entry -- preview --> url{"Preview has a URL?"}
+  url -- no --> fail
+  url -- yes --> record["Deployment: id is the deployment id,<br/>alias the Preview URL"]
+  entry -- deploy --> record2["Deployment: id is the version id,<br/>url the first route or workers.dev target"]
+  record --> report(["Outputs and job summary"])
+  record2 --> report
+
+  classDef bad fill:#fee2e2,stroke:#b91c1c,color:#4a0d0d
+  class fail bad
+```
+
+A Worker with no name in the config or the `cloudflare-worker-name` input fails too, since the payload needs it.
 
 ### Deployment polling
 
@@ -235,20 +287,24 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["Skip the newest keep-latest"]
-  keep --> cap["Take the oldest 500<br/>warn if there were more"]
+  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["Skip the newest keep-latest<br/>of each product, Pages and Workers"]
+  keep --> product["Keep only cloudflare-product's, if set"]
+  product --> cap["Take the oldest 500<br/>warn if there were more"]
   cap --> any{"Any left?"}
   any -- no --> emptySummary(["Summary: no deployments to delete"])
   any -- yes --> each["For each, 5 at a time: batchDelete"]
 
   subgraph one["batchDelete — one deployment"]
     decode{"getPayload"}
-    decode -- V2 --> cfDelete["Cloudflare DELETE deployment, force"]
-    decode -- "V1: account and project<br/>from the inputs" --> cfDelete
+    decode -- "Pages V2" --> cfDelete["Pages DELETE deployment, force"]
+    decode -- "Pages V1: account and project<br/>from the inputs" --> cfDelete
+    decode -- Workers --> workersDelete["deleteWorkersDeployment"]
     decode -- invalid --> rowFail(["Row: failed"])
 
-    cfDelete -- "deleted, or 8000009 not found" --> mutation["One GraphQL request:<br/>status INACTIVE, delete deployment,<br/>delete comment if recorded"]
+    cfDelete -- "deleted, 8000009 not found,<br/>or V2 and 8000007 project gone" --> mutation["One GraphQL request:<br/>status INACTIVE, delete deployment,<br/>delete comment if recorded"]
     cfDelete -- "any other error" --> rowFail
+    workersDelete -- "deleted, gone, or production kept" --> mutation
+    workersDelete -- "any other error" --> rowFail
 
     mutation -- "no data, or an error without a path" --> rowFail
     mutation -- "status mutation failed" --> rowFail
@@ -268,7 +324,32 @@ flowchart TD
   class rowFail,deleteError bad
 ```
 
-Payload versions are in `src/common/github/deployment/types.ts`: V2 embeds the Cloudflare account and project, legacy V1 only the deployment id. The deploy action writes V2 through the same schema `getPayload` (`src/common/github/deployment/payload.ts`) reads.
+Payload versions are in `src/common/github/deployment/types.ts`: Pages V2 embeds the Cloudflare account and project, legacy V1 only the deployment id, and a Workers payload the account, Worker and, for a preview, the Preview id. Both deploy actions write through the same `Payload` schema `getPayload` (`src/common/github/deployment/payload.ts`) reads. A V1 payload doesn't tolerate `8000007`: its project comes from an input, where a typo gives the same error.
+
+### Workers delete
+
+`deleteWorkersDeployment` (`src/common/cloudflare/workers/delete.ts`). `run` provides `DeletingDeploymentIds`, the Workers deployment ids it selected, so a Preview shared with another branch (through the `branch` input) is never deleted from under it.
+
+```mermaid
+flowchart TD
+  start(["deleteWorkersDeployment"]) --> env{"environment"}
+  env -- production --> kept(["Kept on Cloudflare for rollback<br/>no request"])
+  env -- preview --> del["DELETE Preview deployment"]
+  del -- deleted --> ok(["Deleted"])
+  del -- "10339: the Preview's latest" --> list["List the Preview's deployments<br/>one page of 100"]
+  list -- "all in DeletingDeploymentIds" --> whole["DELETE the whole Preview, force"]
+  list -- "any other, or 100 listed" --> keptPreview(["Preview kept, warn"])
+  whole -- deleted --> ok
+  del -- "10071, 10025 or 10007 not found" --> gone(["Already gone, warn"])
+  list -- "10025 or 10007 not found" --> gone
+  whole -- "10025 or 10007 not found" --> gone
+  del -- "any other error" --> fail["CloudflareApiError"]
+  list -- "any other error" --> fail
+  whole -- "any other error" --> fail
+
+  classDef bad fill:#fee2e2,stroke:#b91c1c,color:#4a0d0d
+  class fail bad
+```
 
 ## Cloudflare error reasons
 
@@ -291,54 +372,61 @@ flowchart LR
   class RequestError,HttpError,ApiErrors,MissingResult bad
 ```
 
-Who tolerates what: the poll retries `RequestError` and a 429 / 5xx; the delete treats `ApiErrors` with code `8000009` (deployment not found) as already deleted.
+Who tolerates what: the poll retries `RequestError` and a 429 / 5xx; the Pages delete treats `ApiErrors` with code `8000009` (deployment not found) as already deleted, and `batchDelete` does the same for `8000007` (project not found) on a V2 payload; for the Workers delete, see [above](#workers-delete).
 
 ## Module index
 
-Every module in `src/`, and which action uses it.
+Every module in `src/`, and which action uses it (`all` means all three).
 
-| Module                                               | What it holds                                                   | Used by |
-| ---------------------------------------------------- | --------------------------------------------------------------- | ------- |
-| `src/deploy/index.ts`                                | Entry point: provides `DeployLayer`, calls `runAction`          | deploy  |
-| `src/deploy/main.ts`                                 | `run`, `DeployLayer`                                            | deploy  |
-| `src/deploy/inputs.ts`                               | `DeployInputs`                                                  | deploy  |
-| `src/delete/index.ts`                                | Entry point: provides `DeleteLayer`, calls `runAction`          | delete  |
-| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, the summary table                         | delete  |
-| `src/delete/inputs.ts`                               | `DeleteInputs`                                                  | delete  |
-| `src/common/run.ts`                                  | `runAction`: run to an exit, report a failure                   | both    |
-| `src/common/errors.ts`                               | `errorMessage`, `reportFailure`                                 | both    |
-| `src/common/layer.ts`                                | `CommonLayer`                                                   | both    |
-| `src/common/inputs.ts`                               | `CommonInputs`, `PayloadV1Inputs`, the wrangler version default | both    |
-| `src/common/config/provider.ts`                      | `readInputs`, `input`, `optionalInput`, `BooleanInput`          | both    |
-| `src/common/summary.ts`                              | `writeSummary`                                                  | both    |
-| `src/common/html.ts`                                 | Escaping and builders for summary table cells                   | both    |
-| `src/common/json.ts`                                 | `parseJson`                                                     | both    |
-| `src/common/utils.ts`                                | `logVerbatim`, `raise`, `execFileAsync`                         | both    |
-| `src/common/deploy.ts`                               | `runDeploy`, the product-neutral deploy flow                    | deploy  |
-| `src/common/deploy-inputs.ts`                        | `deployConfigShared`, the inputs any deploy action takes        | deploy  |
-| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step       | deploy  |
-| `src/common/batch-delete.ts`                         | `batchDelete`: delete one deployment everywhere                 | delete  |
-| `src/common/cloudflare/types.ts`                     | `Envelope`, `FetchError`, `PagesDeployment`                     | both    |
-| `src/common/cloudflare/api/client.ts`                | `CloudflareApi`                                                 | both    |
-| `src/common/cloudflare/api/fetch-result.ts`          | `unwrap`, `unwrapSuccess`, `operationFailure`                   | both    |
-| `src/common/cloudflare/api/error.ts`                 | `CloudflareApiError` and its reasons                            | both    |
-| `src/common/cloudflare/api/endpoints.ts`             | The Cloudflare dashboard log URL                                | both    |
-| `src/common/cloudflare/deployment/create.ts`         | `createCloudflareDeployment`, the Pages deploy step             | deploy  |
-| `src/common/cloudflare/deployment/wrangler.ts`       | `wranglerPagesDeploy`: run wrangler, read its output file       | deploy  |
-| `src/common/cloudflare/deployment/status.ts`         | `statusCloudflareDeployment`: poll to a terminal stage          | deploy  |
-| `src/common/cloudflare/deployment/get.ts`            | Get a deployment by id, or the newest for a commit              | deploy  |
-| `src/common/cloudflare/deployment/delete.ts`         | `deleteCloudflareDeployment`                                    | delete  |
-| `src/common/github/context.ts`                       | `GitHubContext`                                                 | both    |
-| `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                          | both    |
-| `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file              | both    |
-| `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                   | both    |
-| `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                              | delete  |
-| `src/common/github/environment.ts`                   | `checkEnvironment`                                              | deploy  |
-| `src/common/github/comment.ts`                       | `pullRequestToComment`, `addComment`                            | deploy  |
-| `src/common/github/deployment/create.ts`             | `createGitHubDeployment`                                        | deploy  |
-| `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                         | both    |
-| `src/common/github/deployment/types.ts`              | `PayloadV1`, `PayloadV2`, `GitHubDeployment` schemas            | both    |
-| `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                          | delete  |
-| `src/common/github/deployment/payload.ts`            | `getPayload`                                                    | delete  |
+| Module                                               | What it holds                                                                                                 | Used by         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------- |
+| `src/deploy/index.ts`                                | Entry point: provides `DeployLayer`, calls `runAction`                                                        | deploy          |
+| `src/deploy/main.ts`                                 | `run`, `DeployLayer`                                                                                          | deploy          |
+| `src/deploy/inputs.ts`                               | `DeployInputs`                                                                                                | deploy          |
+| `src/workers/index.ts`                               | Entry point: provides `WorkersLayer`, calls `runAction`                                                       | workers         |
+| `src/workers/main.ts`                                | `run`, `WorkersLayer`                                                                                         | workers         |
+| `src/workers/inputs.ts`                              | `WorkersInputs`                                                                                               | workers         |
+| `src/delete/index.ts`                                | Entry point: provides `DeleteLayer`, calls `runAction`                                                        | delete          |
+| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, per-product `keep-latest`, the summary table                                            | delete          |
+| `src/delete/inputs.ts`                               | `DeleteInputs`                                                                                                | delete          |
+| `src/common/run.ts`                                  | `runAction`: run to an exit, report a failure                                                                 | all             |
+| `src/common/errors.ts`                               | `errorMessage`, `reportFailure`                                                                               | all             |
+| `src/common/layer.ts`                                | `CommonLayer`                                                                                                 | all             |
+| `src/common/inputs.ts`                               | `CommonInputs`, `PayloadV1Inputs`, the wrangler version default                                               | all             |
+| `src/common/config/provider.ts`                      | `readInputs`, `input`, `optionalInput`, `BooleanInput`                                                        | all             |
+| `src/common/summary.ts`                              | `writeSummary`                                                                                                | all             |
+| `src/common/html.ts`                                 | Escaping and builders for summary table cells                                                                 | all             |
+| `src/common/json.ts`                                 | `parseJson`                                                                                                   | all             |
+| `src/common/utils.ts`                                | `logVerbatim`, `raise`, `execFileAsync`                                                                       | all             |
+| `src/common/deploy.ts`                               | `runDeploy`, the product-neutral deploy flow                                                                  | deploy, workers |
+| `src/common/deploy-inputs.ts`                        | `deployConfigShared`, the inputs any deploy action takes                                                      | deploy, workers |
+| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step; `setDeploymentOutputs`, `deploymentSummaryGitRows` | deploy, workers |
+| `src/common/batch-delete.ts`                         | `batchDelete`: delete one deployment everywhere                                                               | delete          |
+| `src/common/cloudflare/types.ts`                     | `Envelope`, `FetchError`, `PagesDeployment`                                                                   | all             |
+| `src/common/cloudflare/api/client.ts`                | `CloudflareApi`                                                                                               | all             |
+| `src/common/cloudflare/api/fetch-result.ts`          | `unwrap`, `unwrapSuccess`, `operationFailure`                                                                 | all             |
+| `src/common/cloudflare/api/error.ts`                 | `CloudflareApiError` and its reasons                                                                          | all             |
+| `src/common/cloudflare/api/endpoints.ts`             | The Cloudflare dashboard log URLs, Pages and Workers                                                          | all             |
+| `src/common/cloudflare/deployment/create.ts`         | `createCloudflareDeployment`, the Pages deploy step                                                           | deploy          |
+| `src/common/cloudflare/wrangler.ts`                  | `runWrangler`, `wranglerEntry`: run wrangler, read its output file                                            | deploy, workers |
+| `src/common/cloudflare/deployment/wrangler.ts`       | `wranglerPagesDeploy`, `deploymentIdFrom`                                                                     | deploy          |
+| `src/common/cloudflare/deployment/status.ts`         | `statusCloudflareDeployment`: poll to a terminal stage                                                        | deploy          |
+| `src/common/cloudflare/deployment/get.ts`            | Get a deployment by id, or the newest for a commit                                                            | deploy          |
+| `src/common/cloudflare/deployment/delete.ts`         | `deleteCloudflareDeployment`, `PROJECT_NOT_FOUND_CODE`                                                        | delete          |
+| `src/common/cloudflare/workers/create.ts`            | `createWorkersDeployment`, the Workers deploy step                                                            | workers         |
+| `src/common/cloudflare/workers/wrangler.ts`          | `wranglerWorkers`: `wrangler deploy` or `wrangler preview`, and their output entries                          | workers         |
+| `src/common/cloudflare/workers/delete.ts`            | `deleteWorkersDeployment`                                                                                     | delete          |
+| `src/common/github/context.ts`                       | `GitHubContext`                                                                                               | all             |
+| `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                        | all             |
+| `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                            | all             |
+| `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                                                                 | all             |
+| `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                                                                            | delete          |
+| `src/common/github/environment.ts`                   | `checkEnvironment`                                                                                            | deploy, workers |
+| `src/common/github/comment.ts`                       | `pullRequestToComment`, `addComment`                                                                          | deploy, workers |
+| `src/common/github/deployment/create.ts`             | `createGitHubDeployment`                                                                                      | deploy, workers |
+| `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                                                                       | all             |
+| `src/common/github/deployment/types.ts`              | `Payload`, `PayloadV1`, `PayloadV2`, `PayloadWorkers`, `GitHubDeployment` schemas                             | all             |
+| `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                                                                        | delete          |
+| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`                                                                                | delete          |
 
 GraphQL operations sit beside the module that sends them, as `.graphql` files (`src/common/github/comment.graphql`, `src/common/github/environment.graphql`, `src/common/github/deployment/create.graphql`, `src/common/github/deployment/delete.graphql`); `pnpm run codegen` turns them into typed documents.

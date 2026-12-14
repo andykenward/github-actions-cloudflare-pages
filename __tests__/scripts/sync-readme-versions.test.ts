@@ -86,16 +86,18 @@ describe(replaceVersionReferences, () => {
     })
   })
 
-  test('replaces both main and delete references in the same content', () => {
+  test('replaces main, delete and workers references in the same content', () => {
     const content = [
       'uses: andykenward/github-actions-cloudflare-pages@v3.0.0',
-      'uses: andykenward/github-actions-cloudflare-pages/delete@v2.3.2'
+      'uses: andykenward/github-actions-cloudflare-pages/delete@v2.3.2',
+      'uses: andykenward/github-actions-cloudflare-pages/workers@oldsha123 #v3.6.1'
     ].join('\n')
 
     expect(replaceVersionReferences(content, SHA, VERSION)).toBe(
       [
         `uses: andykenward/github-actions-cloudflare-pages@${SHA} #v${VERSION}`,
-        `uses: andykenward/github-actions-cloudflare-pages/delete@${SHA} #v${VERSION}`
+        `uses: andykenward/github-actions-cloudflare-pages/delete@${SHA} #v${VERSION}`,
+        `uses: andykenward/github-actions-cloudflare-pages/workers@${SHA} #v${VERSION}`
       ].join('\n')
     )
   })

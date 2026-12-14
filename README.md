@@ -11,6 +11,7 @@ Deploy your build output to [Cloudflare Pages] with [Wrangler], while tracking e
 - Comment the deployment URL on pull requests.
 - Write a [job summary] of each deployment.
 - Delete old deployments with the companion [`/delete`](./delete/README.md) action.
+- Deploying a Worker instead? The [`/workers`](./workers/README.md) action deploys Cloudflare Workers, static assets included, with the same GitHub Deployments and pull request comments.
 - Run Wrangler from a subfolder via the `working-directory` input — handy for monorepos where `functions` isn't in the repo root.
 
 ## Quick start
@@ -147,6 +148,7 @@ Or point the agent at this section.
    | Pushes to `main`, and pull requests from branches in the same repository | [Quick start](#quick-start)                                                                                                   |
    | Pull requests from forks                                                 | [Fork pull requests with `workflow_run`](#fork-pull-requests-with-workflow_run) and [Custom branch name](#custom-branch-name) |
    | Removing preview deployments when a pull request closes                  | The [delete action](./delete/README.md#quick-start)                                                                           |
+   | Deploying a Cloudflare Worker rather than a Pages project                | The [workers action](./workers/README.md#quick-start)                                                                         |
 
 3. **Fit it to the project:**
    - Add the project's build step before the deploy step, and set `directory` to its output (relative to `working-directory`).

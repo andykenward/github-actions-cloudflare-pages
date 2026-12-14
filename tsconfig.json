@@ -21,6 +21,7 @@
       "@/cloudflare/*": ["./__generated__/cloudflare/*"],
       "@/common/*": ["./src/common/*"],
       "@/delete/*": ["./src/delete/*"],
+      "@/workers/*": ["./src/workers/*"],
       "@/deploy/*": ["./src/deploy/*"],
       "@/fixtures/*": ["./__fixtures__/*"],
       "@/gql/*": ["./__generated__/gql/*"],

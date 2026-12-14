@@ -23,7 +23,7 @@
     "build": "rm -rf ./dist/* && node ./esbuild.config.js",
     "changeset": "changeset",
     "codegen": "graphql-codegen --config graphql.config.ts",
-    "codegen:cloudflare": "node bin/codegen/cloudflare-pages.ts && pnpm run format",
+    "codegen:cloudflare": "node bin/codegen/cloudflare.ts && pnpm run format",
     "codegen:events": "node bin/codegen/github-workflow-events.ts && pnpm run format",
     "codegen:watch": "pnpm run codegen --watch",
     "deployments:delete": "node bin/deployments/index.ts",

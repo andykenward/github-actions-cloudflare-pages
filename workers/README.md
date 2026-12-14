@@ -1,0 +1,135 @@
+# andykenward/github-actions-cloudflare-pages/workers
+
+Deploy a [Cloudflare Worker], static assets included, with [Wrangler], while tracking every release through [GitHub Environments] and [GitHub Deployment]. On a [pull request], it deploys to a Cloudflare [Preview] named after the branch and comments the URL on the PR.
+
+> [!NOTE]
+> Workers Previews are in beta at Cloudflare. A Preview's URLs are public unless you put [Cloudflare Access] in front of them.
+
+**Features**
+
+- `production` runs `wrangler deploy`; `preview` runs `wrangler preview`, one Preview per branch, which keeps its URL across pushes.
+- Track releases with [GitHub Environments] & [GitHub Deployment].
+- Comment the deployment URL on pull requests, and write a [job summary] of each deployment.
+- Delete preview deployments with the companion [`/delete`](../delete/README.md) action, which handles Pages and Workers deployments in one run.
+
+## Quick start
+
+1. Add a [Wrangler config file](#wrangler-config) to the repository.
+2. Create an API token with the **Workers Scripts: Edit** permission, and store it with your account ID:
+
+   ```sh
+   gh secret set CLOUDFLARE_API_TOKEN
+   gh variable set CLOUDFLARE_ACCOUNT_ID --body "<account-id>"
+   ```
+
+3. **Create your [GitHub Environments]** — the action can't create them. See the deploy action's [Setup](../README.md#2-github-environments-required).
+4. Add a workflow like this one (the template in [.github/workflow-templates/workers.yml](../.github/workflow-templates/workers.yml)):
+
+```yaml
+name: Cloudflare Workers Deploy
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Deny all permissions by default; grant only what each job needs.
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # Only required for a private repo.
+      contents: read
+      deployments: write
+      pull-requests: write
+    env:
+      ENVIRONMENT: ${{ (github.ref == 'refs/heads/main' && 'production') || 'preview' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Install dependencies and build here, e.g. `npm ci && npm run build`.
+      - name: Deploy to Cloudflare Workers
+        uses: andykenward/github-actions-cloudflare-pages/workers@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          cloudflare-environment: ${{ env.ENVIRONMENT }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-environment: ${{ env.ENVIRONMENT }}
+```
+
+Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step.
+
+## Wrangler config
+
+Wrangler reads the Worker, its assets and its Preview settings from the config file in `working-directory`. A static site needs no Worker script:
+
+```jsonc
+// wrangler.jsonc
+{
+  "name": "my-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {"directory": "./dist"},
+  // Gives each Preview a URL; without one the preview step fails.
+  "preview_urls": true,
+  // Settings for Previews; {} uses the Worker's own.
+  "previews": {}
+}
+```
+
+## Inputs
+
+| Input                     | Required | Description                                                                                                                                                                |
+| ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare-api-token`    | yes      | Cloudflare API token with the **Workers Scripts: Edit** permission. Masked in logs, even when it doesn't come from `secrets`.                                              |
+| `cloudflare-account-id`   | yes      | Cloudflare account ID.                                                                                                                                                     |
+| `cloudflare-environment`  | yes      | `production` runs `wrangler deploy`; `preview` runs `wrangler preview` to the Preview named after the branch.                                                              |
+| `github-token`            | yes      | GitHub token with the [required permissions](../README.md#3-permissions), as in the [Quick start](#quick-start). Masked in logs, even when it doesn't come from `secrets`. |
+| `github-environment`      | yes      | [GitHub Environment](../README.md#2-github-environments-required) to record the deployment in. It must already exist.                                                      |
+| `cloudflare-worker-name`  | no       | Worker to deploy. Defaults to `name` in the Wrangler config.                                                                                                               |
+| `pr-number`               | no       | Pull request number to comment on. If not set, it's detected from the event — see [Which pull request gets the comment](../README.md#which-pull-request-gets-the-comment). |
+| `working-directory`       | no       | Directory to run Wrangler from: where the Wrangler config file is. Defaults to `.`, the job's working directory.                                                           |
+| `wrangler-version`        | no       | Exact Wrangler version to run, `4.135.0` or newer, such as `4.160.0`. Defaults to the version this release of the action pins.                                             |
+| `branch`                  | no       | Name of the Preview to deploy to. Defaults to the branch from the GitHub context.                                                                                          |
+| `wrangler-comment-output` | no       | Whether the pull request comment includes the Wrangler CLI output: `true` (default) or `false`. The `wrangler` output and the job summary always have it.                  |
+
+## Outputs
+
+| Output        | Description                                                                            |
+| ------------- | -------------------------------------------------------------------------------------- |
+| `id`          | Deployment ID of a preview, or version ID of a production deployment.                  |
+| `url`         | URL of this deployment.                                                                |
+| `environment` | `production` or `preview`.                                                             |
+| `alias`       | URL of the Preview, which later deployments to it keep; for production, same as `url`. |
+| `wrangler`    | Wrangler CLI output.                                                                   |
+
+## Moving from Pages
+
+Follow [Migrating from Pages to Workers](../delete/README.md#migrating-from-pages-to-workers). Its first step is to upgrade `/delete`: older versions fail on Workers deployments.
+
+## Troubleshooting
+
+Messages shared with the Pages action (inputs, environments, pull requests, Wrangler) are in its [Troubleshooting](../README.md#troubleshooting).
+
+| Message                                                                                                 | Cause and fix                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Workers Deployment: '<name>' is not a valid Preview name: …`                                           | Preview names allow only letters, digits and `- _ / . + =` — a branch like `dependabot/npm_and_yarn/@types/node` doesn't fit. Set `branch` to a valid name. |
+| `Workers Deployment: wrangler <command> reported no deployment. Use wrangler-version 4.135.0 or newer.` | Older Wrangler versions don't report the deployment. Raise or remove `wrangler-version`.                                                                    |
+| `Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name.`             | Neither the Wrangler config nor the input names the Worker. Set `name` in the config, or the input.                                                         |
+| `Workers Deployment: the Preview has no URL. …`                                                         | Preview URLs are off for the Worker. Set `preview_urls` to `true` in the [Wrangler config](#wrangler-config).                                               |
+| An error printed by Wrangler                                                                            | The deploy failed and Wrangler's message says why. Check the token's permission, `cloudflare-account-id` and the Wrangler config.                           |
+
+## Upgrading
+
+Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for breaking changes.
+
+[Cloudflare Worker]: https://developers.cloudflare.com/workers/
+[Cloudflare Access]: https://developers.cloudflare.com/cloudflare-one/policies/access/
+[Preview]: https://developers.cloudflare.com/workers/previews/
+[Wrangler]: https://developers.cloudflare.com/workers/wrangler/
+[pull request]: https://docs.github.com/en/pull-requests
+[GitHub Environments]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment
+[GitHub Deployment]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment
+[job summary]: https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#adding-a-job-summary

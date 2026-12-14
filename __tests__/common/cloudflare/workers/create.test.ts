@@ -1,0 +1,242 @@
+import {setOutput, summary} from '@actions/core'
+import {it} from '@effect/vitest'
+import * as Effect from 'effect/Effect'
+import {afterEach, describe, expect, test, vi} from 'vitest'
+
+import {
+  createWorkersDeployment,
+  isPreviewName,
+  targetUrl
+} from '@/common/cloudflare/workers/create.js'
+import {errorMessage} from '@/common/errors.js'
+import {CommonLayer} from '@/common/layer.js'
+import {execFileAsync} from '@/common/utils.js'
+import {
+  DEPLOY_ENTRY,
+  PREVIEW_ENTRY,
+  PREVIEW_ENTRY_4_135_0,
+  wranglerOutput
+} from '@/fixtures/wrangler-workers.js'
+import {MOCK_ACCOUNT_ID} from '@/tests/helpers/api.js'
+import {wranglerWriting} from '@/tests/helpers/wrangler.js'
+
+vi.mock(import('@actions/core'))
+vi.mock(import('@/common/utils.js'))
+
+const SHA = 'ffac537e6cbbf934b08745a378932722df287a53'
+const DASHBOARD = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/gha-pages-spike/production`
+
+const OPTIONS = {
+  accountId: MOCK_ACCOUNT_ID,
+  workerName: undefined,
+  workingDirectory: '.',
+  wranglerVersion: '4.171.0',
+  branch: undefined
+}
+
+/** The arguments wrangler was run with, after `wrangler@<version>`. */
+const wranglerArguments = (): ReadonlyArray<string> =>
+  vi.mocked(execFileAsync).mock.calls[0]?.[1]?.slice(1) ?? []
+
+// `Effect.fn` returns an anonymous function, so the title is a string.
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('createWorkersDeployment', () => {
+  afterEach(() => {
+    vi.mocked(execFileAsync).mockReset()
+  })
+
+  it.effect('deploys to the Preview named after the branch', () =>
+    Effect.gen(function* () {
+      expect.assertions(4)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(wranglerOutput(PREVIEW_ENTRY))
+      )
+
+      const {deployment, wranglerOutput: stdout} =
+        yield* createWorkersDeployment({...OPTIONS, environment: 'preview'})
+
+      expect(wranglerArguments()).toStrictEqual([
+        'preview',
+        '--name=mock-github-head-ref',
+        `--tag=${SHA}`
+      ])
+      expect(deployment).toStrictEqual({
+        product: 'Cloudflare Workers',
+        id: PREVIEW_ENTRY.deployment_id,
+        url: PREVIEW_ENTRY.deployment_urls[0],
+        alias: PREVIEW_ENTRY.preview_urls[0],
+        environment: 'preview',
+        name: 'gha-pages-spike',
+        logUrl: DASHBOARD,
+        cloudflare: {
+          id: PREVIEW_ENTRY.deployment_id,
+          accountId: MOCK_ACCOUNT_ID,
+          workerName: 'gha-pages-spike',
+          environment: 'preview',
+          previewId: PREVIEW_ENTRY.preview_id
+        }
+      })
+      expect(stdout).toBe('success')
+      expect(setOutput).toHaveBeenCalledWith(
+        'alias',
+        PREVIEW_ENTRY.preview_urls[0]
+      )
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('names the Preview and the Worker from the inputs', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(wranglerOutput(PREVIEW_ENTRY_4_135_0))
+      )
+
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'preview',
+        branch: 'feature/x',
+        workerName: 'input-worker'
+      })
+
+      expect(wranglerArguments()).toStrictEqual([
+        'preview',
+        '--name=feature/x',
+        `--tag=${SHA}`,
+        '--worker-name=input-worker'
+      ])
+      // wrangler 4.135.0 doesn't report the Worker, so the input names it.
+      expect(deployment.name).toBe('input-worker')
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('deploys to production, recorded at its first target', () =>
+    Effect.gen(function* () {
+      expect.assertions(4)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(wranglerOutput(DEPLOY_ENTRY))
+      )
+
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'production',
+        workerName: 'gha-pages-spike'
+      })
+
+      expect(wranglerArguments()).toStrictEqual([
+        'deploy',
+        `--tag=${SHA}`,
+        '--name=gha-pages-spike'
+      ])
+      expect(deployment.cloudflare).toStrictEqual({
+        id: DEPLOY_ENTRY.version_id,
+        accountId: MOCK_ACCOUNT_ID,
+        workerName: 'gha-pages-spike',
+        environment: 'production'
+      })
+      expect(deployment.url).toBe(DEPLOY_ENTRY.targets[0])
+      expect(summary.addHeading).toHaveBeenCalledWith(
+        'Cloudflare Workers Deployment'
+      )
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('records production at the dashboard when no target is a URL', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(
+          wranglerOutput({...DEPLOY_ENTRY, targets: ['*.example.com/*']})
+        )
+      )
+
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'production'
+      })
+
+      expect(deployment.url).toBe(DASHBOARD)
+      expect(deployment.alias).toBe(DASHBOARD)
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect.each([
+    {
+      title: 'the branch is no valid Preview name',
+      branch: '@types/node',
+      output: wranglerOutput(PREVIEW_ENTRY),
+      message:
+        "Workers Deployment: '@types/node' is not a valid Preview name: at most 256 letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name."
+    },
+    {
+      title: 'wrangler reports no deployment',
+      branch: undefined,
+      output: wranglerOutput(),
+      message:
+        'Workers Deployment: wrangler preview reported no deployment. Use wrangler-version 4.135.0 or newer.'
+    },
+    {
+      title: 'the Preview has no URL',
+      branch: undefined,
+      output: wranglerOutput({...PREVIEW_ENTRY, deployment_urls: []}),
+      message:
+        'Workers Deployment: the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.'
+    },
+    {
+      title: 'neither wrangler nor the input names the Worker',
+      branch: undefined,
+      output: wranglerOutput(PREVIEW_ENTRY_4_135_0),
+      message:
+        "Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name."
+    }
+  ])('fails when $title', ({branch, output, message}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(wranglerWriting(output))
+
+      const error = yield* Effect.flip(
+        createWorkersDeployment({...OPTIONS, environment: 'preview', branch})
+      )
+
+      expect(errorMessage(error)).toBe(message)
+    }).pipe(Effect.provide(CommonLayer))
+  )
+})
+
+describe(targetUrl, () => {
+  test.each([
+    {
+      target: 'https://worker.example.workers.dev',
+      expected: 'https://worker.example.workers.dev'
+    },
+    {target: 'example.com (custom domain)', expected: 'https://example.com'},
+    {target: 'example.com/*', expected: 'https://example.com'},
+    {target: '*.example.com/*', expected: undefined},
+    {target: 'schedule: 0 0 * * *', expected: undefined},
+    {target: '', expected: undefined}
+  ])('reads $target as $expected', ({target, expected}) => {
+    expect.assertions(1)
+
+    expect(targetUrl(target)).toBe(expected)
+  })
+})
+
+describe(isPreviewName, () => {
+  test.each([
+    {name: 'feature/x', expected: true},
+    {name: 'a', expected: true},
+    {name: 'x'.repeat(256), expected: true},
+    {name: 'x'.repeat(257), expected: false},
+    {name: '@types/node', expected: false},
+    {name: 'feature/', expected: false},
+    {name: '', expected: false}
+  ])('accepts $name: $expected', ({name, expected}) => {
+    expect.assertions(1)
+
+    expect(isPreviewName(name)).toBe(expected)
+  })
+})

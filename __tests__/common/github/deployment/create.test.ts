@@ -11,13 +11,18 @@ import type {MockApi} from '@/tests/helpers/api.js'
 import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {CommonLayer} from '@/common/layer.js'
+import {WORKERS_PREVIEW} from '@/fixtures/github-deployment.js'
 import {
   CreateGitHubDeploymentDocument,
   CreateGitHubDeploymentStatusDocument,
   DeploymentStatusState
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {MOCK_ACCOUNT_ID, getMockApi} from '@/tests/helpers/api.js'
+import {
+  getMockApi,
+  MOCK_ACCOUNT_ID,
+  MOCK_WORKERS_DEPLOYMENT_ID
+} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
 
@@ -173,5 +178,68 @@ describe('createGitHubDeployment', () => {
           'Resource not accessible by integration'
         )
       }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('records a Workers deployment with its own payload', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const url = 'https://3bf3e78f-worker.example.workers.dev'
+      const logUrl =
+        'https://dash.cloudflare.com/mock-cloudflare-account-id/workers/services/view/worker/production'
+      mockApi.interceptGithub(
+        {
+          query: CreateGitHubDeploymentDocument,
+          variables: {
+            input: {
+              repositoryId: 'MDEwOlJlcG9zaXRvcnkxODY4NTMwMDI=',
+              refId: ENVIRONMENT.refId,
+              environment: 'preview',
+              description:
+                'Cloudflare Workers Deployment: workers-deployment-id',
+              // No `projectName`: a delete action without Workers support
+              // rejects it rather than calling the Pages API.
+              payload: `{"url":"${url}","cloudflare":{"id":"workers-deployment-id","accountId":"mock-cloudflare-account-id","workerName":"worker","environment":"preview","previewId":"preview-id"}}`,
+              autoMerge: false,
+              requiredContexts: []
+            }
+          }
+        },
+        {data: {createDeployment: {deployment: {id: GITHUB_DEPLOYMENT_ID}}}}
+      )
+      mockApi.interceptGithub(
+        {
+          query: CreateGitHubDeploymentStatusDocument,
+          variables: {
+            input: {
+              deploymentId: GITHUB_DEPLOYMENT_ID,
+              environment: 'preview',
+              environmentUrl: url,
+              logUrl,
+              state: DeploymentStatusState.Success,
+              autoInactive: false
+            }
+          }
+        },
+        {data: {createDeploymentStatus: {clientMutationId: null}}}
+      )
+
+      expect(
+        yield* createGitHubDeployment({
+          deployment: {
+            product: 'Cloudflare Workers',
+            id: MOCK_WORKERS_DEPLOYMENT_ID,
+            url,
+            alias: 'https://feature-x-worker.example.workers.dev',
+            environment: 'preview',
+            name: 'worker',
+            logUrl,
+            cloudflare: WORKERS_PREVIEW
+          },
+          commentId: undefined,
+          environment: ENVIRONMENT
+        })
+      ).toBeUndefined()
+    }).pipe(Effect.provide(CommonLayer))
   )
 })

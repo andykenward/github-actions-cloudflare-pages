@@ -15,9 +15,9 @@ import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 
 import {
   deploymentIdFrom,
-  wranglerPagesDeploy,
-  WranglerTimeout
+  wranglerPagesDeploy
 } from '@/common/cloudflare/deployment/wrangler.js'
+import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,

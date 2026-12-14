@@ -1,0 +1,11 @@
+{
+  "result": null,
+  "success": false,
+  "errors": [
+    {
+      "code": 10339,
+      "message": "Actively deployed versions cannot be deleted"
+    }
+  ],
+  "messages": []
+}

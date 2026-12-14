@@ -2,7 +2,9 @@
 paths:
   - '__generated__/cloudflare/**'
   - 'src/common/inputs.ts'
+  - 'src/common/cloudflare/wrangler.ts'
   - 'src/common/cloudflare/deployment/wrangler.ts'
+  - 'src/common/cloudflare/workers/wrangler.ts'
   - 'bin/sync-versions.ts'
 ---
 
@@ -10,7 +12,7 @@ paths:
 
 Whenever `devDependencies.wrangler` changes (a Dependabot cloudflare-group PR or a manual bump), look for improvements the new version allows — don't only make CI green. Do it in this order, and report the findings to the user before changing `src/`. `<old>` and `<new>` below are the two versions.
 
-1. **Regenerate.** Check out the bump's branch, `pnpm install`, then `pnpm run all`: it syncs `WRANGLER_VERSION_DEFAULT`, refreshes `__generated__/cloudflare/pages.ts` and rebuilds `dist/`. Commit that to the bump's branch; the checks fail without it.
+1. **Regenerate.** Check out the bump's branch, `pnpm install`, then `pnpm run all`: it syncs `WRANGLER_VERSION_DEFAULT`, refreshes `__generated__/cloudflare/client.ts` and rebuilds `dist/`. Commit that to the bump's branch; the checks fail without it.
 2. **Read the release notes for every version in the range** — after `<old>`, up to and including `<new>`. The list is newest first and covers every package, so save it once and cut it:
 
    ```sh
@@ -43,7 +45,7 @@ Whenever `devDependencies.wrangler` changes (a Dependabot cloudflare-group PR or
 5. **Verify each idea against the new source and bundle before proposing it.** A release note can promise more than the code gives (see `command-failed` below).
 6. **Report** each finding as: what changed upstream, what it means for the action, and a recommendation (do, optional, or doesn't apply and why), marked verified in the bundle or release-notes only. Say plainly when nothing applies. Each accepted improvement gets its own branch and PR, separate from the bump.
 
-To rehearse this without a bump, skip step 1 and regenerate the types with `node bin/codegen/cloudflare-pages.ts && pnpm exec oxfmt --write __generated__/cloudflare/pages.ts` — `pnpm run codegen:cloudflare` formats the whole repo.
+To rehearse this without a bump, skip step 1 and regenerate the types with `node bin/codegen/cloudflare.ts && pnpm exec oxfmt --write __generated__/cloudflare/client.ts` — `pnpm run codegen:cloudflare` formats the whole repo.
 
 ## Already checked
 

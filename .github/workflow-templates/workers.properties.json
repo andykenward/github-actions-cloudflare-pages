@@ -1,0 +1,6 @@
+{
+  "name": "Cloudflare Workers Deploy Workflow",
+  "description": "Deploy to Cloudflare Workers using andykenward/github-actions-cloudflare-pages/workers",
+  "iconName": "octicon cloud",
+  "categories": ["Deployment"]
+}
