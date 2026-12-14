@@ -52,6 +52,8 @@ jobs:
           add-paths: |
             README.md
             delete/README.md
+            workers/README.md
             .github/workflow-templates/deploy.yml
             .github/workflow-templates/delete.yml
+            .github/workflow-templates/workers.yml
             skills/github-actions-cloudflare-pages/SKILL.md

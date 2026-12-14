@@ -5,6 +5,12 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import {expect, test, vi} from 'vitest'
 
+import {
+  INPUT_KEY_CLOUDFLARE_API_TOKEN,
+  INPUT_KEY_WORKING_DIRECTORY
+} from '@/input-keys'
+import {stubInputEnv} from '@/tests/helpers/inputs.js'
+
 // oxlint-disable-next-line unicorn/throw-new-error
 class RunError extends Schema.TaggedError<
   RunError,
@@ -68,5 +74,40 @@ export const testRunOutcomes = (
     const {setFailed} = await runEntryPoint(importEntryPoint)
 
     expect(setFailed).not.toHaveBeenCalled()
+  })
+}
+
+/**
+ * How an invalid input of `deployConfigShared` reaches the step — the same
+ * for every deploy action, because each builds its inputs from it.
+ */
+export const testDeployInputFailures = (
+  runStub: Mock<StubbedRun>,
+  importEntryPoint: () => Promise<unknown>
+) => {
+  test('fails the step naming a missing input, before run starts', async () => {
+    expect.assertions(2)
+
+    stubInputEnv(INPUT_KEY_CLOUDFLARE_API_TOKEN, '')
+
+    const {setFailed} = await runEntryPoint(importEntryPoint)
+
+    expect(setFailed).toHaveBeenCalledExactlyOnceWith(
+      'Input required and not supplied: cloudflare-api-token'
+    )
+    expect(runStub).not.toHaveBeenCalled()
+  })
+
+  test('fails the step when the working directory does not exist', async () => {
+    expect.assertions(2)
+
+    stubInputEnv(INPUT_KEY_WORKING_DIRECTORY, 'does-not-exist')
+
+    const {setFailed} = await runEntryPoint(importEntryPoint)
+
+    expect(setFailed).toHaveBeenCalledExactlyOnceWith(
+      "Input 'working-directory' is invalid: Directory not found: does-not-exist"
+    )
+    expect(runStub).not.toHaveBeenCalled()
   })
 }

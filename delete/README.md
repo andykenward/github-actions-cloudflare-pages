@@ -1,14 +1,14 @@
 # andykenward/github-actions-cloudflare-pages/delete
 
-Delete deployments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) for the current branch or pull request. When a [pull request] is closed, it removes that PR's deployments from [Cloudflare Pages] and [GitHub Deployment], along with the related comments.
+Delete deployments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action for the current branch or pull request. When a [pull request] is closed, it removes that PR's deployments from [Cloudflare Pages] or [Cloudflare Workers] and [GitHub Deployment], along with the related comments.
 
 > [!IMPORTANT]
-> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment.
+> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Use this release, or a newer one, before adding `/workers`: an older one fails on Workers deployments.
 
 **Features**
 
-- Delete the Cloudflare Pages deployment.
-- Mark the GitHub deployment status `INACTIVE` once the Cloudflare Pages deployment is deleted.
+- Delete the Cloudflare Pages deployment, or the Cloudflare Workers preview deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview is deleted — but only when the run is deleting every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. A Workers production deployment stays on Cloudflare, available for rollback; only its GitHub deployment is deleted.
+- Mark the GitHub deployment status `INACTIVE` once the Cloudflare deployment is deleted, or is already gone — including a deleted Pages project, Worker or Preview.
 - Delete the GitHub deployment and its related comment.
 - Delete up to 5 deployments at a time.
 - Write a [job summary] of what was deleted.
@@ -59,29 +59,63 @@ permissions:
 
 ## Inputs
 
-| Input                  | Required | Default | Description                                                                                                                              |
-| ---------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare-api-token` | yes      | —       | Cloudflare API token with the **Cloudflare Pages: Edit** permission. Masked in logs, even when it doesn't come from `secrets`.           |
-| `github-token`         | yes      | —       | GitHub token with the [required permissions](#permissions). Masked in logs, even when it doesn't come from `secrets`.                    |
-| `github-environment`   | no       | —       | GitHub environment to delete deployments from. Leave undefined to delete all deployments referencing the current branch or pull_request. |
-| `keep-latest`          | no       | `0`     | Number of the newest deployments to keep, up to 10000. `0` deletes them all; a negative or larger number fails the step.                 |
+| Input                  | Required | Default | Description                                                                                                                                                                                          |
+| ---------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare-api-token` | yes      | —       | Cloudflare API token with the **Cloudflare Pages: Edit** permission for Pages deployments, and **Workers Scripts: Edit** for Workers ones. Masked in logs, even when it doesn't come from `secrets`. |
+| `github-token`         | yes      | —       | GitHub token with the [required permissions](#permissions). Masked in logs, even when it doesn't come from `secrets`.                                                                                |
+| `github-environment`   | no       | —       | GitHub environment to delete deployments from. Leave undefined to delete all deployments referencing the current branch or pull_request.                                                             |
+| `keep-latest`          | no       | `0`     | Number of the newest deployments of each Cloudflare product (Pages, Workers) to keep, up to 10000. `0` deletes them all; a negative or larger number fails the step.                                 |
+| `cloudflare-product`   | no       | —       | `pages` or `workers` to delete only that product's deployments. Leave undefined to delete both.                                                                                                      |
 
 A run deletes at most 500 deployments, oldest first, and lists at most 10 000 from GitHub. With more, it warns and the next run continues.
 
 ## Troubleshooting
 
-| Message                                                                                 | Cause and fix                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `delete - <n> of <total> deployments failed to delete; see the job summary for details` | Some deletions failed. The job summary's Error column says why for each one — see the rows below.                             |
-| `Payload is not valid` (in the job summary)                                             | The deployment wasn't created by the deploy action, or its payload was changed. This action only deletes its own deployments. |
-| `Deleting Cloudflare deployment failed` (in the job summary)                            | Cloudflare refused the deletion. Check `cloudflare-api-token` has the **Cloudflare Pages: Edit** permission on the account.   |
-| `Updating GitHub deployment status failed` (in the job summary)                         | GitHub refused the status change. Check `github-token` has `deployments: write`.                                              |
-| `Deleting GitHub deployment failed` (in the job summary)                                | GitHub rejected the whole request, e.g. a rate limit, after the Cloudflare deployment was deleted. Re-run the workflow.       |
-| `Deleting the GitHub deployment or its comment failed: …` (in the job summary)          | The row succeeded — the status was set — but the deployment or its comment is still there. Delete it by hand, or re-run.      |
-| `delete - Deleting the oldest 500 of <n> deployments; re-run to delete the rest`        | A warning, not a failure: more than 500 deployments were due. Re-run until it stops.                                          |
-| `GitHub API listing <path> still had pages after 100; narrow the query`                 | More than 10 000 deployments reference the branch. Set `github-environment` to list fewer, or delete some by hand.            |
+| Message                                                                                 | Cause and fix                                                                                                                                                         |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delete - <n> of <total> deployments failed to delete; see the job summary for details` | Some deletions failed. The job summary's Error column says why for each one — see the rows below.                                                                     |
+| `Payload is not valid` (in the job summary)                                             | The deployment wasn't created by the deploy action, or its payload was changed. This action only deletes its own deployments.                                         |
+| `Deleting Cloudflare deployment failed` (in the job summary)                            | Cloudflare refused the deletion. Check `cloudflare-api-token` has **Cloudflare Pages: Edit** (Pages rows) or **Workers Scripts: Edit** (Workers rows) on the account. |
+| `Updating GitHub deployment status failed` (in the job summary)                         | GitHub refused the status change. Check `github-token` has `deployments: write`.                                                                                      |
+| `Deleting GitHub deployment failed` (in the job summary)                                | GitHub rejected the whole request, e.g. a rate limit, after the Cloudflare deployment was deleted. Re-run the workflow.                                               |
+| `Deleting the GitHub deployment or its comment failed: …` (in the job summary)          | The row succeeded — the status was set — but the deployment or its comment is still there. Delete it by hand, or re-run.                                              |
+| `delete - Deleting the oldest 500 of <n> deployments; re-run to delete the rest`        | A warning, not a failure: more than 500 deployments were due. Re-run until it stops.                                                                                  |
+| `GitHub API listing <path> still had pages after 100; narrow the query`                 | More than 10 000 deployments reference the branch. Set `github-environment` to list fewer, or delete some by hand.                                                    |
 
 Errors about inputs or the GitHub API read the same as the deploy action's — see its [Troubleshooting](../README.md#troubleshooting).
+
+## Migrating from Pages to Workers
+
+To move a site from Pages to [`/workers`](../workers/README.md):
+
+1. **Upgrade `/delete`** to this release before, or in the same change as, adding `/workers`.
+2. **Run both** deploy actions until the Worker serves everything. Closed pull requests have their Pages and Workers deployments deleted in one run.
+3. **Remove the Pages step**, then clean up the Pages deployments once with a manually run workflow:
+
+```yaml
+name: Delete Cloudflare Pages deployments
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # Only required for a private repo.
+      contents: read
+      deployments: write
+      pull-requests: write
+    steps:
+      - uses: andykenward/github-actions-cloudflare-pages/delete@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cloudflare-product: pages
+```
+
+Run it from the default branch, and again from any branch that still has Pages deployments. If you've already deleted the Pages project, its deployments still go from GitHub: Cloudflare's "project not found" counts as already deleted. The exception is a deployment so old that its payload doesn't name the project (it reads `cloudflare-project-name` instead): it fails, because a mistyped input gives the same error.
 
 ## Examples
 
@@ -93,6 +127,7 @@ Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for break
 
 [pull request]: https://docs.github.com/en/pull-requests
 [Cloudflare Pages]: https://pages.cloudflare.com/
+[Cloudflare Workers]: https://developers.cloudflare.com/workers/
 [permissions]: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#permissions
 [`GITHUB_TOKEN`]: https://docs.github.com/en/actions/security-guides/automatic-token-authentication
 [GitHub Deployment]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment

@@ -109,6 +109,12 @@ export const MOCK_API_PATH_DEPLOYMENTS = `${MOCK_API_PATH_PROJECT}/deployments`
 export const MOCK_API_PATH_DEPLOYMENT = `${MOCK_API_PATH_DEPLOYMENTS}/${MOCK_DEPLOYMENT_ID}`
 export const MOCK_API_PATH_DEPLOYMENTS_DELETE = `${MOCK_API_PATH_PROJECT}/deployments/${MOCK_DEPLOYMENT_ID}?force=true`
 
+export const MOCK_WORKER_NAME = 'worker'
+export const MOCK_PREVIEW_ID = 'preview-id'
+export const MOCK_WORKERS_DEPLOYMENT_ID = 'workers-deployment-id'
+export const MOCK_API_PATH_WORKERS_PREVIEW = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews/${MOCK_PREVIEW_ID}`
+export const MOCK_API_PATH_WORKERS_PREVIEW_DEPLOYMENT = `${MOCK_API_PATH_WORKERS_PREVIEW}/deployments/${MOCK_WORKERS_DEPLOYMENT_ID}`
+
 /** The GitHub REST path listing the test repository's deployments. */
 export const MOCK_GITHUB_PATH_DEPLOYMENTS =
   '/repos/andykenward/github-actions-cloudflare-pages/deployments'

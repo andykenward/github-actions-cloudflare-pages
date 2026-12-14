@@ -10,15 +10,15 @@ import * as OpenApiPatch from '@effect/openapi-generator/OpenApiPatch'
 import * as Effect from 'effect/Effect'
 
 /**
- * Code generates the typed client for the Cloudflare Pages REST endpoints this
- * action consumes, sourced from Cloudflare's canonical OpenAPI schema
- * ([`cloudflare/api-schemas`](https://github.com/cloudflare/api-schemas)).
+ * Code generates the typed client for the Cloudflare Pages and Workers REST
+ * endpoints this action consumes, sourced from Cloudflare's canonical OpenAPI
+ * schema ([`cloudflare/api-schemas`](https://github.com/cloudflare/api-schemas)).
  *
  * The published schema describes the *entire* Cloudflare API (~10MB), so this
- * script prunes it down to the handful of Pages operations we call, transitively
+ * script prunes it down to the handful of operations we call, transitively
  * walking `$ref`s to keep only the referenced `components`, then hands the
  * self-contained subset to `@effect/openapi-generator`. The result is a small,
- * focused `__generated__/cloudflare/pages.ts` — the response types and
+ * focused `__generated__/cloudflare/client.ts` — the response types and
  * an `effect/http` client with one method per operation — instead of a
  * multi-megabyte dump of the whole API.
  *
@@ -45,7 +45,7 @@ assert.ok(
 const SCHEMA_URL = `https://raw.githubusercontent.com/cloudflare/api-schemas/${REF}/openapi.json`
 
 /**
- * The Pages operations this action calls — only those: each one is a method
+ * The operations this action calls — only those: each one is a method
  * of the generated client, so an unused operation is dead code in `dist/`.
  * Paths are matched by pattern (account and project/deployment id segments are
  * templated) so we are resilient to the exact parameter names Cloudflare uses.
@@ -62,6 +62,26 @@ const OPERATIONS: Array<{pattern: RegExp; methods: string[]}> = [
     pattern:
       /^\/accounts\/\{[^}]+\}\/pages\/projects\/\{[^}]+\}\/deployments\/\{[^}]+\}$/u,
     methods: ['get', 'delete']
+  },
+  // Delete a Workers Preview with every deployment in it: Cloudflare won't
+  // delete a Preview's latest deployment on its own
+  {
+    pattern:
+      /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}$/u,
+    methods: ['delete']
+  },
+  // List a Workers Preview's deployments, to check every one is being
+  // deleted before deleting the Preview with them
+  {
+    pattern:
+      /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}\/deployments$/u,
+    methods: ['get']
+  },
+  // Delete one Workers Preview deployment
+  {
+    pattern:
+      /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}\/deployments\/\{[^}]+\}$/u,
+    methods: ['delete']
   }
 ]
 
@@ -136,7 +156,7 @@ const prunePaths = (paths: JsonObject): JsonObject => {
   }
   assert.ok(
     Object.keys(pruned).length > 0,
-    'No Pages operations matched — the schema path shape may have changed'
+    'No operations matched — the schema path shape may have changed'
   )
   return pruned
 }
@@ -230,7 +250,7 @@ const generate = (subset: JsonObject): Promise<string> => {
       const source = yield* generator.generate(
         patched as unknown as OpenAPISpec,
         {
-          name: 'CloudflarePages',
+          name: 'Cloudflare',
           format: 'httpclient-type-only',
           onWarning: warning => {
             warnings.push(`[${warning.code}] ${warning.message}`)
@@ -276,7 +296,7 @@ const run = async (): Promise<void> => {
 
   const subset: JsonObject = {
     openapi: schema['openapi'] ?? '3.0.0',
-    info: schema['info'] ?? {title: 'Cloudflare Pages', version: 'generated'},
+    info: schema['info'] ?? {title: 'Cloudflare', version: 'generated'},
     paths,
     components: {}
   }
@@ -293,7 +313,7 @@ const run = async (): Promise<void> => {
   if (!existsSync(DIRECTORY)) {
     await mkdir(DIRECTORY, {recursive: true})
   }
-  const FILENAME = 'pages.ts'
+  const FILENAME = 'client.ts'
 
   await writeFile(`${DIRECTORY}/${FILENAME}`, contents)
   process.stdout.write(

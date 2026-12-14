@@ -9,18 +9,64 @@ export const PayloadV1 = Schema.Struct({
   cloudflareId: Schema.String
 })
 
-/** The current payload shape, written by `createGitHubDeployment`. */
+/** The Pages deployment a V2 payload records. */
+const PagesCloudflare = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  projectName: Schema.String
+})
+
+/** The current Pages payload shape, written by `createGitHubDeployment`. */
 export const PayloadV2 = Schema.Struct({
   url: Schema.String,
   commentId: CommentId,
-  cloudflare: Schema.Struct({
+  cloudflare: PagesCloudflare
+})
+
+/**
+ * The Workers deployment a Workers payload records: a production version, or
+ * a deployment in the Preview `previewId`. It has no `projectName`, so a
+ * delete action released before Workers support rejects it as invalid
+ * instead of sending its id to the Pages API.
+ */
+const WorkersCloudflare = Schema.Union([
+  Schema.Struct({
     id: Schema.String,
     accountId: Schema.String,
-    projectName: Schema.String
+    workerName: Schema.String,
+    environment: Schema.Literal('production')
+  }),
+  Schema.Struct({
+    id: Schema.String,
+    accountId: Schema.String,
+    workerName: Schema.String,
+    environment: Schema.Literal('preview'),
+    previewId: Schema.String
   })
+])
+
+/** The payload the Workers deploy action writes. */
+export const PayloadWorkers = Schema.Struct({
+  url: Schema.String,
+  commentId: CommentId,
+  cloudflare: WorkersCloudflare
+})
+
+/**
+ * Every payload the deploy actions write today: `PayloadV2` or
+ * `PayloadWorkers`, as one struct so a `Deployment` of either encodes.
+ */
+export const Payload = Schema.Struct({
+  url: Schema.String,
+  commentId: CommentId,
+  cloudflare: Schema.Union([PagesCloudflare, WorkersCloudflare])
 })
 
 export type PayloadGithubDeploymentV1 = typeof PayloadV1.Type
+export type PayloadGithubDeploymentV2 = typeof PayloadV2.Type
+export type PayloadWorkers = typeof PayloadWorkers.Type
+export type WorkersCloudflare = typeof WorkersCloudflare.Type
+export type PayloadCloudflare = (typeof Payload.Type)['cloudflare']
 
 /**
  * A deployment as the REST list endpoint returns it — only the fields the
@@ -34,5 +80,3 @@ export const GitHubDeployment = Schema.Struct({
 })
 
 export type GitHubDeployment = typeof GitHubDeployment.Type
-
-export type PayloadGithubDeploymentV2 = typeof PayloadV2.Type

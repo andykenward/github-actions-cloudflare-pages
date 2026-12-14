@@ -5,7 +5,9 @@ export type CloudflareApiEndpoint = {
   projectName: string
 }
 
-/** The deployment's page in the Cloudflare dashboard, with its build log. */
+const DASHBOARD = 'https://dash.cloudflare.com'
+
+/** The Pages deployment's page in the Cloudflare dashboard, with its build log. */
 export const getCloudflareLogEndpoint = ({
   id,
   accountId,
@@ -13,11 +15,25 @@ export const getCloudflareLogEndpoint = ({
 }: {
   id: string
 } & CloudflareApiEndpoint): string =>
+  url(DASHBOARD, accountId, 'pages', 'view', projectName, id)
+
+/**
+ * The Worker's page in the Cloudflare dashboard. The dashboard has no page
+ * per Workers deployment.
+ */
+export const getWorkersLogEndpoint = ({
+  accountId,
+  workerName
+}: {
+  accountId: string
+  workerName: string
+}): string =>
   url(
-    'https://dash.cloudflare.com',
+    DASHBOARD,
     accountId,
-    'pages',
+    'workers',
+    'services',
     'view',
-    projectName,
-    id
+    workerName,
+    'production'
   )

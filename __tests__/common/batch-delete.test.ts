@@ -4,18 +4,24 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
+import type {FetchResult} from '@/common/cloudflare/types.js'
 import type {GitHubGraphQLError} from '@/common/github/api/client.js'
 
 import {batchDelete} from '@/common/batch-delete.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
-import {DEPLOYMENT} from '@/fixtures/github-deployment.js'
+import {
+  DEPLOYMENT,
+  WORKERS_PREVIEW,
+  WORKERS_PRODUCTION
+} from '@/fixtures/github-deployment.js'
 import {
   DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
   DeactivateAndDeleteGitHubDeploymentDocument,
   DeploymentStatusState
 } from '@/gql/graphql.js'
 import RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE from '@/responses/api.cloudflare.com/pages/deployments/deployments-delete.response.json' with {type: 'json'}
+import RESPONSE_CLOUDFLARE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/projects/project-not-found.response.json' with {type: 'json'}
 import RESPONSE_CLOUDFLARE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 
 import type {MockApi} from '../helpers/api.js'
@@ -23,6 +29,7 @@ import type {MockApi} from '../helpers/api.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENTS_DELETE,
+  MOCK_API_PATH_WORKERS_PREVIEW_DEPLOYMENT,
   MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME,
   setMockApi
@@ -52,34 +59,42 @@ const errorAt = (field: string): GitHubGraphQLError => ({
 describe('batchDelete', () => {
   let mockApi: MockApi
 
+  /** The Pages DELETE, answered with `response`. */
+  const interceptPagesDelete = (
+    response: FetchResult<unknown> = RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE,
+    status = 200
+  ): void => {
+    mockApi.interceptCloudflare(
+      MOCK_API_PATH_DEPLOYMENTS_DELETE,
+      response,
+      status,
+      'DELETE'
+    )
+  }
+
   /**
-   * The Cloudflare DELETE, then the one GitHub request that follows it — with
-   * the comment deletion only when the deployment has a comment.
+   * The one GitHub request that follows the Cloudflare DELETE — with the
+   * comment deletion only when the deployment has a comment.
    */
-  const interceptDeletes = ({
+  const interceptGitHubDelete = ({
     errors,
     withComment = true,
-    withData = true
+    withData = true,
+    logUrl = `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/mock-cloudflare-project-name/${MOCK_DEPLOYMENT_ID}`
   }: {
     errors?: GitHubGraphQLError[]
     withComment?: boolean
     /** `false` for a request GitHub rejected before running any mutation. */
     withData?: boolean
+    logUrl?: string
   } = {}): void => {
-    mockApi.interceptCloudflare<boolean>(
-      MOCK_API_PATH_DEPLOYMENTS_DELETE,
-      RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE,
-      200,
-      'DELETE'
-    )
-
     // Same key order as `batchDelete` sends: the body must match exactly.
     const variables = {
       status: {
         deploymentId: 'DE_kwDOJn0nrM5U35aT',
         environment: 'preview',
         environmentUrl: ENVIRONMENT_URL,
-        logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/mock-cloudflare-project-name/${MOCK_DEPLOYMENT_ID}`,
+        logUrl,
         state: DeploymentStatusState.Inactive,
         autoInactive: false
       },
@@ -110,6 +125,14 @@ describe('batchDelete', () => {
         withData ? {data, errors} : {errors}
       )
     }
+  }
+
+  /** The Pages DELETE, then the GitHub request. */
+  const interceptDeletes = (
+    options?: Parameters<typeof interceptGitHubDelete>[0]
+  ): void => {
+    interceptPagesDelete()
+    interceptGitHubDelete(options)
   }
 
   beforeEach(() => {
@@ -277,6 +300,49 @@ describe('batchDelete', () => {
       }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect('counts a deployment of a deleted Pages project as deleted', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      interceptPagesDelete(RESPONSE_CLOUDFLARE_PROJECT_NOT_FOUND, 404)
+      interceptGitHubDelete()
+
+      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+        ...ROW,
+        success: true
+      })
+      expect(core.warning).toHaveBeenCalledWith(
+        `Cloudflare Pages project ${MOCK_PROJECT_NAME} no longer exists, so neither does deployment ${MOCK_DEPLOYMENT_ID}`
+      )
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect(
+    'fails the row when the project a V1 payload takes from an input is gone',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        // An input's project name may be a typo, which gives the same error.
+        interceptPagesDelete(RESPONSE_CLOUDFLARE_PROJECT_NOT_FOUND, 404)
+
+        expect(
+          yield* batchDelete({
+            ...DEPLOYMENT,
+            payload: {
+              url: ENVIRONMENT_URL,
+              commentId: ROW.commentId,
+              cloudflareId: MOCK_DEPLOYMENT_ID
+            }
+          })
+        ).toStrictEqual({
+          ...ROW,
+          success: false,
+          error: 'Deleting Cloudflare deployment failed'
+        })
+      }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect('returns a failed row and warns with the deployment id', () =>
     Effect.gen(function* () {
       expect.assertions(2)
@@ -294,5 +360,40 @@ describe('batchDelete', () => {
         `delete - Error deleting deployment DE_kwDOJn0nrM5U35aT: Payload is not valid`
       )
     }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect.each([
+    {
+      cloudflare: WORKERS_PREVIEW,
+      deletePath: MOCK_API_PATH_WORKERS_PREVIEW_DEPLOYMENT
+    },
+    {cloudflare: WORKERS_PRODUCTION, deletePath: undefined}
+  ])(
+    'deletes a Workers $cloudflare.environment deployment with its own API',
+    ({cloudflare, deletePath}) =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        // Production is never deleted from Cloudflare: no interceptor.
+        if (deletePath !== undefined) {
+          mockApi.interceptCloudflare(
+            deletePath,
+            RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE,
+            200,
+            'DELETE'
+          )
+        }
+        interceptGitHubDelete({
+          withComment: false,
+          logUrl: `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/worker/production`
+        })
+
+        expect(
+          yield* batchDelete({
+            ...DEPLOYMENT,
+            payload: {cloudflare, url: ENVIRONMENT_URL}
+          })
+        ).toStrictEqual({...ROW, commentId: undefined, success: true})
+      }).pipe(Effect.provide(TestLayer))
   )
 })

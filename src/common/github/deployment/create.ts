@@ -16,7 +16,7 @@ import type {Environment} from '../environment.js'
 import {GitHubApi} from '../api/client.js'
 import {GitHubContext} from '../context.js'
 import {deploymentStatusInput} from './deployment-status.js'
-import {PayloadV2} from './types.js'
+import {Payload} from './types.js'
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class GitHubDeploymentError extends Schema.TaggedError<
@@ -28,7 +28,7 @@ class GitHubDeploymentError extends Schema.TaggedError<
  * Writes the payload through the same schema `getPayload` decodes it with, so
  * the two cannot drift.
  */
-const encodePayload = Schema.encodeSync(Schema.fromJsonString(PayloadV2))
+const encodePayload = Schema.encodeSync(Schema.fromJsonString(Payload))
 
 /**
  * Creates the GitHub Deployment for `deployment` in `environment`, then marks

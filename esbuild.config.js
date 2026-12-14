@@ -81,3 +81,10 @@ await esbuild.build({
   entryPoints: ['src/delete/index.ts'],
   outdir: './dist/delete'
 })
+
+// workers
+await esbuild.build({
+  ...config,
+  entryPoints: ['src/workers/index.ts'],
+  outdir: './dist/workers'
+})

@@ -1,6 +1,6 @@
 ---
 name: github-actions-cloudflare-pages
-description: Set up the andykenward/github-actions-cloudflare-pages GitHub Action to deploy a site to Cloudflare Pages — production deploys from the default branch, preview deploys with a pull request comment, fork-safe workflow_run deploys, and cleanup with its delete action. Use when adding, fixing or reviewing a GitHub Actions workflow that deploys to Cloudflare Pages with this action.
+description: Set up the andykenward/github-actions-cloudflare-pages GitHub Action to deploy a site to Cloudflare Pages — production deploys from the default branch, preview deploys with a pull request comment, fork-safe workflow_run deploys, cleanup with its delete action, and Cloudflare Workers deploys with its workers action. Use when adding, fixing or reviewing a GitHub Actions workflow that deploys to Cloudflare Pages or Workers with this action.
 ---
 
 # Deploy to Cloudflare Pages with andykenward/github-actions-cloudflare-pages
@@ -101,6 +101,16 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+## Cloudflare Workers instead of Pages
+
+If the project deploys a Worker (it has a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` with `main` or `assets`, and no Pages project), use the [workers action](https://github.com/andykenward/github-actions-cloudflare-pages/blob/main/workers/README.md) instead, starting from its quick start. It differs from the Pages one:
+
+- It takes no `directory` or `cloudflare-project-name`: Wrangler reads the Worker and its assets from the config file in `working-directory`. That config needs `preview_urls: true` and `previews: {}`.
+- The token needs **Workers Scripts: Edit**.
+- `cloudflare-environment` (`production` or `preview`) decides the Cloudflare side, not the branch. Set it and `github-environment` from one expression.
+- A Preview is named after the branch, and names allow only letters, digits and `- _ / . + =`. For branches like Dependabot's `dependabot/npm_and_yarn/@types/node`, set `branch` or skip the deploy.
+- The same delete workflow cleans up Workers previews.
 
 ## Rules
 

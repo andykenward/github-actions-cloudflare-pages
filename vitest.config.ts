@@ -41,6 +41,7 @@ export default defineConfig({
       '@/cloudflare/': `${path.resolve(process.cwd(), '__generated__/cloudflare')}/`,
       '@/common/': `${path.resolve(process.cwd(), 'src/common')}/`,
       '@/delete/': `${path.resolve(process.cwd(), 'src/delete')}/`,
+      '@/workers/': `${path.resolve(process.cwd(), 'src/workers')}/`,
       '@/deploy/': `${path.resolve(process.cwd(), 'src/deploy')}/`,
       '@/fixtures/': `${path.resolve(process.cwd(), '__fixtures__')}/`,
       '@/gql/': `${path.resolve(process.cwd(), '__generated__/gql')}/`,

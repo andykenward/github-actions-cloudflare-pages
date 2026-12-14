@@ -2,10 +2,12 @@
 paths:
   - 'README.md'
   - 'delete/README.md'
+  - 'workers/README.md'
   - 'CONTRIBUTING.md'
   - 'docs/**'
   - 'action.yml'
   - 'delete/action.yml'
+  - 'workers/action.yml'
   - '.github/workflow-templates/**'
   - 'skills/**'
   - '.claude/**/*.md'
@@ -15,8 +17,8 @@ paths:
 
 ## User docs
 
-- `README.md` documents the deploy action; `delete/README.md` the delete action. Adding, changing or removing an input or output — or any user-visible behavior — means updating the matching Inputs/Outputs table and examples.
-- Keep the input and output descriptions in `action.yml` / `delete/action.yml` in step with the README tables — agents and the Marketplace read `action.yml` first. Don't hardcode the default Wrangler version there: `bin/sync-versions.ts` only updates `src/common/inputs.ts`.
+- `README.md` documents the deploy action; `workers/README.md` the workers action; `delete/README.md` the delete action. Adding, changing or removing an input or output — or any user-visible behavior — means updating the matching Inputs/Outputs table and examples.
+- Keep the input and output descriptions in `action.yml` / `workers/action.yml` / `delete/action.yml` in step with the README tables — agents and the Marketplace read `action.yml` first. Don't hardcode the default Wrangler version there: `bin/sync-versions.ts` only updates `src/common/inputs.ts`.
 - Never hand-edit the pinned `andykenward/...@<sha> #vX.Y.Z` refs — `bin/sync-readme-versions.ts` (`pnpm run sync:readme`) maintains them. A new file with pinned refs goes in both its `files` list and the `add-paths` of `.github/workflows/sync-readme-versions.yml`.
 - `skills/github-actions-cloudflare-pages/SKILL.md` is the installable skill for agents setting the action up in other projects (`npx skills add andykenward/github-actions-cloudflare-pages`). Keep it in step with the README's setup, examples and error messages, and link to docs with absolute GitHub URLs — it's installed outside this repo. It must stay the only skill under `skills/`: the `skills` CLI searches the whole repo, including `repos/effect`, when it finds none there. Check what it discovers with `pnpm exec skills add . --list`.
 - `CONTRIBUTING.md` is for contributors: setup, commands, the pull request checklist and the vendored Effect source; `docs/architecture.md` is the contributor-facing map of `src/`. Keep its checklist in step with `.claude/CLAUDE.md` ("Before you finish") and its vendored-source section with `.claude/rules/repos.md`. Keep contributor material out of the READMEs.
@@ -26,15 +28,15 @@ paths:
   - Supported events: `push`, `pull_request`, `workflow_dispatch`, `workflow_run`.
   - A failed, canceled or skipped Cloudflare build fails the step, as does one still running after 10 minutes, or an upload still running after 30. The outputs and job summary are written first; no pull request comment or GitHub Deployment is created.
   - The delete action deletes at most 500 deployments per run (oldest first) and lists at most 100 pages of 100.
-  - The README's Troubleshooting table quotes the actions' exact error messages. Changing a message in `src/` means updating that table, `delete/README.md`'s, and the skill's.
+  - The README's Troubleshooting table quotes the actions' exact error messages. Changing a message in `src/` means updating that table, `workers/README.md`'s, `delete/README.md`'s, and the skill's.
   - A deploy job's `timeout-minutes` must exceed the action's 10-minute polling ceiling plus upload time, or the runner kills the job before the action can report. Agents copy examples verbatim.
   - The deployment payload embeds Cloudflare metadata so the delete action can find deployments (`src/common/github/deployment/types.ts`).
 - **`workflow_run` + fork PRs**: `github.event.workflow_run.pull_requests` is **empty for fork PRs** ([community #25220](https://github.com/orgs/community/discussions/25220)). Never derive `pr-number` or `branch` from `pull_requests[0]` in docs or examples — it silently resolves to empty for exactly the fork case those examples target. Save the number in the triggering `pull_request` workflow and hand it over as an artifact (`upload-artifact` → `download-artifact` with `run-id: ${{ github.event.workflow_run.id }}` + `github-token`). See "Custom branch name" in `README.md`.
 
 ## Architecture diagrams (`docs/architecture.md`)
 
-- It is the map of `src/`: seven mermaid diagrams and a module index. Update it in the same change as the code — a diagram that lags is worse than none.
-- Which diagram a change touches: a module added, moved or removed → **Module map** and the **Module index** row; a `Context.Service` or layer → **Layers and services**; `runDeploy` or the Pages deploy step → **Deploy**; `statusCloudflareDeployment` or its bounds → **Deployment polling**; `pullRequestToComment` → **Pull request to comment on**; `run` in `src/delete/main.ts` or `batchDelete` → **Delete**; `CloudflareApiError` reasons → **Cloudflare error reasons**.
+- It is the map of `src/`: nine mermaid diagrams and a module index. Update it in the same change as the code — a diagram that lags is worse than none.
+- Which diagram a change touches: a module added, moved or removed → **Module map** and the **Module index** row; a `Context.Service` or layer → **Layers and services**; `runDeploy` or the Pages deploy step → **Deploy**; `createWorkersDeployment` → **Workers deploy step**; `statusCloudflareDeployment` or its bounds → **Deployment polling**; `pullRequestToComment` → **Pull request to comment on**; `run` in `src/delete/main.ts` or `batchDelete` → **Delete**; `deleteWorkersDeployment` → **Workers delete**; `CloudflareApiError` reasons → **Cloudflare error reasons**.
 - Nothing checks the doc against the code — it is yours to update. Before finishing a change that adds, renames or removes a `src/` module or a `Context.Service`, grep the doc for the old and new names: the diagrams name modules as `common/…`, `deploy/…`, `delete/…` and the index as `src/…`.
 - Label a node with the function and its path (`common/deploy.ts<br/>runDeploy`), quote every label (`id["…"]`), and state bounds as numbers (1s, 10 min, 500) so a changed constant is a visible diff. Avoid `;` in sequence-diagram messages and `end` as a node id.
 - The **Module index** is the one place that says what each `src/` module holds and which action uses it. Don't repeat that in a header comment at the top of the file (see Comments in `tiger-style.md`).

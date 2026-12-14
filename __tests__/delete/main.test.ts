@@ -7,10 +7,11 @@ import {describe, expect, vi} from 'vitest'
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 
 import {batchDelete} from '@/common/batch-delete.js'
+import {DeletingDeploymentIds} from '@/common/cloudflare/workers/delete.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
-import {DEPLOYMENT} from '@/fixtures/github-deployment.js'
-import {INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {DEPLOYMENT, WORKERS_PREVIEW} from '@/fixtures/github-deployment.js'
+import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -25,6 +26,19 @@ const withId = (node_id: string): GitHubDeployment => ({
   ...DEPLOYMENT,
   node_id
 })
+
+/** A deployment whose payload records a Workers preview. */
+const withWorkersId = (node_id: string): GitHubDeployment => ({
+  ...DEPLOYMENT,
+  node_id,
+  payload: {
+    url: 'https://abc123-worker.example.workers.dev',
+    cloudflare: {...WORKERS_PREVIEW, id: `deployment-${node_id}`}
+  }
+})
+
+const deletedIds = (): Array<string> =>
+  vi.mocked(batchDelete).mock.calls.map(([{node_id}]) => node_id)
 
 /**
  * A `GitHubRestApi` that lists `deployments`. Provided inside `DeleteLayer`, so
@@ -167,7 +181,7 @@ describe('delete', () => {
         yield* run
 
         expect(info).toHaveBeenCalledWith(
-          'delete - Keeping latest 1 deployments'
+          'delete - Keeping latest 1 deployments of each Cloudflare product'
         )
         // Listed newest first, so the first is kept.
         expect(
@@ -180,6 +194,101 @@ describe('delete', () => {
         Effect.provide(DeleteLayer)
       )
     })
+
+    it.effect('keeps the newest keep-latest of each product apart', () => {
+      stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+
+      return Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        // Every Pages deployment is older than every Workers one, yet the
+        // newest of each is kept.
+        expect(deletedIds()).toStrictEqual(['WO_2', 'PA_2'])
+      }).pipe(
+        Effect.provide(
+          listing([
+            withWorkersId('WO_1'),
+            withWorkersId('WO_2'),
+            withId('PA_1'),
+            withId('PA_2')
+          ])
+        ),
+        Effect.provide(DeleteLayer)
+      )
+    })
+
+    it.effect.each([
+      {product: 'pages', expected: ['PA_1', 'PA_2']},
+      {product: 'workers', expected: ['WO_1', 'WO_2']}
+    ])(
+      'deletes only $product deployments with cloudflare-product',
+      ({product, expected}) => {
+        stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, product)
+
+        return Effect.gen(function* () {
+          expect.assertions(1)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          expect(deletedIds()).toStrictEqual(expected)
+        }).pipe(
+          Effect.provide(
+            listing([
+              withWorkersId('WO_1'),
+              withId('PA_1'),
+              withWorkersId('WO_2'),
+              withId('PA_2')
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect(
+      'tells every deletion which Workers deployments the run deletes',
+      () =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          const seen: Array<ReadonlySet<string>> = []
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.gen(function* () {
+              seen.push(yield* DeletingDeploymentIds)
+              return {...ROW, success: true}
+            })
+          )
+
+          yield* run
+
+          // A Preview is only deleted whole when all its deployments are here.
+          expect(seen.map(ids => [...ids])).toStrictEqual(
+            Array.from({length: 3}, () => [
+              'deployment-WO_1',
+              'deployment-WO_2'
+            ])
+          )
+        }).pipe(
+          Effect.provide(
+            listing([
+              withWorkersId('WO_1'),
+              withId('PA_1'),
+              withWorkersId('WO_2')
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+    )
 
     it.effect('deletes at most 500 of the oldest, and says so', () =>
       Effect.gen(function* () {
