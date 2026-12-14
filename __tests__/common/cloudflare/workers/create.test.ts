@@ -137,6 +137,26 @@ describe(productionDeployment, () => {
     ).toMatchObject({url: 'https://example.com', alias: 'https://example.com'})
   })
 
+  test.each([
+    {
+      targets: [
+        MOCK_WORKER_URL,
+        'example.com/*',
+        'app.example.com (custom domain)'
+      ],
+      url: 'https://app.example.com'
+    },
+    {targets: [MOCK_WORKER_URL, 'example.com/*'], url: 'https://example.com'},
+    {targets: [MOCK_WORKER_URL], url: MOCK_WORKER_URL}
+  ])(
+    'prefers a custom domain, then a route, to workers.dev: $url',
+    ({targets, url}) => {
+      expect(
+        productionDeployment({...entry, targets}, MOCK_ACCOUNT_ID)
+      ).toMatchObject({url})
+    }
+  )
+
   test("falls back to the Worker's dashboard page without one", () => {
     const url = MOCK_WORKER_LOG_URL
     expect(productionDeployment(entry, MOCK_ACCOUNT_ID)).toMatchObject({
@@ -290,17 +310,39 @@ describe('createWorkersDeployment', () => {
   )
 
   it.effect.each([
-    {environment: 'preview' as const, command: 'preview', output: ''},
-    {environment: 'production' as const, command: 'deploy', output: ''},
+    {
+      environment: 'preview' as const,
+      command: 'preview',
+      output: '',
+      reason: 'reported no deployment. Use wrangler-version 4.136.0 or newer.'
+    },
+    {
+      environment: 'production' as const,
+      command: 'deploy',
+      output: '',
+      reason: 'reported no deployment. Use wrangler-version 4.136.0 or newer.'
+    },
     // Wrangler 4.135.0 wrote no `worker_name` in its `preview` entry.
     {
       environment: 'preview' as const,
       command: 'preview',
-      output: wranglerFixture('preview-4.135.0')
+      output: wranglerFixture('preview-4.135.0'),
+      reason:
+        "reported a deployment without worker_name, preview_id and deployment_id. Check wrangler's output above."
+    },
+    {
+      environment: 'production' as const,
+      command: 'deploy',
+      output: DEPLOY_OUTPUT.replace(
+        /"version_id":"[^"]*"/u,
+        '"version_id":null'
+      ),
+      reason:
+        "reported a deployment without version_id. Check wrangler's output above."
     }
   ])(
     'fails when wrangler $command reports no usable entry',
-    ({environment, command, output}) =>
+    ({environment, command, output, reason}) =>
       Effect.gen(function* () {
         expect.assertions(2)
         mockWrangler(output)
@@ -310,7 +352,7 @@ describe('createWorkersDeployment', () => {
         )
 
         expect(error.message).toBe(
-          `Workers Deployment: wrangler ${command} reported no deployment. Use wrangler-version 4.136.0 or newer.`
+          `Workers Deployment: wrangler ${command} ${reason}`
         )
         expect(setOutput).not.toHaveBeenCalled()
       }).pipe(Effect.provide(CommonLayer))
@@ -363,6 +405,29 @@ describe('createWorkersDeployment', () => {
         'Workers Deployment: wrangler-version 4.135.0 is too old. Use 4.136.0 or newer.'
       )
       expect(execFileAsync).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('uses the deployment URL when the Preview URL is missing', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+      mockWrangler(
+        PREVIEW_OUTPUT.replace(
+          /"preview_urls":\[[^\]]*\]/u,
+          '"preview_urls":[]'
+        )
+      )
+
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'preview'
+      })
+
+      expect(deployment).toMatchObject({
+        url: MOCK_PREVIEW_DEPLOYMENT_URL,
+        alias: MOCK_PREVIEW_DEPLOYMENT_URL
+      })
+      expect(warning).not.toHaveBeenCalled()
     }).pipe(Effect.provide(CommonLayer))
   )
 

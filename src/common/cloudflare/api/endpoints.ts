@@ -24,7 +24,9 @@ export const getCloudflareLogEndpoint = ({
 
 /**
  * The Worker's page in the Cloudflare dashboard, with its deployments and
- * Previews. A deployment has no page of its own there.
+ * Previews. A deployment has no page of its own there. `production` is the
+ * dashboard's name for the Worker's default environment, not the deployment's:
+ * Previews are a tab on the same page, and have no documented path of their own.
  */
 export const getWorkersLogEndpoint = ({
   accountId,

@@ -46,6 +46,12 @@ const decodeDeploy = Schema.decodeUnknownOption(
   Schema.fromJsonString(DeployEntry)
 )
 
+/** Any entry of `type`, read or not: tells "none" from "can't read it". */
+const decodeType = (type: 'preview' | 'deploy') =>
+  Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Struct({type: Schema.Literal(type)}))
+  )
+
 /**
  * What both Workers commands are run with. `workerName` `undefined` leaves
  * the Worker to the Wrangler config file's `name`.
@@ -55,9 +61,13 @@ export type WorkersWranglerOptions = WranglerOptions & {
   tag: string
 }
 
-/** Runs a Workers command and returns its stdout and the entry `decode` finds. */
+/**
+ * Runs a Workers command and returns its stdout, the entry `decode` finds,
+ * and whether wrangler wrote an entry of `type` at all (`reported`).
+ */
 const runWorkersWrangler = Effect.fn('runWorkersWrangler')(function* <A>(
   commandArguments: ReadonlyArray<string>,
+  type: 'preview' | 'deploy',
   decode: (line: string) => Option.Option<A>,
   {tag, ...options}: WorkersWranglerOptions
 ) {
@@ -69,7 +79,10 @@ const runWorkersWrangler = Effect.fn('runWorkersWrangler')(function* <A>(
     options
   )
 
-  return {stdout, entry: entryFrom(output, decode)}
+  const entry = entryFrom(output, decode)
+  const reported = entryFrom(output, decodeType(type)) !== undefined
+  assert.ok(entry === undefined || reported)
+  return {stdout, entry, reported}
 })
 
 /**
@@ -90,6 +103,7 @@ export const wranglerPreview = ({
       `--name=${previewName}`,
       ...(workerName === undefined ? [] : [`--worker-name=${workerName}`])
     ],
+    'preview',
     decodePreview,
     options
   )
@@ -104,6 +118,7 @@ export const wranglerDeploy = (options: WorkersWranglerOptions) => {
   assert.ok(workerName === undefined || workerName.length > 0)
   return runWorkersWrangler(
     ['deploy', ...(workerName === undefined ? [] : [`--name=${workerName}`])],
+    'deploy',
     decodeDeploy,
     options
   )

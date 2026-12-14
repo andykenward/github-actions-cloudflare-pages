@@ -83,6 +83,8 @@ const batchDeleteProduct = (
   },
   workersDeleting: ReadonlySet<string>
 ) => {
+  assert.ok(cloudflare.accountId.length > 0)
+  assert.ok(!legacy || !isWorkersCloudflare(cloudflare), 'Workers is never V1')
   if (isWorkersCloudflare(cloudflare)) {
     return {
       logUrl: getWorkersLogEndpoint(cloudflare),

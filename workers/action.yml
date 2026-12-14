@@ -45,11 +45,11 @@ outputs:
   id:
     description: 'Preview deployment ID, or the version ID of a production deploy'
   url:
-    description: 'URL of this preview deployment, or the production URL'
+    description: "URL of this preview deployment, or the production URL. The Worker's dashboard page when it has no URL."
   environment:
     description: 'Cloudflare environment of the deployment: production or preview'
   alias:
-    description: 'Preview URL that follows the branch, or the production URL'
+    description: "Preview URL that follows the branch, or the production URL. The Worker's dashboard page when it has no URL."
   wrangler:
     description: 'Wrangler CLI output'
 

@@ -133,35 +133,39 @@ describe('deleteWorkersDeployment', () => {
   it.effect.each([
     {
       holds: 'a deployment this run does not delete',
+      blocking: 'another-branch',
       result: [{id: MOCK_PREVIEW_DEPLOYMENT_ID}, {id: 'another-branch'}]
     },
     {
       // One listing's worth: there may be more than it shows.
       holds: 'as many deployments as one listing returns',
+      blocking: '100 or more',
       result: Array.from({length: 100}, () => ({
         id: MOCK_PREVIEW_DEPLOYMENT_ID
       }))
     }
-  ])('keeps the Preview, and the record, when it holds $holds', ({result}) =>
-    Effect.gen(function* () {
-      expect.assertions(2)
+  ])(
+    'keeps the Preview, and the record, when it holds $holds',
+    ({result, blocking}) =>
+      Effect.gen(function* () {
+        expect.assertions(2)
 
-      mockApi.interceptCloudflare(
-        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
-        RESPONSE_ACTIVE,
-        409,
-        'DELETE'
-      )
-      // No Preview DELETE interceptor: deleting it would fail the test.
-      interceptList({...RESPONSE_LIST, result})
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+          RESPONSE_ACTIVE,
+          409,
+          'DELETE'
+        )
+        // No Preview DELETE interceptor: deleting it would fail the test.
+        interceptList({...RESPONSE_LIST, result})
 
-      expect(
-        yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
-      ).toBe('keep-record')
-      expect(info).toHaveBeenCalledWith(
-        `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${MOCK_PREVIEW_ID}`
-      )
-    }).pipe(Effect.provide(CloudflareApiTestLayer))
+        expect(
+          yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+        ).toBe('keep-record')
+        expect(info).toHaveBeenCalledWith(
+          `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${MOCK_PREVIEW_ID} (${blocking})`
+        )
+      }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 
   it.effect.each<{gone: string; response: FetchResult}>([

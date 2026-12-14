@@ -141,12 +141,16 @@ const runSelect = (
  * The Cloudflare ids of the Workers deployments in `deployments`. A Workers
  * Preview is only deleted when every deployment it holds is among them.
  */
-const workersDeploymentIds = (
+const runWorkersDeploymentIds = (
   deployments: ReadonlyArray<GitHubDeployment>
-): ReadonlySet<string> =>
-  new Set(
+): ReadonlySet<string> => {
+  assert.ok(deployments.length > 0)
+  const ids = new Set(
     deployments.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
   )
+  assert.ok(ids.size <= deployments.length)
+  return ids
+}
 
 /** See the note on `run` in `src/deploy/main.ts`. */
 export const run = Effect.gen(function* () {
@@ -188,7 +192,7 @@ export const run = Effect.gen(function* () {
     return
   }
 
-  const workersDeleting = workersDeploymentIds(deploymentsToDelete)
+  const workersDeleting = runWorkersDeploymentIds(deploymentsToDelete)
   // `unicorn/no-array-for-each` matches on the name; this is Effect's
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each

@@ -100,13 +100,13 @@ The action supports the same events, and finds the pull request to comment on th
 
 ## Outputs
 
-| Output        | Description                                                      |
-| ------------- | ---------------------------------------------------------------- |
-| `id`          | Preview deployment ID, or the version ID of a production deploy. |
-| `url`         | URL of this preview deployment, or the production URL.           |
-| `environment` | `production` or `preview`.                                       |
-| `alias`       | Preview URL that follows the branch, or the production URL.      |
-| `wrangler`    | Wrangler's output.                                               |
+| Output        | Description                                                                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | Preview deployment ID, or the version ID of a production deploy.                                                                                                                                                                         |
+| `url`         | URL of this preview deployment, or the production URL: a custom domain's, else a route's, else `workers.dev`. The Worker's dashboard page when it has none (preview URLs off, or only wildcard routes), so check it before a smoke test. |
+| `environment` | `production` or `preview`.                                                                                                                                                                                                               |
+| `alias`       | Preview URL that follows the branch, or the production URL. The dashboard page, like `url`, when there is none.                                                                                                                          |
+| `wrangler`    | Wrangler's output.                                                                                                                                                                                                                       |
 
 ## Deleting deployments
 

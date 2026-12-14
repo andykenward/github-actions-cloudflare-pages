@@ -35,6 +35,12 @@ const PREFIX = `Workers Deployment:`
 /** The first wrangler that names the Worker in its `preview` entry. */
 const WORKERS_WRANGLER_VERSION_MIN = '4.136.0'
 
+/** The fields each entry must have, for the error when one doesn't. */
+const ENTRY_FIELDS = {
+  preview: 'worker_name, preview_id and deployment_id',
+  deploy: 'version_id'
+} as const
+
 /** Cloudflare's limit on a Preview name, in characters. */
 const PREVIEW_NAME_LENGTH_MAX = 256
 
@@ -62,16 +68,29 @@ class WorkersDeploymentError extends Schema.TaggedError<
       message: `${PREFIX} wrangler-version ${version} is too old. Use ${WORKERS_WRANGLER_VERSION_MIN} or newer.`
     })
 
-  /** Wrangler ran but reported nothing to record. */
-  static readonly noEntry = (command: string): WorkersDeploymentError =>
+  /**
+   * Wrangler ran but reported nothing this action can record: no entry, or
+   * one (`reported`) without the fields read.
+   */
+  static readonly noEntry = (
+    command: 'preview' | 'deploy',
+    reported: boolean
+  ): WorkersDeploymentError =>
     new WorkersDeploymentError({
-      message: `${PREFIX} wrangler ${command} reported no deployment. Use wrangler-version ${WORKERS_WRANGLER_VERSION_MIN} or newer.`
+      message: reported
+        ? `${PREFIX} wrangler ${command} reported a deployment without ${ENTRY_FIELDS[command]}. Check wrangler's output above.`
+        : `${PREFIX} wrangler ${command} reported no deployment. Use wrangler-version ${WORKERS_WRANGLER_VERSION_MIN} or newer.`
     })
 }
 
 /** Whether Cloudflare accepts `name` as a Preview name. */
-export const isPreviewName = (name: string): boolean =>
-  name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
+export const isPreviewName = (name: string): boolean => {
+  assert.equal(typeof name, 'string')
+  const valid =
+    name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
+  assert.ok(!valid || name.length > 0)
+  return valid
+}
 
 /** A run of characters a Preview name can't have. */
 const PREVIEW_NAME_INVALID = /[^\w+./=-]+/gu
@@ -97,10 +116,13 @@ export const previewNameFromBranch = (branch: string): string => {
 }
 
 /** The path of a route with no scheme: what follows its host, or `''`. */
-const routePath = (route: string): string => {
+const targetUrlRoutePath = (route: string): string => {
+  assert.ok(route.length > 0)
   const host = route.replace(/^https?:\/\//u, '')
   const slash = host.indexOf('/')
-  return slash === -1 ? '' : host.slice(slash).replace(/\/$/u, '')
+  const routePath = slash === -1 ? '' : host.slice(slash).replace(/\/$/u, '')
+  assert.ok(routePath === '' || routePath.startsWith('/'))
+  return routePath
 }
 
 /**
@@ -111,16 +133,41 @@ const routePath = (route: string): string => {
  * give nothing.
  */
 export const targetUrl = (target: string): string | undefined => {
+  assert.equal(typeof target, 'string')
   const route = target
     .replace(/ \(.*\)$/u, '')
     .replace(/\/\*$/u, '')
     .trim()
   // Wildcards, and non-route targets such as `schedule: @daily`, aren't pages.
-  if (route === '' || /[\s*@]/u.test(route) || routePath(route) !== '') {
+  if (
+    route === '' ||
+    /[\s*@]/u.test(route) ||
+    targetUrlRoutePath(route) !== ''
+  ) {
     return undefined
   }
   const candidate = /^https?:\/\//u.test(route) ? route : `https://${route}`
-  return URL.canParse(candidate) ? candidate : undefined
+  const url = URL.canParse(candidate) ? candidate : undefined
+  assert.ok(url === undefined || url.startsWith('http'))
+  return url
+}
+
+/**
+ * The order production URLs are picked in: a custom domain is the address
+ * people use, then a zone route, then `workers.dev`, which wrangler lists
+ * first.
+ */
+const TARGET_RANK = {customDomain: 0, route: 1, workersDev: 2} as const
+
+/** Where `target` comes in `TARGET_RANK`, lowest first. */
+const productionDeploymentTargetRank = (target: string): number => {
+  assert.ok(target.length > 0)
+  if (target.endsWith(' (custom domain)')) {
+    return TARGET_RANK.customDomain
+  }
+  return /\.workers\.dev(?:\/|$)/u.test(target)
+    ? TARGET_RANK.workersDev
+    : TARGET_RANK.route
 }
 
 /** What the comment and the GitHub Deployment record of a Workers deployment. */
@@ -151,29 +198,31 @@ export const workersDeployment = ({
 }
 
 /**
- * The Preview deployment's record, from wrangler's `preview` entry. With
- * preview URLs turned off it has none, and the Worker's dashboard page stands
- * in: the deployment is live either way, and recorded so the delete action
- * can find it.
+ * The Preview deployment's record, from wrangler's `preview` entry. With one
+ * of its two URLs missing, the other stands in. With preview URLs turned off
+ * it has neither, and the Worker's dashboard page stands in: the deployment
+ * is live either way, and recorded so the delete action can find it.
  */
-const previewDeployment = (
+const createWorkersDeploymentPreviewRecord = (
   entry: PreviewEntry,
   accountId: string
 ): Deployment => {
-  const dashboard = getWorkersLogEndpoint({
-    accountId,
-    workerName: entry.worker_name
-  })
-  const url = entry.deployment_urls?.[0]
-  const alias = entry.preview_urls?.[0]
-  if (url === undefined || alias === undefined) {
+  assert.ok(accountId.length > 0)
+  assert.ok(entry.deployment_id.length > 0)
+  const url = entry.deployment_urls?.[0] ?? entry.preview_urls?.[0]
+  const alias = entry.preview_urls?.[0] ?? url
+  if (url === undefined) {
     warning(
       `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
     )
   }
+  const dashboard = getWorkersLogEndpoint({
+    accountId,
+    workerName: entry.worker_name
+  })
   return workersDeployment({
     url: url ?? dashboard,
-    alias: alias ?? url ?? dashboard,
+    alias: alias ?? dashboard,
     cloudflare: {
       id: entry.deployment_id,
       accountId,
@@ -185,9 +234,10 @@ const previewDeployment = (
 }
 
 /**
- * The production deploy's record, from wrangler's `deploy` entry. With no
- * target that is a URL (only wildcard routes, or none), both URLs are the
- * Worker's dashboard page.
+ * The production deploy's record, from wrangler's `deploy` entry. Its URL is
+ * a custom domain's, else a zone route's, else `workers.dev`. With no target
+ * that is a URL (only wildcard routes, or none), both URLs are the Worker's
+ * dashboard page.
  */
 export const productionDeployment = (
   entry: DeployEntry & {worker_name: string},
@@ -200,8 +250,14 @@ export const productionDeployment = (
     environment: 'production' as const
   }
   const url =
-    (entry.targets ?? []).map(target => targetUrl(target)).find(Boolean) ??
-    getWorkersLogEndpoint(cloudflare)
+    (entry.targets ?? [])
+      .toSorted(
+        (left, right) =>
+          productionDeploymentTargetRank(left) -
+          productionDeploymentTargetRank(right)
+      )
+      .map(target => targetUrl(target))
+      .find(Boolean) ?? getWorkersLogEndpoint(cloudflare)
   return workersDeployment({url, alias: url, cloudflare})
 }
 
@@ -269,15 +325,18 @@ const createWorkersDeploymentPreview = Effect.fn(
   options: WorkersWranglerOptions
 ): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
   assert.ok(isPreviewName(previewName))
-  const {stdout, entry} = yield* wranglerPreview({
+  const {stdout, entry, reported} = yield* wranglerPreview({
     ...options,
     previewName
   }).pipe(Effect.mapError(WorkersDeploymentError.from))
 
   if (entry === undefined) {
-    return yield* WorkersDeploymentError.noEntry('preview')
+    return yield* WorkersDeploymentError.noEntry('preview', reported)
   }
-  return {deployment: previewDeployment(entry, options.accountId), stdout}
+  return {
+    deployment: createWorkersDeploymentPreviewRecord(entry, options.accountId),
+    stdout
+  }
 })
 
 /** Runs `wrangler deploy` and checks what it reported. */
@@ -286,12 +345,12 @@ const createWorkersDeploymentProduction = Effect.fn(
 )(function* (
   options: WorkersWranglerOptions
 ): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
-  const {stdout, entry} = yield* wranglerDeploy(options).pipe(
+  const {stdout, entry, reported} = yield* wranglerDeploy(options).pipe(
     Effect.mapError(WorkersDeploymentError.from)
   )
 
   if (entry === undefined) {
-    return yield* WorkersDeploymentError.noEntry('deploy')
+    return yield* WorkersDeploymentError.noEntry('deploy', reported)
   }
   // Wrangler's entry allows a null name; the input is the one other source.
   const workerName = entry.worker_name ?? options.workerName
