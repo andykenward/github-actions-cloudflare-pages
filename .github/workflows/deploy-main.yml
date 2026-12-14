@@ -41,7 +41,20 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           github-environment: production
           working-directory: example
+      - id: 'cloudflare-workers'
+        # Runs even when the Pages step failed, so neither hides the other.
+        if: ${{ !cancelled() }}
+        uses: $/workers
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          cloudflare-environment: production
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-environment: production
+          working-directory: example-workers
+      # keep-latest counts Pages and Workers separately: 2 of each stay.
       - id: 'cloudflare-pages-delete'
+        if: ${{ !cancelled() }}
         uses: $/delete
         with:
           cloudflare-api-token: ${{secrets.CLOUDFLARE_API_TOKEN}}

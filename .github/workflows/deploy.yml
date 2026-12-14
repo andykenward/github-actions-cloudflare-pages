@@ -41,3 +41,37 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           github-environment: 'preview'
           working-directory: example
+
+  # A job of its own, so it reports while the Pages job still polls Cloudflare,
+  # and neither failure hides the other.
+  deploy-workers:
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # Like the Pages job; Workers doesn't poll, so this only bounds a hung upload.
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/repos/
+          sparse-checkout-cone-mode: false
+      - id: 'cloudflare-workers'
+        uses: $/workers
+        with:
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          cloudflare-environment: preview
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-environment: 'preview'
+          working-directory: example-workers
+          # Branch names such as Dependabot's (`@types/...`) aren't valid
+          # Preview names; the pull request number always is.
+          branch: pr-${{ github.event.pull_request.number }}

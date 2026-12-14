@@ -51,7 +51,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 - `src/common/` — shared Effect services and logic: `github/`, `cloudflare/`, inputs, batch delete.
 - `docs/architecture.md` — mermaid diagrams of the module map, layers, deploy and delete flows, and an index of every `src/` module. Read it before changing a flow.
 - `__tests__/` mirrors `src/` with `.test.ts` files; `__fixtures__/` is hand-maintained test data; `input-keys.ts` names every action input.
-- `bin/` — dev scripts (codegen, payload download, version sync). `example/` — the static site + Pages Function this repo's workflows deploy (dogfooding). `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
+- `bin/` — dev scripts (codegen, payload download, version sync). `example/` — the static site + Pages Function this repo's workflows deploy (dogfooding); `example-workers/` — the Wrangler config that deploys `example/dist` (without its Pages Function) as a Worker. `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
 
 ## Effect
 
