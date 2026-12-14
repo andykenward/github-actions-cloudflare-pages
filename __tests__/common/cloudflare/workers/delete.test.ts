@@ -68,12 +68,8 @@ describe('deleteWorkersDeployment', () => {
     )
     mockApi.interceptCloudflare(
       `${MOCK_API_PATH_WORKERS_PREVIEW}/deployments?per_page=100`,
-      {
-        success: true,
-        errors: [],
-        messages: [],
-        result: ids.map(id => ({id}))
-      },
+      // As the live API answers: `errors` and `messages` are null.
+      {success: true, errors: null, result: ids.map(id => ({id}))},
       200,
       'GET'
     )
