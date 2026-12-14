@@ -9,10 +9,8 @@ import type {
 
 import {errorMessage} from '@/common/errors.js'
 import {
-  getPayload,
-  isWorkersProduction,
-  payloadProduct,
-  workersDeploymentId
+  classifyPayload,
+  getPayload
 } from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
@@ -50,7 +48,9 @@ const PAYLOAD_WORKERS = {
 
 /** A fresh `PayloadV1Inputs` per call, so env stubbed beforehand is read. */
 const decode = (payload: unknown) =>
-  getPayload(payload).pipe(Effect.provide(PayloadV1Inputs.layer))
+  getPayload(payload, classifyPayload(payload).v2).pipe(
+    Effect.provide(PayloadV1Inputs.layer)
+  )
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -223,7 +223,17 @@ describe('getPayload', () => {
   )
 })
 
-describe(payloadProduct, () => {
+describe(classifyPayload, () => {
+  const PAYLOAD_PRODUCTION = {
+    ...PAYLOAD_WORKERS,
+    cloudflare: {
+      id: 'cf-id',
+      accountId: 'cf-account-id',
+      workerName: 'cf-worker',
+      environment: 'production'
+    }
+  } as const satisfies PayloadGithubDeploymentV2
+
   test.each([
     {payload: PAYLOAD_WORKERS, product: 'workers'},
     {payload: JSON.stringify(PAYLOAD_WORKERS), product: 'workers'},
@@ -237,43 +247,33 @@ describe(payloadProduct, () => {
     // Counted as it always was, before Workers support.
     {payload: 'not json', product: 'pages'}
   ])('reads $payload as $product', ({payload, product}) => {
-    expect(payloadProduct(payload)).toBe(product)
+    expect(classifyPayload(payload).product).toBe(product)
   })
-})
 
-describe(isWorkersProduction, () => {
   test.each([
-    {payload: PAYLOAD_WORKERS, production: false},
+    {payload: PAYLOAD_WORKERS, workers: PAYLOAD_WORKERS.cloudflare},
     {
-      payload: {
-        ...PAYLOAD_WORKERS,
-        cloudflare: {
-          id: 'cf-id',
-          accountId: 'cf-account-id',
-          workerName: 'cf-worker',
-          environment: 'production'
-        }
-      },
-      production: true
+      payload: JSON.stringify(PAYLOAD_WORKERS),
+      workers: PAYLOAD_WORKERS.cloudflare
     },
-    {payload: PAYLOAD_V2, production: false}
-  ])('is $production for $payload', ({payload, production}) => {
-    expect(isWorkersProduction(payload)).toBe(production)
-  })
-})
-
-describe(workersDeploymentId, () => {
-  test.each([
-    {payload: PAYLOAD_WORKERS, id: 'cf-id'},
-    {payload: JSON.stringify(PAYLOAD_WORKERS), id: 'cf-id'},
-    {payload: PAYLOAD_V2, id: undefined},
+    {payload: PAYLOAD_PRODUCTION, workers: PAYLOAD_PRODUCTION.cloudflare},
+    {payload: PAYLOAD_V2, workers: undefined},
     // Its row fails before Cloudflare is asked, so the run doesn't delete it.
     {
       payload: {cloudflare: {id: 'cf-id', workerName: 'cf-worker'}},
-      id: undefined
+      workers: undefined
     },
-    {payload: 'not json', id: undefined}
-  ])('reads $payload as $id', ({payload, id}) => {
-    expect(workersDeploymentId(payload)).toBe(id)
+    {payload: 'not json', workers: undefined}
+  ])('reads the Workers deployment of $payload', ({payload, workers}) => {
+    expect(classifyPayload(payload).workers).toStrictEqual(workers)
+  })
+
+  test.each([
+    {payload: PAYLOAD_V2, v2: PAYLOAD_V2},
+    {payload: JSON.stringify(PAYLOAD_WORKERS), v2: PAYLOAD_WORKERS},
+    {payload: PAYLOAD_V1, v2: undefined},
+    {payload: 'not json', v2: undefined}
+  ])('keeps the V2 decode of $payload', ({payload, v2}) => {
+    expect(classifyPayload(payload).v2).toStrictEqual(v2)
   })
 })

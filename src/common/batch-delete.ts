@@ -13,6 +13,7 @@ import {
 import type {CloudflareApi} from './cloudflare/api/client.js'
 import type {DeleteOutcome} from './cloudflare/delete-outcome.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
+import type {ListedDeployment} from './github/deployment/payload.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
@@ -167,7 +168,7 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
  * explicit type pins the `never` error channel the `Effect.catch` below gives.
  */
 export const batchDelete: (
-  deployment: GitHubDeployment,
+  listed: ListedDeployment,
   workersDeleting: ReadonlySet<string>
 ) => Effect.Effect<
   BatchDeleteItem,
@@ -175,10 +176,10 @@ export const batchDelete: (
   CloudflareApi | GitHubApi | PayloadV1Inputs
 > = Effect.fn('batchDelete')(
   function* (
-    deployment: GitHubDeployment,
+    {deployment, classified}: ListedDeployment,
     workersDeleting: ReadonlySet<string>
   ) {
-    const decoded = yield* getPayload(deployment.payload)
+    const decoded = yield* getPayload(deployment.payload, classified.v2)
     const payload = {url: decoded.url, commentId: decoded.commentId}
     // Delete the Cloudflare deployment first; GitHub's record follows it.
     const deleted = yield* Effect.result(
@@ -240,7 +241,7 @@ export const batchDelete: (
 
     return batchDeleteRow(deployment, {success: true}, payload)
   },
-  (effect, deployment) =>
+  (effect, {deployment}) =>
     Effect.catch(effect, failure => {
       // Any failure lands here — an invalid payload, but also network and API
       // errors — so name the deployment rather than blaming the payload.

@@ -39,7 +39,7 @@ const workersWithId = (node_id: string): GitHubDeployment => ({
 
 /** The ids `batchDelete` was called with, in order. */
 const deletedIds = (): ReadonlyArray<string> =>
-  vi.mocked(batchDelete).mock.calls.map(([{node_id}]) => node_id)
+  vi.mocked(batchDelete).mock.calls.map(([{deployment}]) => deployment.node_id)
 
 /**
  * A branch moving from Pages to Workers: newest first, three Workers

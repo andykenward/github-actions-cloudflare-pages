@@ -6,8 +6,10 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type {FetchResult} from '@/common/cloudflare/types.js'
 import type {GitHubGraphQLError} from '@/common/github/api/client.js'
+import type {GitHubDeployment} from '@/common/github/deployment/types.js'
 
 import {batchDelete} from '@/common/batch-delete.js'
+import {classifyDeployment} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
@@ -65,6 +67,12 @@ const errorAt = (field: string): GitHubGraphQLError => ({
   path: [field],
   message: `${field} failed`
 })
+
+/** Deletes `deployment` as `run` does, with its payload classified first. */
+const deleteOne = (
+  deployment: GitHubDeployment,
+  deleting: ReadonlySet<string>
+) => batchDelete(classifyDeployment(deployment), deleting)
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -176,7 +184,7 @@ describe('batchDelete', () => {
 
       interceptDeletes()
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: true
       })
@@ -196,7 +204,7 @@ describe('batchDelete', () => {
       interceptDeletes({withComment: false})
 
       expect(
-        yield* batchDelete(
+        yield* deleteOne(
           {
             ...DEPLOYMENT,
             payload: {
@@ -224,7 +232,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Updating GitHub deployment status failed'
@@ -242,7 +250,7 @@ describe('batchDelete', () => {
       const errors = [errorAt('deleteIssueComment')]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: true,
         warning: `Deleting the GitHub deployment or its comment failed: ${JSON.stringify(errors)}`
@@ -263,7 +271,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Deleting GitHub deployment failed'
@@ -294,7 +302,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors, withData: false})
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Deleting GitHub deployment failed'
@@ -308,7 +316,7 @@ describe('batchDelete', () => {
 
       interceptDeletes({withData: false})
 
-      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+      expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Deleting GitHub deployment failed'
@@ -336,7 +344,7 @@ describe('batchDelete', () => {
           'DELETE'
         )
 
-        expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+        expect(yield* deleteOne(DEPLOYMENT, DELETING)).toStrictEqual({
           ...ROW,
           success: false,
           error: 'Deleting Cloudflare deployment failed'
@@ -353,7 +361,7 @@ describe('batchDelete', () => {
       expect.assertions(2)
 
       expect(
-        yield* batchDelete({...DEPLOYMENT, payload: 'not json'}, DELETING)
+        yield* deleteOne({...DEPLOYMENT, payload: 'not json'}, DELETING)
       ).toStrictEqual({
         success: false,
         error: 'Payload is not valid',
@@ -388,7 +396,7 @@ describe('batchDelete', () => {
         })
 
         expect(
-          yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
+          yield* deleteOne(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
         ).toStrictEqual({
           deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
           environment: 'preview',
@@ -420,7 +428,7 @@ describe('batchDelete', () => {
           )
 
           expect(
-            yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
+            yield* deleteOne(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
           ).toStrictEqual({
             deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
             environment: 'preview',
@@ -447,7 +455,7 @@ describe('batchDelete', () => {
         })
 
         expect(
-          yield* batchDelete(WORKERS_PRODUCTION_DEPLOYMENT, DELETING)
+          yield* deleteOne(WORKERS_PRODUCTION_DEPLOYMENT, DELETING)
         ).toStrictEqual({
           deploymentId: WORKERS_PRODUCTION_DEPLOYMENT.node_id,
           environment: 'production',
@@ -468,7 +476,7 @@ describe('batchDelete', () => {
           cloudflare: {response: RESPONSE_PROJECT_NOT_FOUND, status: 404}
         })
 
-        expect((yield* batchDelete(DEPLOYMENT, DELETING)).success).toBe(true)
+        expect((yield* deleteOne(DEPLOYMENT, DELETING)).success).toBe(true)
       }).pipe(Effect.provide(TestLayer))
     )
 
@@ -484,7 +492,7 @@ describe('batchDelete', () => {
         )
 
         expect(
-          yield* batchDelete(
+          yield* deleteOne(
             {
               ...DEPLOYMENT,
               payload: {

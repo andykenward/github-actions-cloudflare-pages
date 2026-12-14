@@ -4,7 +4,11 @@ import * as Schema from 'effect/Schema'
 
 import {PayloadV1Inputs} from '@/common/inputs.js'
 
-import type {PayloadGithubDeploymentV2} from './types.js'
+import type {
+  GitHubDeployment,
+  PayloadGithubDeploymentV2,
+  WorkersCloudflare
+} from './types.js'
 
 import {isWorkersCloudflare, PayloadV1, PayloadV2} from './types.js'
 
@@ -34,16 +38,20 @@ const decodeV1 = Schema.decodeUnknownOption(
  */
 type DecodedPayload = PayloadGithubDeploymentV2 & {legacy: boolean}
 
+/**
+ * The payload as the delete action reads it: `v2`, from `classifyPayload`,
+ * when it decoded, else a V1 payload completed from the inputs.
+ */
 export const getPayload = Effect.fn('getPayload')(function* (
-  payload: unknown
+  payload: unknown,
+  v2: PayloadGithubDeploymentV2 | undefined
 ): Effect.fn.Return<
   DecodedPayload,
   PayloadError | Effect.Error<PayloadV1Inputs['Service']['cloudflare']>,
   PayloadV1Inputs
 > {
-  const payloadV2 = decodeV2(payload)
-  if (Option.isSome(payloadV2)) {
-    return {...payloadV2.value, legacy: false}
+  if (v2 !== undefined) {
+    return {...v2, legacy: false}
   }
 
   const payloadV1 = decodeV1(payload)
@@ -88,31 +96,49 @@ const decodeWorkersMarker = Schema.decodeUnknownOption(
   Schema.Union([WorkersMarker, Schema.fromJsonString(WorkersMarker)])
 )
 
-/**
- * Which product the payload's deployment is on, without reading any input.
- * A payload naming a Worker is Workers, valid or not, so it is filtered and
- * counted with its product and fails on its own row. Anything else counts as
- * Pages, which is all there was before Workers support.
- */
-export const payloadProduct = (payload: unknown): CloudflareProduct =>
-  Option.isSome(decodeWorkersMarker(payload)) ? 'workers' : 'pages'
-
-/**
- * The Workers deployment a payload records, when the payload is valid. One that
- * isn't fails its row before Cloudflare is asked, so it isn't one a run
- * deletes.
- */
-const workersCloudflare = (payload: unknown) => {
-  const decoded = Option.getOrUndefined(decodeV2(payload))?.cloudflare
-  return decoded !== undefined && isWorkersCloudflare(decoded)
-    ? decoded
-    : undefined
+/** A listed deployment's payload, decoded once for everything that reads it. */
+export type ClassifiedPayload = {
+  /**
+   * The product it is on. A payload naming a Worker is Workers, valid or not,
+   * so it is filtered and counted with its product and fails on its own row.
+   * Anything else counts as Pages, which is all there was before Workers
+   * support.
+   */
+  product: CloudflareProduct
+  /** The payload, when it is a valid V2 one; `getPayload` then skips decoding. */
+  v2: PayloadGithubDeploymentV2 | undefined
+  /**
+   * The Workers deployment a valid payload records. One that isn't valid
+   * fails its row before Cloudflare is asked, so it isn't one a run deletes.
+   */
+  workers: WorkersCloudflare | undefined
 }
 
-/** The Cloudflare id of a valid Workers payload's deployment. */
-export const workersDeploymentId = (payload: unknown): string | undefined =>
-  workersCloudflare(payload)?.id
+/** Decodes the payload once: its product and, when valid, its V2 form. */
+export const classifyPayload = (payload: unknown): ClassifiedPayload => {
+  const v2 = Option.getOrUndefined(decodeV2(payload))
+  const workers =
+    v2 !== undefined && isWorkersCloudflare(v2.cloudflare)
+      ? v2.cloudflare
+      : undefined
+  // Only a payload that isn't valid V2 needs the looser Workers check.
+  const product =
+    workers !== undefined ||
+    (v2 === undefined && Option.isSome(decodeWorkersMarker(payload)))
+      ? 'workers'
+      : 'pages'
+  return {product, v2, workers}
+}
 
-/** Whether a valid payload records a Workers production deploy. */
-export const isWorkersProduction = (payload: unknown): boolean =>
-  workersCloudflare(payload)?.environment === 'production'
+/** A listed GitHub deployment with its payload classified. */
+export type ListedDeployment = {
+  deployment: GitHubDeployment
+  classified: ClassifiedPayload
+}
+
+export const classifyDeployment = (
+  deployment: GitHubDeployment
+): ListedDeployment => ({
+  deployment,
+  classified: classifyPayload(deployment.payload)
+})

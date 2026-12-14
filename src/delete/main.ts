@@ -6,19 +6,17 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
-import type {GitHubDeployment} from '@/common/github/deployment/get.js'
-import type {CloudflareProduct} from '@/common/github/deployment/payload.js'
+import type {
+  CloudflareProduct,
+  ListedDeployment
+} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
 import {batchDelete, PREFIX} from '@/common/batch-delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
-import {
-  isWorkersProduction,
-  payloadProduct,
-  workersDeploymentId
-} from '@/common/github/deployment/payload.js'
+import {classifyDeployment} from '@/common/github/deployment/payload.js'
 import {code, escapeHtml, headerRow, link} from '@/common/html.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -114,19 +112,22 @@ export const DeleteLayer = Layer.mergeAll(
  * deployment. Nothing on Cloudflare is deleted for production either way.
  */
 const runSelect = (
-  deployments: ReadonlyArray<GitHubDeployment>,
+  deployments: ReadonlyArray<ListedDeployment>,
   keepLatest: number,
   product: CloudflareProduct | undefined
-): ReadonlyArray<GitHubDeployment> => {
+): ReadonlyArray<ListedDeployment> => {
   const counts: Record<CloudflareProduct, number> = {pages: 0, workers: 0}
   let liveProductionKept = false
-  const selected = deployments.filter(deployment => {
-    const deploymentProduct = payloadProduct(deployment.payload)
+  const selected = deployments.filter(({classified}) => {
+    const deploymentProduct = classified.product
     if (product !== undefined && deploymentProduct !== product) {
       return false
     }
     counts[deploymentProduct] += 1
-    if (!liveProductionKept && isWorkersProduction(deployment.payload)) {
+    if (
+      !liveProductionKept &&
+      classified.workers?.environment === 'production'
+    ) {
       liveProductionKept = true
       return false
     }
@@ -142,11 +143,11 @@ const runSelect = (
  * Preview is only deleted when every deployment it holds is among them.
  */
 const runWorkersDeploymentIds = (
-  deployments: ReadonlyArray<GitHubDeployment>
+  deployments: ReadonlyArray<ListedDeployment>
 ): ReadonlySet<string> => {
   assert.ok(deployments.length > 0)
   const ids = new Set(
-    deployments.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
+    deployments.flatMap(({classified}) => classified.workers?.id ?? [])
   )
   assert.ok(ids.size <= deployments.length)
   return ids
@@ -156,9 +157,10 @@ const runWorkersDeploymentIds = (
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
-  const deploymentsListed = yield* getGitHubDeployments({
+  // Each payload is decoded here, once, for the selection and the deletes.
+  const deploymentsListed = (yield* getGitHubDeployments({
     environment: gitHubEnvironment
-  })
+  })).map(deployment => classifyDeployment(deployment))
 
   if (deploymentsListed.length > 0 && keepLatest) {
     info(
@@ -198,7 +200,7 @@ export const run = Effect.gen(function* () {
   // oxlint-disable-next-line unicorn/no-array-for-each
   const rows = yield* Effect.forEach(
     deploymentsToDelete,
-    deployment => batchDelete(deployment, workersDeleting),
+    listed => batchDelete(listed, workersDeleting),
     {concurrency: DELETE_CONCURRENCY}
   )
 
