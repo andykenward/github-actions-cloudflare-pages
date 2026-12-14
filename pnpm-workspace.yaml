@@ -8,3 +8,11 @@ minimumReleaseAge: 10080
 # pnpm 12 prepends a boot document that GitHub's dependency graph reads as an
 # empty lockfile, so alerts and security PRs stop (dependabot-core#15904).
 pmOnFail: ignore
+# Security overrides for dev-only tools whose latest mature release still pins
+# a vulnerable major. Drop each once its parent depends on a fixed version.
+overrides:
+  # skills 1.10.1 → tar 7 (GHSA symlink escape, PAX injection; fixed in 8.0.2).
+  # skills 1.11.0 moves to tar ^8.1.5.
+  'skills>tar': ^8.1.4
+  # graphql-config 6.0.0 → minimatch 10 (escape(), globparts DoS; fixed in 11.0.8).
+  'graphql-config>minimatch': ^11.0.10
