@@ -79,6 +79,8 @@ describe(targetUrl, () => {
     // A route under a path serves only part of the site.
     ['example.com/blog/* (zone name: example.com)', undefined],
     ['example.com/api/*', undefined],
+    // Not a valid port, so not a URL.
+    ['example.com:abc', undefined],
     ['*.example.com/*', undefined],
     ['*/*', undefined],
     ['schedule: @daily', undefined],
@@ -188,6 +190,23 @@ describe('createWorkersDeployment', () => {
         '--name=dependabot/npm_and_yarn/-types/node-22',
         `--tag=${SHA}`
       ])
+    }).pipe(Effect.provide(CommonLayer))
+  })
+
+  it.effect('fails when the workflow branch has no letter or digit', () => {
+    vi.stubEnv('GITHUB_HEAD_REF', '@@')
+
+    return Effect.gen(function* () {
+      expect.assertions(2)
+
+      const error = yield* Effect.flip(
+        createWorkersDeployment({...OPTIONS, environment: 'preview'})
+      )
+
+      expect(error.message).toMatch(
+        /^Workers Deployment: '@@' is not a valid Preview name: /u
+      )
+      expect(execFileAsync).not.toHaveBeenCalled()
     }).pipe(Effect.provide(CommonLayer))
   })
 

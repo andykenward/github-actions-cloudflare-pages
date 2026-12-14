@@ -215,6 +215,26 @@ describe('deleteWorkersDeployment', () => {
     }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 
+  it.effect('fails on an error without Cloudflare codes, such as a 502', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // An HTML 502 from the edge: no envelope, so no code to read.
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        '<html>Bad gateway</html>' as unknown as FetchResult,
+        502,
+        'DELETE'
+      )
+
+      const failure = yield* Effect.flip(
+        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+      )
+
+      expect(failure.reason._tag).toBe('HttpError')
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
   it.effect('fails on any other error, such as a missing permission', () =>
     Effect.gen(function* () {
       expect.assertions(2)

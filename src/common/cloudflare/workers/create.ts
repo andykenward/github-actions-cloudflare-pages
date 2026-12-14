@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import {info, warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
+import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
@@ -267,6 +268,9 @@ type WorkersRun = {deployment: Deployment; stdout: string}
 /** What the action passes in: the wrangler options less the tag and token. */
 type WorkersRunOptions = Omit<WorkersWranglerOptions, 'tag' | 'apiToken'>
 
+/** Versions compare part by part, from the major one. */
+const VERSION_ORDER = Order.Array(Order.Number)
+
 /** A version's `MAJOR.MINOR.PATCH`: the parts versions compare by. */
 const VERSION_PARTS = 3
 
@@ -287,11 +291,9 @@ export const isWorkersWranglerVersion = (version: string): boolean => {
     have.every(part => Number.isInteger(part)),
     `Not a version: ${version}`
   )
-  const index = have.findIndex((part, at) => part !== need[at])
-  if (index === -1) {
-    return !version.includes('-')
-  }
-  return (have[index] ?? 0) > (need[index] ?? 0)
+  const order = VERSION_ORDER(have, need)
+  // A pre-release of the minimum comes before it.
+  return order === 0 ? !version.includes('-') : order > 0
 }
 
 /**

@@ -302,6 +302,25 @@ describe('batchDelete', () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect('fails the row when GitHub returns neither data nor errors', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      interceptDeletes({withData: false})
+
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
+        ...ROW,
+        success: false,
+        error: 'Deleting GitHub deployment failed'
+      })
+      expect(core.warning).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^delete - GitHub ran none of the deployment mutations: /u
+        )
+      )
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect(
     'keeps the GitHub deployment when the Cloudflare delete fails',
     () =>
