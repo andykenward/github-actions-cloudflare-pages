@@ -8,9 +8,10 @@ import * as McpCore from "../mcpCore.ts"
 import * as McpProtocol from "../mcpProtocol.ts"
 import * as McpRuntime from "../mcpRuntime.ts"
 import * as McpSchema from "../mcpSchema/v2025_11_25.ts"
+import * as McpSkills from "../mcpSkills.ts"
 
 // Pings can arrive before initialize and do not require a client session.
-const ClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("ping").middleware(
+const ClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("ping").merge(McpSkills.LegacyRpcs).middleware(
   PublicMcpSchema.McpServerClientMiddleware
 ).add(McpSchema.Ping)
 
@@ -32,6 +33,27 @@ const isToolOutputSchema = (
 
   return isPropertiesSupported && isRequiredDefined
 }
+
+const projectTool = McpProtocol.makeToolProjector(McpSchema.Tool, (tool) => ({
+  name: tool.name,
+  title: tool.title,
+  description: tool.description,
+  inputSchema: tool.inputSchema,
+  outputSchema: isToolOutputSchema(tool.outputSchema)
+    ? tool.outputSchema
+    : undefined,
+  icons: tool.icons,
+  annotations: tool.annotations === undefined
+    ? undefined
+    : {
+      title: tool.annotations.title,
+      readOnlyHint: tool.annotations.readOnlyHint,
+      destructiveHint: tool.annotations.destructiveHint,
+      idempotentHint: tool.annotations.idempotentHint,
+      openWorldHint: tool.annotations.openWorldHint
+    },
+  _meta: tool._meta
+}))
 
 const unsupported = (
   operation: PublicMcpSchema.McpReverseOperationUnsupported["operation"],
@@ -133,6 +155,7 @@ export const protocol = McpProtocol.make({
   handlerRpcs: AdapterRpcs,
   makeHandlers: (core, lifecycle) =>
     AdapterRpcs.of({
+      ...McpSkills.legacyHandlers(core),
       initialize: (request, { client }) =>
         lifecycle.initialize(McpSchema.protocolVersion, {
           protocolVersion: McpSchema.protocolVersion,
@@ -284,30 +307,7 @@ export const protocol = McpProtocol.make({
       }),
       "tools/list": Effect.fnUntraced(function*(pageRequest) {
         const tools = yield* McpProtocol.listForClient(core.tools.list, pageRequest?.cursor)
-        return McpSchema.ListToolsResult.make({
-          tools: tools.map((tool) =>
-            McpSchema.Tool.make({
-              name: tool.name,
-              title: tool.title,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-              outputSchema: isToolOutputSchema(tool.outputSchema)
-                ? tool.outputSchema
-                : undefined,
-              icons: tool.icons,
-              annotations: tool.annotations === undefined
-                ? undefined
-                : McpSchema.ToolAnnotations.make({
-                  title: tool.annotations.title,
-                  readOnlyHint: tool.annotations.readOnlyHint,
-                  destructiveHint: tool.annotations.destructiveHint,
-                  idempotentHint: tool.annotations.idempotentHint,
-                  openWorldHint: tool.annotations.openWorldHint
-                }),
-              _meta: tool._meta
-            })
-          )
-        })
+        return { tools: yield* Effect.orDie(Effect.forEach(tools, projectTool)) }
       }),
       "tools/call": Effect.fnUntraced(function*(call) {
         const request = yield* PublicMcpSchema.McpServerClient
@@ -316,14 +316,10 @@ export const protocol = McpProtocol.make({
           McpProtocol.invocationFromClient(request)
         ).pipe(
           Effect.flatMap((outcome) => McpProtocol.requireCompleteOperation(McpSchema.protocolVersion, outcome)),
-          Effect.catchTag(["InvalidToolInput", "ToolExecutionError"], (error) =>
-            Effect.succeed(PublicMcpSchema.CallToolResult.make({
-              content: [PublicMcpSchema.TextContent.make({
-                type: "text",
-                text: error.message
-              })],
-              isError: true
-            }))),
+          Effect.catchTag(
+            ["InvalidToolInput", "ToolExecutionError"],
+            (error) => Effect.succeed(McpProtocol.toolInvocationErrorResult(error))
+          ),
           Effect.mapError(McpProtocol.ProtocolError.fromTool)
         )
         const content = yield* Effect.forEach(McpProtocol.unwrapStringStructuredContent(result), projectContent).pipe(

@@ -9,9 +9,10 @@ import * as McpCore from "../mcpCore.ts"
 import * as McpProtocol from "../mcpProtocol.ts"
 import * as McpRuntime from "../mcpRuntime.ts"
 import * as McpSchema from "../mcpSchema/v2025_06_18.ts"
+import * as McpSkills from "../mcpSkills.ts"
 
 // Pings can arrive before initialize and do not require a client session.
-const ClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("ping").middleware(
+const ClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("ping").merge(McpSkills.LegacyRpcs).middleware(
   PublicMcpSchema.McpServerClientMiddleware
 ).add(McpSchema.Ping)
 
@@ -33,6 +34,26 @@ const isToolOutputSchema = (
 
   return isPropertiesSupported && isRequiredDefined
 }
+
+const projectTool = McpProtocol.makeToolProjector(McpSchema.Tool, (tool) => ({
+  name: tool.name,
+  title: tool.title,
+  description: tool.description,
+  inputSchema: tool.inputSchema,
+  outputSchema: isToolOutputSchema(tool.outputSchema)
+    ? tool.outputSchema
+    : undefined,
+  annotations: tool.annotations === undefined
+    ? undefined
+    : {
+      title: tool.annotations.title,
+      readOnlyHint: tool.annotations.readOnlyHint,
+      destructiveHint: tool.annotations.destructiveHint,
+      idempotentHint: tool.annotations.idempotentHint,
+      openWorldHint: tool.annotations.openWorldHint
+    },
+  _meta: tool._meta
+}))
 
 const profileFromInitialize = (
   initialize: typeof McpSchema.Initialize.payloadSchema.Type
@@ -143,6 +164,7 @@ export const protocol = McpProtocol.make({
   handlerRpcs: AdapterRpcs,
   makeHandlers: (core, lifecycle) =>
     AdapterRpcs.of({
+      ...McpSkills.legacyHandlers(core),
       initialize: (request, { client }) =>
         lifecycle.initialize(McpSchema.protocolVersion, profileFromInitialize(request), client.id).pipe(
           Effect.map((result) =>
@@ -261,29 +283,7 @@ export const protocol = McpProtocol.make({
       }),
       "tools/list": Effect.fnUntraced(function*(pageRequest) {
         const tools = yield* McpProtocol.listForClient(core.tools.list, pageRequest?.cursor)
-        return McpSchema.ListToolsResult.make({
-          tools: tools.map((tool) =>
-            McpSchema.Tool.make({
-              name: tool.name,
-              title: tool.title,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-              outputSchema: isToolOutputSchema(tool.outputSchema)
-                ? tool.outputSchema
-                : undefined,
-              annotations: tool.annotations === undefined
-                ? undefined
-                : McpSchema.ToolAnnotations.make({
-                  title: tool.annotations.title,
-                  readOnlyHint: tool.annotations.readOnlyHint,
-                  destructiveHint: tool.annotations.destructiveHint,
-                  idempotentHint: tool.annotations.idempotentHint,
-                  openWorldHint: tool.annotations.openWorldHint
-                }),
-              _meta: tool._meta
-            })
-          )
-        })
+        return { tools: yield* Effect.orDie(Effect.forEach(tools, projectTool)) }
       }),
       "tools/call": Effect.fnUntraced(function*(call) {
         const request = yield* PublicMcpSchema.McpServerClient

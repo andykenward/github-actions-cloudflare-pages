@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
+import * as Skill from "effect/ai/Skill"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -134,6 +135,42 @@ describe("McpServer skills", () => {
         assert.strictEqual(
           (yield* readBytes(harness, "skill://acme/billing/refunds/SKILL.md")).toString("utf8"),
           REFUNDS_SKILL_MD
+        )
+      }))
+
+    it.effect("registers a Skill value with the same manifest and files as the raw-files form", () =>
+      Effect.gen(function*() {
+        const refundsSkill = Skill.make({
+          frontmatter: {
+            name: "refunds",
+            description: "Process refunds using the billing tools",
+            license: "Apache-2.0",
+            metadata: { "acme-tools": "issue_refund" }
+          },
+          instructions: "Read references/policy.md before issuing a refund.\n",
+          files: {
+            "references/policy.md": "Refunds above CHF 500 require manager approval.\n",
+            "assets/logo.png": PNG
+          }
+        })
+        const harness = yield* modernHarness(
+          McpServer.skill(refundsSkill, { uri: "skill://acme/billing/refunds/SKILL.md" })
+        )
+        const { message } = yield* call(harness, "skills/list")
+        const [listed] = message.result.skills
+        assert.strictEqual(listed.uri, "skill://acme/billing/refunds/SKILL.md")
+        assert.deepStrictEqual(listed.frontmatter, refundsSkill.frontmatter)
+        assert.deepStrictEqual(
+          listed.resources.map((resource: any) => resource.uri),
+          [
+            "skill://acme/billing/refunds/SKILL.md",
+            "skill://acme/billing/refunds/assets/logo.png",
+            "skill://acme/billing/refunds/references/policy.md"
+          ]
+        )
+        assert.deepStrictEqual(
+          yield* readBytes(harness, "skill://acme/billing/refunds/assets/logo.png"),
+          Buffer.from(PNG)
         )
       }))
 
@@ -276,12 +313,12 @@ describe("McpServer skills", () => {
         McpProtocol.v2025_11_25
       ]
     ) {
-      it.effect(`does not serve the extension on ${protocol.protocolVersion}`, () =>
+      it.effect(`serves the extension without cache attributes on ${protocol.protocolVersion}`, () =>
         Effect.gen(function*() {
           const harness = yield* makeHttpHarness(Skills.pipe(Layer.provideMerge(makeServerLayer({
             name: "SkillsServer",
             protocols: [protocol],
-            extensions: { "example/other": {}, "io.modelcontextprotocol/skills": { directoryRead: true } }
+            extensions: { "example/other": {} }
           }))))
           const initialize = yield* harness.post({
             jsonrpc: "2.0",
@@ -294,17 +331,38 @@ describe("McpServer skills", () => {
             }
           })
           const initialized = (yield* readMcpHttpResponse(initialize)) as any
-          assert.deepStrictEqual(initialized.result.capabilities.extensions, { "example/other": {} })
+          assert.deepStrictEqual(initialized.result.capabilities.extensions, {
+            "example/other": {},
+            "io.modelcontextprotocol/skills": { directoryRead: true }
+          })
 
           const headers = yield* initializeHttpSession(harness, protocol)
-          for (const method of ["skills/list", "skills/get", "resources/directory/read"]) {
-            const response = yield* harness.post(
-              { jsonrpc: "2.0", id: 2, method, params: { uri: "skill://acme" } },
-              headers
+          const post = (method: string, params: Record<string, unknown>) =>
+            harness.post({ jsonrpc: "2.0", id: 2, method, params }, headers).pipe(
+              Effect.flatMap(readMcpHttpResponse),
+              Effect.map((message) => message as any)
             )
-            const message = (yield* readMcpHttpResponse(response)) as any
-            assert.strictEqual(message.error.code, -32601, method)
+
+          const list = yield* post("skills/list", {})
+          assert.deepStrictEqual(Object.keys(list.result), ["skills"])
+          assert.strictEqual(list.result.skills.length, 2)
+
+          const get = yield* post("skills/get", { uri: "skill://acme/billing/refunds/SKILL.md" })
+          assert.deepStrictEqual(Object.keys(get.result), ["skill"])
+          assert.strictEqual(get.result.skill.frontmatter.name, "refunds")
+
+          for (const method of ["skills/list", "resources/directory/read"]) {
+            const invalidCursor = yield* post(method, { uri: "skill://acme", cursor: "unknown" })
+            assert.strictEqual(invalidCursor.error.code, -32602)
           }
+
+          const missing = yield* post("skills/get", { uri: "skill://acme/missing/SKILL.md" })
+          assert.strictEqual(missing.error.code, -32602)
+
+          const directory = yield* post("resources/directory/read", { uri: "skill://acme" })
+          assert.deepStrictEqual(directory.result, {
+            resources: [{ uri: "skill://acme/billing", name: "billing", mimeType: "inode/directory" }]
+          })
         }))
     }
   })
