@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -20,6 +22,8 @@ import {reportFailure} from './errors.js'
 export const runAction = async <E>(
   effect: Effect.Effect<void, E>
 ): Promise<void> => {
+  // A `run` function passed uncalled would otherwise resolve as a success.
+  assert.ok(Effect.isEffect(effect))
   const exit = await Effect.runPromiseExit(effect)
 
   if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {

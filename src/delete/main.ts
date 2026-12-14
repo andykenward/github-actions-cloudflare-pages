@@ -92,7 +92,7 @@ const deletedSummary =
  * so repeated runs converge on `keepLatest`. `remainingCount` is how many
  * were eligible before that cap.
  */
-const deploymentsToDelete = (
+const runDeploymentsToDelete = (
   listed: ReadonlyArray<GitHubDeployment>,
   keepLatest: number
 ): {toDelete: ReadonlyArray<GitHubDeployment>; remainingCount: number} => {
@@ -129,7 +129,7 @@ export const run = Effect.gen(function* () {
   if (deploymentsListed.length > 0 && keepLatest) {
     info(`${PREFIX} Keeping latest ${keepLatest} deployments`)
   }
-  const {toDelete, remainingCount} = deploymentsToDelete(
+  const {toDelete, remainingCount} = runDeploymentsToDelete(
     deploymentsListed,
     keepLatest
   )

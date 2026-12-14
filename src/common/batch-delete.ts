@@ -147,6 +147,9 @@ const batchDeleteOutcome = ({
     }
   }
 
+  // Every mutation ran and none reported an error.
+  assert.ok(data)
+  assert.equal(errors, undefined)
   return {outcome: {success: true}}
 }
 
@@ -189,6 +192,8 @@ export const batchDelete: (
       cloudflare
     })
     const {outcome, problem} = batchDeleteOutcome(response)
+    // A failed row always has something to log about it.
+    assert.ok(outcome.success || problem !== undefined)
 
     if (outcome.success) {
       info(`${PREFIX} GitHub Deployment Deleted: ${deployment.node_id}`)

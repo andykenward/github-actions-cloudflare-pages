@@ -9,7 +9,7 @@ This repository ships two GitHub Actions from one codebase:
 
 The deploy action writes a payload onto every GitHub Deployment; the delete action reads it back to find the Cloudflare deployment. That payload is the only link between the two.
 
-> **Keep this file current.** A change to a flow, service, layer or module in `src/` updates the matching diagram and the [module index](#module-index) in the same pull request. `__tests__/scripts/architecture-docs.test.ts` fails when a module or service is missing from this file, or when this file names a path that no longer exists.
+> **Keep this file current.** A change to a flow, service, layer or module in `src/` updates the matching diagram and the [module index](#module-index) in the same pull request. Nothing checks it automatically.
 
 ## Module map
 
@@ -143,7 +143,8 @@ sequenceDiagram
   participant GitHub as GitHub GraphQL API
 
   Runner->>Action: inputs, GITHUB_* env, event payload
-  Note over Action: Build DeployLayer. Fail here on a missing or invalid input,<br/>or an event other than push, pull_request,<br/>workflow_dispatch, workflow_run.
+  Note over Action: Build DeployLayer. Fail here on a missing or invalid input,<br/>or an event payload that doesn't decode.
+  Note over Action: runDeploy starts. Fail here on an event other than<br/>push, pull_request, workflow_dispatch, workflow_run.
 
   par Deploy step
     Action->>Wrangler: pages deploy (token in the child env only, 30 min limit)

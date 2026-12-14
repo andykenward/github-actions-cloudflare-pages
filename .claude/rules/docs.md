@@ -35,7 +35,7 @@ paths:
 
 - It is the map of `src/`: seven mermaid diagrams and a module index. Update it in the same change as the code — a diagram that lags is worse than none.
 - Which diagram a change touches: a module added, moved or removed → **Module map** and the **Module index** row; a `Context.Service` or layer → **Layers and services**; `runDeploy` or the Pages deploy step → **Deploy**; `statusCloudflareDeployment` or its bounds → **Deployment polling**; `pullRequestToComment` → **Pull request to comment on**; `run` in `src/delete/main.ts` or `batchDelete` → **Delete**; `CloudflareApiError` reasons → **Cloudflare error reasons**.
-- `__tests__/scripts/architecture-docs.test.ts` fails when a `src/` module or service isn't named in the doc, or when the doc names a `src/` path that doesn't exist. It can't see a flow change inside a module — check the diagram yourself.
+- Nothing checks the doc against the code — it is yours to update. Before finishing a change that adds, renames or removes a `src/` module or a `Context.Service`, grep the doc for the old and new names: the diagrams name modules as `common/…`, `deploy/…`, `delete/…` and the index as `src/…`.
 - Label a node with the function and its path (`common/deploy.ts<br/>runDeploy`), quote every label (`id["…"]`), and state bounds as numbers (1s, 10 min, 500) so a changed constant is a visible diff. Avoid `;` in sequence-diagram messages and `end` as a node id.
 - The **Module index** is the one place that says what each `src/` module holds and which action uses it. Don't repeat that in a header comment at the top of the file (see Comments in `tiger-style.md`).
 - GitHub and the VS Code Markdown preview render mermaid; check a changed diagram draws before pushing.
