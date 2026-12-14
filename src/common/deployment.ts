@@ -42,6 +42,11 @@ export type CloudflareFacts = {
   name: string
   /** The deployment's page in the Cloudflare dashboard. */
   logUrl: string
+  /**
+   * Whether a URL that is also the branch URL is shown once, as `URL`. Pages
+   * keeps its two labelled lines, which workflows may read from the comment.
+   */
+  sameUrlShownOnce: boolean
 }
 
 /** The one place that branches on which product a deployment is. */
@@ -55,13 +60,15 @@ export const cloudflareFacts = (
         product: 'Cloudflare Workers',
         nameLabel: 'Worker',
         name: cloudflare.workerName,
-        logUrl: getWorkersLogEndpoint(cloudflare)
+        logUrl: getWorkersLogEndpoint(cloudflare),
+        sameUrlShownOnce: true
       }
     : {
         product: 'Cloudflare Pages',
         nameLabel: 'Project',
         name: cloudflare.projectName,
-        logUrl: getPagesLogEndpoint(cloudflare)
+        logUrl: getPagesLogEndpoint(cloudflare),
+        sameUrlShownOnce: false
       }
   assert.ok(URL.canParse(facts.logUrl))
   return facts
@@ -94,17 +101,19 @@ const summaryCommitRows = ({
 /**
  * The deployment's URLs as the comment and summary label them. When the URL
  * that follows the branch is the deployment's own (a Workers production
- * deploy, or a Pages deployment with no alias), it is shown once.
+ * deploy), a Workers deployment shows it once; Pages labels it both ways, as
+ * it always has (`sameUrlShownOnce`).
  */
 export const deploymentUrls = ({
   url,
-  alias
-}: Pick<Deployment, 'url' | 'alias'>): ReadonlyArray<
+  alias,
+  cloudflare
+}: Pick<Deployment, 'url' | 'alias' | 'cloudflare'>): ReadonlyArray<
   readonly [label: string, url: string]
 > => {
   assert.ok(url.length > 0)
   assert.ok(alias.length > 0)
-  return url === alias
+  return url === alias && cloudflareFacts(cloudflare).sameUrlShownOnce
     ? [['URL', url]]
     : [
         ['Preview URL', url],
@@ -116,13 +125,12 @@ export const deploymentUrls = ({
 const summaryUrlRows = ({
   url,
   alias,
+  cloudflare,
   stdout
-}: {
-  url: string
-  alias: string
+}: Pick<Deployment, 'url' | 'alias' | 'cloudflare'> & {
   stdout: string
 }): Array<Array<string>> => {
-  const rows = deploymentUrls({url, alias}).map(([label, href]) => [
+  const rows = deploymentUrls({url, alias, cloudflare}).map(([label, href]) => [
     `${label}:`,
     link(href, escapeHtml(href))
   ])
