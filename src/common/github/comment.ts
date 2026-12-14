@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import type {Deployment} from '@/common/deployment.js'
 import type {WorkflowEvent} from '@/common/github/workflow-event/types.js'
 
+import {deploymentUrls} from '@/common/deployment.js'
 import {
   AddPullRequestCommentDocument,
   GetOpenPullRequestByBranchDocument,
@@ -206,8 +207,7 @@ export const addComment = Effect.fn('addComment')(function* (
     `**Environment:** ${deployment.environment}`,
     `**${deployment.nameLabel}:** ${deployment.name}`,
     `**Built with commit:** ${sha}`,
-    `**Preview URL:** ${deployment.url}`,
-    `**Branch Preview URL:** ${deployment.alias}`,
+    ...deploymentUrls(deployment).map(([label, url]) => `**${label}:** ${url}`),
     ...(wranglerOutput === undefined
       ? []
       : ['', '### Wrangler Output', codeBlock(wranglerOutput)])

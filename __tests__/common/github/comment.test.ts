@@ -8,6 +8,7 @@ import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
+import {workersDeployment} from '@/common/cloudflare/workers/create.js'
 import {GitHubApi} from '@/common/github/api/client.js'
 import {addComment, pullRequestToComment} from '@/common/github/comment.js'
 import {GitHubContext} from '@/common/github/context.js'
@@ -19,7 +20,13 @@ import {
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {MOCK_ACCOUNT_ID, setMockApi} from '@/tests/helpers/api.js'
+import {
+  MOCK_ACCOUNT_ID,
+  setMockApi,
+  MOCK_WORKER_NAME,
+  MOCK_WORKER_URL,
+  MOCK_WORKER_VERSION_ID
+} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
 
@@ -117,6 +124,39 @@ describe('addComment', () => {
         )
 
         expect(yield* comment(mockData, 'success')).toBe('1')
+      }).pipe(Effect.provide(CommonLayer))
+    )
+
+    it.effect('shows a URL once when it is also the branch URL', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        mockApi.interceptGithub(
+          {
+            query: AddPullRequestCommentDocument,
+            variables: {
+              input: {
+                subjectId: 'PR_1',
+                body: `## Cloudflare Workers Deployment\n**Event Name:** pull_request\n**Environment:** production\n**Worker:** ${MOCK_WORKER_NAME}\n**Built with commit:** ffac537e6cbbf934b08745a378932722df287a53\n**URL:** ${MOCK_WORKER_URL}`
+              }
+            }
+          },
+          {data: {addComment: {commentEdge: {node: {id: '2'}}}}}
+        )
+        const deployment = workersDeployment({
+          url: MOCK_WORKER_URL,
+          alias: MOCK_WORKER_URL,
+          cloudflare: {
+            id: MOCK_WORKER_VERSION_ID,
+            accountId: MOCK_ACCOUNT_ID,
+            workerName: MOCK_WORKER_NAME,
+            environment: 'production'
+          }
+        })
+
+        // No wrangler output: the `wrangler-comment-output: false` case.
+        // oxlint-disable-next-line unicorn/no-useless-undefined
+        expect(yield* addComment('PR_1', deployment, undefined)).toBe('2')
       }).pipe(Effect.provide(CommonLayer))
     )
 

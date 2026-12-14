@@ -73,6 +73,27 @@ export const summaryCommitRows = ({
   ]
 }
 
+/**
+ * The deployment's URLs as the comment and summary label them. When the URL
+ * that follows the branch is the deployment's own (a Workers production
+ * deploy, or a Pages deployment with no alias), it is shown once.
+ */
+export const deploymentUrls = ({
+  url,
+  alias
+}: Pick<Deployment, 'url' | 'alias'>): ReadonlyArray<
+  readonly [label: string, url: string]
+> => {
+  assert.ok(url.length > 0)
+  assert.ok(alias.length > 0)
+  return url === alias
+    ? [['URL', url]]
+    : [
+        ['Preview URL', url],
+        ['Branch Preview URL', alias]
+      ]
+}
+
 /** The job summary's URL and wrangler output rows. */
 export const summaryUrlRows = ({
   url,
@@ -83,11 +104,10 @@ export const summaryUrlRows = ({
   alias: string
   stdout: string
 }): Array<Array<string>> => {
-  assert.ok(url.length > 0)
-  assert.ok(alias.length > 0)
-  return [
-    ['Preview URL:', link(url, escapeHtml(url))],
-    ['Branch Preview URL:', link(alias, escapeHtml(alias))],
-    ['Wrangler Output:', escapeHtml(stdout)]
-  ]
+  const rows = deploymentUrls({url, alias}).map(([label, href]) => [
+    `${label}:`,
+    link(href, escapeHtml(href))
+  ])
+  assert.ok(rows.length > 0)
+  return [...rows, ['Wrangler Output:', escapeHtml(stdout)]]
 }
