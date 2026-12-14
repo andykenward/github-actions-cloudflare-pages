@@ -170,6 +170,14 @@ describe('deleteWorkersDeployment', () => {
       result: Array.from({length: 100}, () => ({
         id: MOCK_PREVIEW_DEPLOYMENT_ID
       }))
+    },
+    {
+      // Cloudflare ignoring `per_page` keeps it too, rather than failing.
+      holds: 'more deployments than one listing should return',
+      blocking: '100 or more',
+      result: Array.from({length: 101}, () => ({
+        id: MOCK_PREVIEW_DEPLOYMENT_ID
+      }))
     }
   ])(
     'keeps the Preview, and the record, when it holds $holds',

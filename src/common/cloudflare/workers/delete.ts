@@ -33,6 +33,8 @@ const NOT_FOUND_CODES = new Map([
 /**
  * The most deployments one listing of a Preview returns (Cloudflare's
  * `per_page` limit). A Preview with this many may hold more, so it is kept.
+ * A listing over it is Cloudflare ignoring `per_page`, not a bug here, so it
+ * keeps the Preview too rather than failing the run.
  */
 const PREVIEW_DEPLOYMENTS_MAX = 100
 
@@ -85,9 +87,8 @@ const deleteWorkersPreview = Effect.fn('deleteWorkersPreview')(function* (
       ...WITH_RESPONSE
     })
   )
-  assert.ok(listed.length <= PREVIEW_DEPLOYMENTS_MAX)
   const others = listed.filter(deployment => !deleting.has(deployment.id))
-  if (others.length > 0 || listed.length === PREVIEW_DEPLOYMENTS_MAX) {
+  if (others.length > 0 || listed.length >= PREVIEW_DEPLOYMENTS_MAX) {
     info(
       `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${previewId} (${others.map(deployment => deployment.id).join(', ') || `${PREVIEW_DEPLOYMENTS_MAX} or more`})`
     )
