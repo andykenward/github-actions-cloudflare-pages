@@ -17,8 +17,7 @@ export default defineConfig({
       '**/{bin,dist,example,payload-example}/**',
       '**/*.config.*',
       '**/{vitest}.setup.*',
-      '__tests__/helpers/**',
-      'repos/**'
+      '__tests__/helpers/**'
     ],
     clearMocks: true,
     restoreMocks: false,

@@ -41,8 +41,6 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 14
-    exclude-paths:
-      - 'repos/**'
     ignore:
       - dependency-name: undici
         update-types: ['version-update:semver-major']
@@ -76,15 +74,3 @@ updates:
       changesets:
         patterns:
           - '@changesets/*'
-  - package-ecosystem: npm
-    directories:
-      - '/repos/**'
-    schedule:
-      interval: weekly
-    # Never opens a pull request; the cooldown only satisfies zizmor's
-    # dependabot-cooldown audit.
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 0
-    ignore:
-      - dependency-name: '*'

@@ -23,19 +23,11 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/repos/
-          sparse-checkout-cone-mode: false
 
       - name: Run zizmor
         uses: zizmorcore/zizmor-action@v0.9.2
         with:
           # Keep equal to zizmor in mise.toml, so CI and local runs agree.
           version: 1.33.1
-          # Audit only this repo's own workflows and actions — the default `.`
-          # also collects the vendored repos/ subtrees (e.g. repos/effect/.github/).
-          # zizmor has no path-exclusion setting, so list the inputs instead.
+          # Audit only this repo's own workflows and actions.
           inputs: .github action.yml delete/action.yml workers/action.yml

@@ -25,12 +25,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/repos/
-          sparse-checkout-cone-mode: false
       - id: 'cloudflare-pages'
         uses: $/
         with:
@@ -57,12 +51,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/repos/
-          sparse-checkout-cone-mode: false
       - id: 'cloudflare-workers'
         uses: $/workers
         with:

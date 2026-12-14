@@ -38,5 +38,5 @@
       }
     ]
   },
-  "exclude": ["dist", "example", "node_modules", "repos"]
+  "exclude": ["dist", "example", "node_modules"]
 }

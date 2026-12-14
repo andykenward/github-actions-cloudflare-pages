@@ -26,8 +26,7 @@
     "example",
     "schema",
     "node_modules",
-    "payload-examples",
-    "repos"
+    "payload-examples"
   ],
   "rules": {
     // @effect/vitest and effect/http are unstable but required here

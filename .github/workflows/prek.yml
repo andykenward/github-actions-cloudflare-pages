@@ -27,12 +27,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/repos/
-          sparse-checkout-cone-mode: false
       # The oxc-format-and-lint hook runs oxfmt and oxlint from node_modules.
       - uses: $/.github/actions/setup-pnpm
       - uses: j178/prek-action@v3.1.2

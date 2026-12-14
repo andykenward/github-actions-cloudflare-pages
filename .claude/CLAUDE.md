@@ -13,7 +13,6 @@ GitHub Actions for Cloudflare: **deploy** runs `wrangler pages deploy` and **wor
 7. **Run scripts with `node`**, or `tsx` when they transitively import `__generated__/gql/` (its enums and `.js` imports break type-stripping).
 8. **`dist/` is committed and is what runs.** After changing bundled code, run `pnpm run build` and commit `dist/` — CI fails on any diff. On a rebase or stash pop, `dist/` always conflicts: take main's (`git checkout origin/main -- dist`), continue, then rebuild and amend — never hand-merge it.
 9. **Every commit must be signed** — rulesets reject unsigned commits on all branches. If signing fails with `communication with agent failed`, ask the user to unlock their SSH agent and retry; never set `commit.gpgsign=false`.
-10. **`repos/` is read-only vendored source** — never edit it or import from it.
 
 ## Commands
 
@@ -30,7 +29,6 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 | `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                               |
 | `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                        |
 | `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                      |
-| `pnpm run sync:effect`        | On a clean branch: replace `repos/effect` with the tag matching `dependencies.effect` and commit it (see repos rule)       |
 | `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                          |
 | `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing           |
 | `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                     |
@@ -57,8 +55,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
 - Effect **v4** (`effect/Schema`, `effect/Config`, `effect/Result`) — never v3 APIs.
 - Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow its links.
-- Treat `repos/effect/` (the vendored Effect source) as the source of truth for idiomatic usage and APIs; prefer it over web search or recall.
-- `repos/effect/` can lag the installed `effect` until `pnpm run sync:effect` runs; if their versions differ, confirm an API in `node_modules/effect/dist/*.d.ts` before using it.
+- Treat the installed package as the source of truth for idiomatic usage and APIs; prefer it over web search or recall: `node_modules/effect/src/` (TypeScript source of the exact installed version), `node_modules/effect/ai-docs/` (worked examples by topic) and `node_modules/@effect/vitest/src/`.
 
 ## Path-scoped rules
 
@@ -73,7 +70,6 @@ These load automatically when you read a matching file. If one hasn't loaded —
 | [testing.md](rules/testing.md)                   | `__tests__/**`, `**/__mocks__/**`, vitest config                                                                    | Helpers, Effect tests, mocks, wrangler, snapshots                                                            |
 | [tooling.md](rules/tooling.md)                   | `package.json`, TS/lint/format/bundler config, `bin/**`, `.claude/` config, `.devcontainer/**`                      | Dependencies, TypeScript 7, `@effect/tsgo`, scripts, bundling, hooks, debugging                              |
 | [workflows.md](rules/workflows.md)               | `.github/**`                                                                                                        | CI, release, Dependabot, workflow hygiene, signed bot commits                                                |
-| [repos.md](rules/repos.md)                       | `repos/**`, the configs that exclude it, `bin/sync-effect.ts`                                                       | Vendored-source exclusions and the snapshot sync                                                             |
 | [tiger-style.md](rules/tiger-style.md)           | `src/**/*.ts`, `bin/**/*.ts`, `__tests__/**/*.ts`, `.oxlintrc.json`                                                 | Function size, bounds, assertions, explicit errors, naming, and the lint rules behind them                   |
 | [docs.md](rules/docs.md)                         | READMEs, `CONTRIBUTING.md`, `docs/**`, `action.yml`, workflow templates, `skills/**`, `.claude/**/*.md`             | User and contributor docs, the architecture diagrams, Markdown gotchas, maintaining these instructions       |
 

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping out! This covers setting up the repository, what a pull request needs, and how the vendored Effect source is kept current. User-facing docs live in [README.md](README.md) (deploy action) and [delete/README.md](delete/README.md) (delete action).
+Thanks for helping out! This covers setting up the repository, and what a pull request needs. User-facing docs live in [README.md](README.md) (deploy action) and [delete/README.md](delete/README.md) (delete action).
 
 ## Setup
 
@@ -46,18 +46,6 @@ pnpm refuses package versions published less than 7 days ago (`minimumReleaseAge
 - **Follow TigerStyle.** Functions under 70 lines, a fixed bound on every loop, assertions on invariants, no swallowed errors — the adaptation is in [`.claude/rules/tiger-style.md`](.claude/rules/tiger-style.md); oxlint enforces what it can.
 - **Don't hand-edit generated files** under `__generated__/` — regenerate them. The API response fixtures in `__generated__/responses/` are the exception.
 
-## Vendored Effect source
-
-The [Effect] source is vendored at `repos/effect/`, so the source, tests and docs of the exact library this action builds on are available offline — for reading, grepping and as reference material for AI agents. It is read-only: nothing in `src/` imports from `repos/`, and application code keeps importing the published `effect` package. Every tool in the repo is configured to ignore `repos/` — TypeScript, Vitest, oxfmt, oxlint, knip, prek, zizmor, CodeQL, Dependabot version updates, git diffs and the VS Code editor — so vendoring it does not slow down or pollute the build.
-
-It is a plain snapshot of the Effect release tag matching the `effect` version in [package.json](package.json) — one ordinary commit per update, with no Effect history and no `git subtree` metadata, so its pull requests can be merged any way. After an `effect` bump lands on `main`, refresh it from a branch with a clean working tree:
-
-```sh
-pnpm run sync:effect
-```
-
-That fetches the tag, replaces `repos/effect` and commits with your git (so the commit is signed), then you push and open a pull request. It does nothing when the snapshot already matches. There is no workflow for this because a workflow cannot push a signed commit and the snapshot is too large to rebuild through GitHub's API within a job.
-
 ## AI agents
 
 Instructions for coding agents live in [.claude/CLAUDE.md](.claude/CLAUDE.md), with topic-specific rules in [.claude/rules/](.claude/rules/). Update them when a convention changes.
@@ -68,7 +56,6 @@ Instructions for coding agents live in [.claude/CLAUDE.md](.claude/CLAUDE.md), w
 - [Effect documentation](https://effect.website/docs)
 - [TypeScript ESM Node](https://www.typescriptlang.org/docs/handbook/esm-node.html)
 
-[Effect]: https://effect.website/
 [mise]: https://mise.jdx.dev
 [prek]: https://prek.j178.dev
 [act]: https://github.com/nektos/act

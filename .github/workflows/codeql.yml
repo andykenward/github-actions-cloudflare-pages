@@ -40,12 +40,6 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          # Skip the vendored repos/ (most of the repo's files); blob:none fetches only the files checked out
-          filter: blob:none
-          sparse-checkout: |
-            /*
-            !/repos/
-          sparse-checkout-cone-mode: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4.39.5
