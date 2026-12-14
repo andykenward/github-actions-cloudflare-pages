@@ -16,6 +16,11 @@ import {
   WORKERS_PRODUCTION_DEPLOYMENT
 } from '@/fixtures/github-deployment.js'
 import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {
+  MOCK_ACCOUNT_ID,
+  MOCK_WORKER_URL,
+  MOCK_WORKER_VERSION_ID
+} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -35,6 +40,25 @@ const withId = (node_id: string): GitHubDeployment => ({
 const workersWithId = (node_id: string): GitHubDeployment => ({
   ...WORKERS_PREVIEW_DEPLOYMENT,
   node_id
+})
+
+/** A Workers production deploy of `workerName` to GitHub `environment`. */
+const workersProduction = (
+  node_id: string,
+  workerName: string,
+  environment: string
+): GitHubDeployment => ({
+  node_id,
+  environment,
+  payload: {
+    url: MOCK_WORKER_URL,
+    cloudflare: {
+      id: MOCK_WORKER_VERSION_ID,
+      accountId: MOCK_ACCOUNT_ID,
+      workerName,
+      environment: 'production'
+    }
+  }
 })
 
 /** The plan `batchDeletePlan` returns: built once, handed to every row. */
@@ -285,6 +309,34 @@ describe('delete', () => {
         ),
         Effect.provide(DeleteLayer)
       )
+    )
+
+    it.effect(
+      'keeps the live production record of each Worker and environment',
+      () =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          // Each Worker, in each environment, has its own live deploy.
+          expect(deletedIds()).toStrictEqual(['API_1', 'WEB_1'])
+        }).pipe(
+          Effect.provide(
+            listing([
+              workersProduction('API_2', 'api', 'production'),
+              workersProduction('WEB_2', 'web', 'production'),
+              workersProduction('API_STAGING', 'api', 'staging'),
+              workersProduction('API_1', 'api', 'production'),
+              workersProduction('WEB_1', 'web', 'production')
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
     )
 
     it.effect('names the product it keeps the latest of', () => {

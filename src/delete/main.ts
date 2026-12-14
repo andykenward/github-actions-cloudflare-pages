@@ -7,6 +7,7 @@ import * as Schema from 'effect/Schema'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
 import type {
+  ClassifiedPayload,
   CloudflareProduct,
   ListedDeployment
 } from '@/common/github/deployment/payload.js'
@@ -101,15 +102,31 @@ export const DeleteLayer = Layer.mergeAll(
 )
 
 /**
+ * What one live Workers production deploy is unique by: its GitHub
+ * Environment, account and Worker; `undefined` for anything else. JSON keeps
+ * the parts apart whatever characters they hold.
+ */
+const runSelectLiveKey = (
+  environment: string,
+  workers: ClassifiedPayload['workers']
+): string | undefined =>
+  workers?.environment === 'production'
+    ? JSON.stringify([environment, workers.accountId, workers.workerName])
+    : undefined
+
+/**
  * The deployments to delete, newest first: those of `product` (both when
  * `undefined`), less the newest `keepLatest` of each product. Counting each
  * product apart keeps a live deployment of both while a repository moves from
  * Pages to Workers: shared, a run of Workers deploys would push the live Pages
  * one out of the count.
  *
- * The newest Workers production deploy is never selected: it is the live
- * version, and deleting its record would leave the environment with no active
- * deployment. Nothing on Cloudflare is deleted for production either way.
+ * The newest production deploy of each Worker in each GitHub Environment is
+ * never selected: it is the live version, and deleting its record would leave
+ * that environment with no active deployment. Keyed by Worker, so a monorepo
+ * deploying several keeps each one's; by GitHub Environment too, so a Worker
+ * deployed to two keeps both. Nothing on Cloudflare is deleted for production
+ * either way.
  */
 const runSelect = (
   deployments: ReadonlyArray<ListedDeployment>,
@@ -117,23 +134,22 @@ const runSelect = (
   product: CloudflareProduct | undefined
 ): ReadonlyArray<ListedDeployment> => {
   const counts: Record<CloudflareProduct, number> = {pages: 0, workers: 0}
-  let liveProductionKept = false
-  const selected = deployments.filter(({classified}) => {
+  const liveProductionKept = new Set<string>()
+  const selected = deployments.filter(({deployment, classified}) => {
     const deploymentProduct = classified.product
     if (product !== undefined && deploymentProduct !== product) {
       return false
     }
     counts[deploymentProduct] += 1
-    if (
-      !liveProductionKept &&
-      classified.workers?.environment === 'production'
-    ) {
-      liveProductionKept = true
+    const key = runSelectLiveKey(deployment.environment, classified.workers)
+    if (key !== undefined && !liveProductionKept.has(key)) {
+      liveProductionKept.add(key)
       return false
     }
     return counts[deploymentProduct] > keepLatest
   })
   assert.ok(selected.length <= deployments.length)
+  assert.ok(selected.length + liveProductionKept.size <= deployments.length)
   assert.ok(counts.pages + counts.workers <= deployments.length)
   return selected
 }
