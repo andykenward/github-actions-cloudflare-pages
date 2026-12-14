@@ -19,7 +19,7 @@ paths:
 
 ## Entry points (`src/deploy/index.ts`, `src/workers/index.ts`, `src/delete/index.ts`)
 
-- Run `Effect.runPromiseExit(run.pipe(Effect.provide(DeployLayer)))` with `// oxlint-disable-next-line effecttsgo/strict-effect-provide`, then `reportFailure(exit.cause)` (`src/common/errors.ts`) unless interrupt-only. `setFailed` gets a one-line `errorMessage()`; the full `Cause.pretty` goes to `debug()`.
+- Run `await runAction(run.pipe(Effect.provide(DeployLayer)))` with `// oxlint-disable-next-line effecttsgo/strict-effect-provide`. `runAction` (`src/common/errors.ts`) runs it with `Effect.runPromiseExit` and calls `reportFailure(exit.cause)` unless interrupt-only. `setFailed` gets a one-line `errorMessage()`; the full `Cause.pretty` goes to `debug()`.
 - A missing or invalid input fails the layer build and is reported the same way: `errorMessage()` maps `ConfigError` to `Input required and not supplied: <key>` / `Input '<key>' is invalid: …`.
 - Never use `void run()` / `runFork` (a failed deploy exits 0) or `NodeRuntime.runMain` (its `process.exit` can truncate buffered workflow commands).
 

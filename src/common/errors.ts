@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {debug, setFailed} from '@actions/core'
 import * as Cause from 'effect/Cause'
 import * as Config from 'effect/Config'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as SchemaIssue from 'effect/SchemaIssue'
@@ -63,8 +65,29 @@ export const errorMessage = (cause: unknown): string => {
  * logging is enabled (`ACTIONS_STEP_DEBUG` / re-run with debug logging).
  */
 export const reportFailure = (cause: Cause.Cause<unknown>): void => {
-  // The entry points skip an interrupt-only cause; nothing else may send one.
+  // `runAction` skips an interrupt-only cause; nothing else may send one.
   assert.ok(!Cause.hasInterruptsOnly(cause))
   debug(Cause.pretty(cause))
   setFailed(errorMessage(Cause.squash(cause)))
+}
+
+/**
+ * Runs an action's program and fails the step if it failed. `runPromiseExit`
+ * never rejects, so there is no floating-rejection path: the previous
+ * `void run()` left failures unhandled and exited 0 on a failed deploy.
+ * `runFork` would reintroduce that, and `runMain` lives in
+ * `@effect/platform-node`, whose teardown calls `process.exit` and can truncate
+ * the buffered workflow commands this action writes to stdout.
+ *
+ * A missing or invalid input fails while the action's layer is built, before
+ * its `run` starts, and is reported the same way.
+ */
+export const runAction = async <A, E>(
+  program: Effect.Effect<A, E>
+): Promise<void> => {
+  const exit = await Effect.runPromiseExit(program)
+  // An interrupt-only cause is no failure to report (`reportFailure` asserts it).
+  if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+    reportFailure(exit.cause)
+  }
 }
