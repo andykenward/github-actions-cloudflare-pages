@@ -26,6 +26,7 @@ export const EVENT_NAMES = [
   'installation_target',
   'issue_comment',
   'issue_dependencies',
+  'issue_relates_to',
   'issues',
   'label',
   'marketplace_purchase',
