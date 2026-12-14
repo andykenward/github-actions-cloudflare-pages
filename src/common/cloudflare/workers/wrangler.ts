@@ -1,13 +1,11 @@
-import type * as Option from 'effect/Option'
-
 import assert from 'node:assert/strict'
 
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {WranglerOptions} from '@/common/cloudflare/wrangler.js'
+import type {EntryRead, WranglerOptions} from '@/common/cloudflare/wrangler.js'
 
-import {entryFrom, runWrangler} from '@/common/cloudflare/wrangler.js'
+import {entryReader, runWrangler} from '@/common/cloudflare/wrangler.js'
 
 /**
  * The entry `wrangler preview` writes once the Preview deployment is live.
@@ -39,22 +37,8 @@ const DeployEntry = Schema.Struct({
 export type PreviewEntry = typeof PreviewEntry.Type
 export type DeployEntry = typeof DeployEntry.Type
 
-const decodePreview = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PreviewEntry)
-)
-const decodeDeploy = Schema.decodeUnknownOption(
-  Schema.fromJsonString(DeployEntry)
-)
-
-/** Any entry of `type`, read or not: tells "none" from "can't read it". */
-const decodeType = (type: 'preview' | 'deploy') =>
-  Schema.decodeUnknownOption(
-    Schema.fromJsonString(Schema.Struct({type: Schema.Literal(type)}))
-  )
-const DECODE_REPORTED = {
-  preview: decodeType('preview'),
-  deploy: decodeType('deploy')
-} as const
+const readPreview = entryReader(PreviewEntry)
+const readDeploy = entryReader(DeployEntry)
 
 /**
  * What both Workers commands are run with. `workerName` `undefined` leaves
@@ -66,13 +50,12 @@ export type WorkersWranglerOptions = WranglerOptions & {
 }
 
 /**
- * Runs a Workers command and returns its stdout, the entry `decode` finds,
- * and whether wrangler wrote an entry of `type` at all (`reported`).
+ * Runs a Workers command and returns its stdout and what `read` finds of its
+ * entry in the output file.
  */
 const runWorkersWrangler = Effect.fn('runWorkersWrangler')(function* <A>(
   commandArguments: ReadonlyArray<string>,
-  type: 'preview' | 'deploy',
-  decode: (line: string) => Option.Option<A>,
+  read: (output: string) => EntryRead<A>,
   {tag, ...options}: WorkersWranglerOptions
 ) {
   assert.ok(tag.length > 0)
@@ -83,10 +66,7 @@ const runWorkersWrangler = Effect.fn('runWorkersWrangler')(function* <A>(
     options
   )
 
-  const entry = entryFrom(output, decode)
-  const reported = entryFrom(output, DECODE_REPORTED[type]) !== undefined
-  assert.ok(entry === undefined || reported)
-  return {stdout, entry, reported}
+  return {stdout, ...read(output)}
 })
 
 /**
@@ -107,8 +87,7 @@ export const wranglerPreview = ({
       `--name=${previewName}`,
       ...(workerName === undefined ? [] : [`--worker-name=${workerName}`])
     ],
-    'preview',
-    decodePreview,
+    readPreview,
     options
   )
 }
@@ -122,8 +101,7 @@ export const wranglerDeploy = (options: WorkersWranglerOptions) => {
   assert.ok(workerName === undefined || workerName.length > 0)
   return runWorkersWrangler(
     ['deploy', ...(workerName === undefined ? [] : [`--name=${workerName}`])],
-    'deploy',
-    decodeDeploy,
+    readDeploy,
     options
   )
 }

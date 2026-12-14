@@ -92,7 +92,7 @@ class WranglerError extends Schema.TaggedError<
 }
 
 /** The first line of wrangler's output file contents that `decode` accepts. */
-export const entryFrom = <A>(
+const entryFrom = <A>(
   output: string,
   decode: (line: string) => Option.Option<A>
 ): A | undefined =>
@@ -101,6 +101,42 @@ export const entryFrom = <A>(
     Arr.findFirst(line => decode(line)),
     Option.getOrUndefined
   )
+
+/** An output-file entry's schema: a struct whose `type` literal names it. */
+type EntrySchema = Schema.Struct<
+  Schema.Struct.Fields & {readonly type: Schema.Literal<string>}
+>
+
+/** What wrangler's output file holds of one entry type. */
+export type EntryRead<A> = {
+  /** The first entry `schema` reads, `undefined` when there is none. */
+  entry: A | undefined
+  /**
+   * Whether wrangler wrote an entry of the type at all, read or not: tells
+   * "none" (too old a wrangler) from "can't read it" (a field gone).
+   */
+  reported: boolean
+}
+
+/** A reader for the entries of `schema`'s type in wrangler's output file. */
+export const entryReader = <
+  Entry extends EntrySchema & {readonly DecodingServices: never}
+>(
+  schema: Entry
+): ((output: string) => EntryRead<Entry['Type']>) => {
+  const decode = Schema.decodeUnknownOption(Schema.fromJsonString(schema))
+  const decodeReported = Schema.decodeUnknownOption(
+    Schema.fromJsonString(
+      Schema.Struct({type: Schema.Literal(schema.fields.type.literal)})
+    )
+  )
+  return output => {
+    const entry = entryFrom(output, decode)
+    const reported = entryFrom(output, decodeReported) !== undefined
+    assert.ok(entry === undefined || reported)
+    return {entry, reported}
+  }
+}
 
 /** A private directory for wrangler's output file, removed afterwards. */
 const outputDirectory = Effect.acquireRelease(
