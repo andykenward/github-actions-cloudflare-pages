@@ -38,4 +38,4 @@ jobs:
           # Audit only this repo's own workflows and actions — the default `.`
           # also collects the vendored repos/ subtrees (e.g. repos/effect/.github/).
           # zizmor has no path-exclusion setting, so list the inputs instead.
-          inputs: .github action.yml delete/action.yml
+          inputs: .github action.yml delete/action.yml workers/action.yml
