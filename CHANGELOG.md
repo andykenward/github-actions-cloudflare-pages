@@ -1,5 +1,23 @@
 # github-actions-cloudflare-pages
 
+## 3.7.0
+
+### Minor Changes
+
+- [#1014](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1014) [`4369859`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/4369859e8b1769d7dbd820b7a2a147aa798fe800) Thanks [@andykenward](https://github.com/andykenward)! - `wrangler-version` must now be an exact version such as `4.160.0`. A tag or range (`latest`, `^4`) or another npm spec (`npm:…`, `github:…`, a URL) fails the step before anything is installed, because `npx` would run it with the Cloudflare API token in its environment. `npx` also installs Wrangler with lifecycle scripts disabled, so no dependency's `postinstall` sees the token.
+
+- [#1027](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1027) [`ff49bf6`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/ff49bf684c10c25aea6540608bdfe03f0b5910c8) Thanks [@andykenward](https://github.com/andykenward)! - Add the `/workers` action, which deploys a Cloudflare Worker (static assets included) with `wrangler deploy`, or with `wrangler preview` to a Preview named after the branch, then comments on the pull request and records a GitHub Deployment like the Pages action. `/delete` now deletes Workers preview deployments too, keeps `keep-latest` deployments of each product rather than in total, and takes a new `cloudflare-product` input to delete only `pages` or `workers` deployments. It also counts a deleted Pages project as already deleted, rather than failing. Upgrade `/delete` before, or together with, adding `/workers`: older versions fail on Workers deployments.
+
+- [#959](https://github.com/andykenward/github-actions-cloudflare-pages/pull/959) [`f5cdf2c`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/f5cdf2c3967629eade5b12ce4fa0732637c2d130) Thanks [@dependabot](https://github.com/apps/dependabot)! - Default Wrangler is now 4.171.1, which needs Node.js 22.12 or later on the runner's `PATH` (it was 22.0). It also picks up Wrangler's patched undici (GHSA-xjj6-f33q-929c). To keep an older Node.js, set `wrangler-version: 4.158.0`.
+
+### Patch Changes
+
+- [#945](https://github.com/andykenward/github-actions-cloudflare-pages/pull/945) [`2e4d756`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/2e4d756b70f6e50a6e6d5a8caeba26e34aa00821) Thanks [@dependabot](https://github.com/apps/dependabot)! - chore(deps): bump `effect` from 4.0.1 to 4.2.1
+
+- [#1024](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1024) [`f8421ff`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/f8421ff6fc45b5c7d208b99a81468664fdbe7ca3) Thanks [@andykenward](https://github.com/andykenward)! - Fix two problems with Wrangler's output. A deploy no longer fails when Wrangler prints more than 1 MiB (the limit is now 64 MiB, and passing it says so). Wrangler output containing a line of three backticks no longer breaks out of its code block in the pull request comment.
+
+- [#1032](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1032) [`73b2666`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/73b2666d217dd9dcdac27d7ce5eea951d4a35884) Thanks [@andykenward](https://github.com/andykenward)! - Make the actions much smaller to download: each run fetches about 0.25 MB instead of about 16 MB. The bundles in `dist/` are about 37% smaller, and the download now holds only the actions, their bundles, the agent skill and the licence.
+
 ## 3.6.1
 
 ### Patch Changes
