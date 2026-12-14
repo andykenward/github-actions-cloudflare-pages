@@ -27,11 +27,12 @@ const PreviewEntry = Schema.Struct({
 /**
  * The entry `wrangler deploy` writes once the version is deployed. `targets`
  * are display strings, not all of them URLs: `example.com (custom domain)`,
- * `example.com/*`.
+ * `example.com/*`, `schedule: 0 0 * * *`. Wrangler types `worker_name` as
+ * nullable.
  */
 const DeployEntry = Schema.Struct({
   type: Schema.Literal('deploy'),
-  worker_name: Schema.String,
+  worker_name: Schema.NullOr(Schema.String),
   version_id: Schema.String,
   targets: Schema.optional(Schema.Array(Schema.String))
 })

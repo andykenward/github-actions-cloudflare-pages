@@ -68,6 +68,9 @@ describe(targetUrl, () => {
     ['example.com/blog/* (zone name: example.com)', 'https://example.com/blog'],
     ['*.example.com/*', undefined],
     ['*/*', undefined],
+    ['schedule: @daily', undefined],
+    ['schedule: 0 0 * * *', undefined],
+    ['Producer for my-queue', undefined],
     ['', undefined]
   ])('reads %j as %j', (target, expected) => {
     expect(targetUrl(target)).toBe(expected)
@@ -266,6 +269,50 @@ describe('createWorkersDeployment', () => {
         )
         expect(setOutput).not.toHaveBeenCalled()
       }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('names the Worker from the input when wrangler reports none', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+      const nameless = DEPLOY_OUTPUT.replace(
+        `"worker_name":"${MOCK_WORKER_NAME}"`,
+        '"worker_name":null'
+      )
+      expect(nameless).not.toBe(DEPLOY_OUTPUT)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(nameless) as never
+      )
+
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'production',
+        workerName: 'from-input'
+      })
+
+      expect(deployment.name).toBe('from-input')
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('fails when neither wrangler nor the input names the Worker', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerWriting(
+          DEPLOY_OUTPUT.replace(
+            `"worker_name":"${MOCK_WORKER_NAME}"`,
+            '"worker_name":null'
+          )
+        ) as never
+      )
+
+      const error = yield* Effect.flip(
+        createWorkersDeployment({...OPTIONS, environment: 'production'})
+      )
+
+      expect(error.message).toBe(
+        "Workers Deployment: wrangler deploy didn't report the Worker's name. Set cloudflare-worker-name."
+      )
+    }).pipe(Effect.provide(CommonLayer))
   )
 
   it.effect('fails when the Preview has no URL', () =>

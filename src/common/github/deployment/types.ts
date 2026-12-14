@@ -19,21 +19,29 @@ const PagesCloudflare = Schema.Struct({
 /** Where a Workers deployment went: the action's `cloudflare-environment`. */
 export const WorkersEnvironment = Schema.Literals(['production', 'preview'])
 
+const WorkersFields = {
+  id: Schema.String,
+  accountId: Schema.String,
+  workerName: Schema.String
+}
+
 /**
  * Where a Cloudflare Workers deployment lives. `id` is a preview deployment's
  * id, or a production deploy's version id; `previewId` is the Preview a
- * preview deployment belongs to, and absent for production.
+ * preview deployment belongs to. A preview payload without one is invalid,
+ * so its row fails alone rather than the delete reaching it.
  *
  * It has no `projectName`, so a delete action released before Workers support
  * rejects it as an invalid payload instead of calling the Pages API with it.
  */
-export const WorkersCloudflare = Schema.Struct({
-  id: Schema.String,
-  accountId: Schema.String,
-  workerName: Schema.String,
-  environment: WorkersEnvironment,
-  previewId: Schema.optional(Schema.String)
-})
+export const WorkersCloudflare = Schema.Union([
+  Schema.Struct({
+    ...WorkersFields,
+    environment: Schema.Literal('preview'),
+    previewId: Schema.String
+  }),
+  Schema.Struct({...WorkersFields, environment: Schema.Literal('production')})
+])
 
 /**
  * The current payload shape, written by `createGitHubDeployment`. Pages comes

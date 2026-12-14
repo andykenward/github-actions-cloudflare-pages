@@ -73,7 +73,8 @@ export const targetUrl = (target: string): string | undefined => {
     .replace(/ \(.*\)$/u, '')
     .replace(/\/\*$/u, '')
     .trim()
-  if (route === '' || route.includes('*')) {
+  // Wildcards, and non-route targets such as `schedule: @daily`, aren't pages.
+  if (route === '' || /[\s*@]/u.test(route)) {
     return undefined
   }
   const candidate = /^https?:\/\//u.test(route) ? route : `https://${route}`
@@ -91,10 +92,7 @@ export const workersDeployment = ({
   cloudflare: WorkersCloudflare
 }): Deployment => {
   assert.ok(cloudflare.id.length > 0)
-  assert.equal(
-    cloudflare.previewId === undefined,
-    cloudflare.environment === 'production'
-  )
+  assert.ok(cloudflare.workerName.length > 0)
   const logUrl = getWorkersLogEndpoint(cloudflare)
   assert.ok(URL.canParse(logUrl))
   return {
@@ -139,7 +137,7 @@ const previewDeployment = (
  * Worker's dashboard page.
  */
 export const productionDeployment = (
-  entry: DeployEntry,
+  entry: DeployEntry & {worker_name: string},
   accountId: string
 ): Deployment => {
   const cloudflare = {
@@ -213,7 +211,20 @@ const createWorkersDeploymentProduction = Effect.fn(
   if (entry === undefined) {
     return yield* WorkersDeploymentError.noEntry('deploy')
   }
-  return {deployment: productionDeployment(entry, options.accountId), stdout}
+  // Wrangler's entry allows a null name; the input is the one other source.
+  const workerName = entry.worker_name ?? options.workerName
+  if (workerName === undefined) {
+    return yield* new WorkersDeploymentError({
+      message: `${PREFIX} wrangler deploy didn't report the Worker's name. Set cloudflare-worker-name.`
+    })
+  }
+  return {
+    deployment: productionDeployment(
+      {...entry, worker_name: workerName},
+      options.accountId
+    ),
+    stdout
+  }
 })
 
 /** The job summary table; every cell is built with `src/common/html.ts`. */

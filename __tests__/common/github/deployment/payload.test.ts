@@ -138,6 +138,13 @@ describe('getPayload', () => {
       {missing: 'v2 url', payload: {cloudflare: {id, accountId, projectName}}},
       {missing: 'v2 cloudflare', payload: {url, cloudflare: undefined}},
       {
+        missing: 'a Workers preview previewId',
+        payload: {
+          url,
+          cloudflare: {id, accountId, workerName: 'w', environment: 'preview'}
+        }
+      },
+      {
         missing: 'v2 cloudflare.id',
         payload: {url, cloudflare: {accountId, projectName}}
       },

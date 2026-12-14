@@ -36,18 +36,14 @@ const NOT_FOUND_CODES = new Map([
  * deployment of that Preview is selected too, so nothing it keeps goes.
  */
 export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
-  function* ({
-    id,
-    accountId,
-    workerName,
-    environment,
-    previewId
-  }: WorkersCloudflare) {
-    if (environment === 'production') {
-      info(`Cloudflare Workers production version kept: ${id}`)
+  function* (deployment: WorkersCloudflare) {
+    if (deployment.environment === 'production') {
+      info(`Cloudflare Workers production version kept: ${deployment.id}`)
       return
     }
-    assert.ok(previewId !== undefined, 'A preview payload records its Preview')
+    const {id, accountId, workerName, previewId} = deployment
+    assert.ok(id.length > 0)
+    assert.ok(previewId.length > 0)
     const cloudflare = yield* CloudflareApi
 
     const deleted = yield* Effect.result(
