@@ -76,7 +76,11 @@ const apiErrors = (
   response: HttpClientResponse.HttpClientResponse,
   {errors}: Envelope
 ): ApiErrors =>
-  new ApiErrors({url: responseUrl(response), status: response.status, errors})
+  new ApiErrors({
+    url: responseUrl(response),
+    status: response.status,
+    errors: errors ?? []
+  })
 
 /** Why a non-2xx response failed: its envelope's errors, or just its status. */
 const errorReason = (

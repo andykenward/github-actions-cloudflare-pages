@@ -26,7 +26,8 @@ export const FetchError: Schema.Codec<FetchError> = Schema.Struct({
  */
 export const Envelope = Schema.Struct({
   success: Schema.Boolean,
-  errors: Schema.Array(FetchError)
+  // The Workers Previews endpoints send `null` rather than `[]` on success.
+  errors: Schema.NullOr(Schema.Array(FetchError))
 })
 
 export type Envelope = typeof Envelope.Type
