@@ -19,12 +19,13 @@ Operations live in `.graphql` files beside the module that uses them (`src/commo
 
 ## Writing operations
 
-- **Name** each operation for what it does — `GetEnvironmentAndRef`, `GetOpenPullRequestByBranch`, `CreateGitHubDeployment`. No `Query`/`Mutation` prefix: codegen appends `Document`, `Query`, `Mutation`.
+- **Name** each operation for what it does — `GetDeployTarget`, `AddPullRequestComment`, `CreateGitHubDeployment`. No `Query`/`Mutation` prefix: codegen appends `Document`, `Query`, `Mutation`.
 - **Mutations take one input object per field** — `createDeployment(input: $input)` with `$input: CreateDeploymentInput!` — so the generated input type checks the variables. Constant flags (`autoMerge: false`) are set in code.
 - **Variables** for every dynamic value, in camelCase.
 - **Select only what the code reads**; include `id` on an object you use.
 - **Fragments** only for a selection shared by two or more operations; put shared ones in a `fragments.graphql`. Codegen resolves `...FragmentName` spreads across all documents and inlines them into each `…Document`.
 - **Several mutation fields in one operation** run in order, and an error in one doesn't stop the next. Check `errors[].path[0]` to tell which failed — see `src/common/github/deployment/delete.graphql` and `src/common/batch-delete.ts`.
+- **Optional fields** in a shared query take an `@include(if: $flag)` and a nullable variable with a default (`$number: Int = 0`), so one request asks only for what this run needs — see `src/common/github/deploy-target.graphql`.
 - **Mock what GitHub really sends** (checked live 2026-09-11, all HTTP 200):
   - A missing object you look up by name is `null` **plus** a `NOT_FOUND` error at its path — `environment: null` with `{type: 'NOT_FOUND', path: ['repository', 'environment']}`, likewise `pullRequest` — never `null` alone. A missing `ref(qualifiedName:)` is plain `ref: null`.
   - A request GitHub rejects as invalid (e.g. a removed field) has no `data`, and errors with no `type` whose `path` starts with the operation (`['mutation Name', …]`). A primary rate limit is a path-less `RATE_LIMITED` error. Treat both as "nothing ran" (`src/common/batch-delete.ts`).

@@ -18,6 +18,7 @@ import {
   setMockApi,
   interceptEnvironmentAndRef,
   MOCK_ENVIRONMENT_MISSING,
+  MOCK_PULL_REQUEST_NODE_ID,
   MOCK_REF_ID
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
@@ -71,7 +72,7 @@ describe('deploy', () => {
           expect(setOutput).toHaveBeenCalledTimes(5)
           // The pull request was resolved alongside wrangler, then commented on.
           expect(vi.mocked(addComment).mock.calls[0]?.[0]).toBe(
-            'mock-pull-request-id'
+            MOCK_PULL_REQUEST_NODE_ID
           )
           // With wrangler's output, by default.
           expect(vi.mocked(addComment).mock.calls[0]?.[2]).toBe('success')
@@ -108,7 +109,7 @@ describe('deploy', () => {
             yield* run
 
             expect(vi.mocked(addComment).mock.calls[0]?.[0]).toBe(
-              'mock-pull-request-id'
+              MOCK_PULL_REQUEST_NODE_ID
             )
             expect(vi.mocked(addComment).mock.calls[0]?.[2]).toBeUndefined()
           }).pipe(Effect.provide(DeployLayer))

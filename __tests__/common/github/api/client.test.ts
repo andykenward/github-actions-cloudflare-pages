@@ -48,7 +48,7 @@ describe(GitHubApi, () => {
         expect.assertions(1)
 
         // `errorThrows: false` only returns GraphQL `errors`; a transport,
-        // auth or rate-limit failure still fails, as `checkEnvironment` relies on.
+        // auth or rate-limit failure still fails, as `getDeployTarget` relies on.
         mockApi.interceptGithub({query: QUERY}, {data: {}}, 401)
 
         const github = yield* GitHubApi

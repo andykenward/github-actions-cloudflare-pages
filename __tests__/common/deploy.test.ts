@@ -15,6 +15,7 @@ import {
   MOCK_ACCOUNT_ID,
   setMockApi,
   interceptEnvironmentAndRef,
+  MOCK_PULL_REQUEST_NODE_ID,
   MOCK_REF_ID
 } from '@/tests/helpers/api.js'
 
@@ -74,7 +75,7 @@ describe('runDeploy', () => {
       })
 
       expect(addComment).toHaveBeenCalledExactlyOnceWith(
-        'mock-pull-request-id',
+        MOCK_PULL_REQUEST_NODE_ID,
         DEPLOYMENT,
         'out'
       )

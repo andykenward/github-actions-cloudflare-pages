@@ -8,10 +8,10 @@ import type {WebhookEventName} from '@/types/github/workflow-events.js'
 
 import type {Deployment} from './deployment.js'
 
-import {addComment, pullRequestToComment} from './github/comment.js'
+import {addComment} from './github/comment.js'
 import {GitHubContext} from './github/context.js'
+import {getDeployTarget} from './github/deploy-target.js'
 import {createGitHubDeployment} from './github/deployment/create.js'
-import {checkEnvironment} from './github/environment.js'
 
 /** Only these events carry the context the deploy needs. */
 const SUPPORTED_EVENT_NAMES = new Set<string>([
@@ -64,13 +64,9 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
    * deploy, which kills wrangler — previously a missing environment failed the
    * step only after a full upload, leaving an orphaned Cloudflare deployment.
    */
-  const [{deployment, wranglerOutput}, environment, pullRequestId] =
+  const [{deployment, wranglerOutput}, {environment, pullRequestId}] =
     yield* Effect.all(
-      [
-        deploy,
-        checkEnvironment(gitHubEnvironment),
-        pullRequestToComment(pullRequestNumber)
-      ],
+      [deploy, getDeployTarget(gitHubEnvironment, pullRequestNumber)],
       {concurrency: 'unbounded'}
     )
   assert.ok(deployment.cloudflare.id.length > 0)

@@ -1,0 +1,33 @@
+# Everything a deploy looks up on GitHub, in one request: the Environment to
+# deploy to, the ref the deployment is created on, and the pull request to
+# comment on — by number (the `pr-number` input or a `workflow_run` payload)
+# or by head branch (`workflow_dispatch`), when the event doesn't name it.
+query GetDeployTarget(
+  $owner: String!
+  $repo: String!
+  $environmentName: String!
+  $qualifiedName: String!
+  $byNumber: Boolean!
+  $number: Int = 0
+  $byBranch: Boolean!
+  $headRefName: String = ""
+) {
+  repository(owner: $owner, name: $repo) {
+    environment(name: $environmentName) {
+      id
+      name
+    }
+    ref(qualifiedName: $qualifiedName) {
+      id
+    }
+    pullRequest(number: $number) @include(if: $byNumber) {
+      id
+    }
+    pullRequests(first: 1, states: [OPEN], headRefName: $headRefName)
+      @include(if: $byBranch) {
+      nodes {
+        id
+      }
+    }
+  }
+}

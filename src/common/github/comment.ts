@@ -7,13 +7,12 @@ import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
 import type {WorkflowEvent} from '@/common/github/workflow-event/types.js'
+import type {GetDeployTargetQuery} from '@/gql/graphql.js'
 
 import {cloudflareFacts, deploymentUrls} from '@/common/deployment.js'
-import {
-  AddPullRequestCommentDocument,
-  GetOpenPullRequestByBranchDocument,
-  GetPullRequestIdDocument
-} from '@/gql/graphql.js'
+import {AddPullRequestCommentDocument} from '@/gql/graphql.js'
+
+import type {GitHubGraphQLError} from './api/client.js'
 
 import {GitHubApi, GitHubApiError} from './api/client.js'
 import {GitHubContext} from './context.js'
@@ -26,63 +25,15 @@ class CommentError extends Schema.TaggedError<
   message: Schema.String
 }) {}
 
-/** The node id of pull request `number`, failing with `notFound` if none. */
-const pullRequestNodeId = Effect.fn('pullRequestNodeId')(function* (
-  number: number,
-  notFound: string
-) {
-  const {repo} = yield* GitHubContext
-  const github = yield* GitHubApi
-
-  const {data, errors} = yield* github.request({
-    query: GetPullRequestIdDocument,
-    variables: {
-      owner: repo.owner,
-      repo: repo.repo,
-      number
-    },
-    options: {errorThrows: false}
-  })
-
-  // `[].every` is true, so an empty array must not read as not found.
-  if (errors && Arr.isArrayNonEmpty(errors)) {
-    // GitHub answers a pull request that doesn't exist with a NOT_FOUND error.
-    return yield* errors.every(error => error.type === 'NOT_FOUND')
-      ? new CommentError({message: notFound})
-      : GitHubApiError.fromGraphqlErrors(errors)
-  }
-
-  const nodeId = data?.repository?.pullRequest?.id
-  if (!nodeId) {
-    return yield* new CommentError({message: notFound})
-  }
-  return nodeId
-})
-
-/** The first open pull request headed by the context branch. */
-const pullRequestToCommentWorkflowDispatch = Effect.fn(
-  'pullRequestToCommentWorkflowDispatch'
-)(function* () {
-  const {repo, branch} = yield* GitHubContext
-  const github = yield* GitHubApi
-
-  const pullRequest = yield* github.request({
-    query: GetOpenPullRequestByBranchDocument,
-    variables: {
-      owner: repo.owner,
-      repo: repo.repo,
-      headRefName: branch
-    }
-  })
-
-  const nodeId = pullRequest.data?.repository?.pullRequests.nodes?.[0]?.id
-  if (!nodeId) {
-    return yield* new CommentError({
-      message: 'No pull request node id found for workflow_dispatch event'
-    })
-  }
-  return nodeId
-})
+/**
+ * How the pull request to comment on is found: by `number`, by its head
+ * branch, or already `known` from the event (`undefined` when there is none).
+ * `notFound` is the message when GitHub has no such pull request.
+ */
+export type PullRequestLookup =
+  | {readonly by: 'number'; readonly number: number; readonly notFound: string}
+  | {readonly by: 'branch'; readonly headRefName: string}
+  | {readonly by: 'known'; readonly id: string | undefined}
 
 type WorkflowRunPayload = Extract<
   WorkflowEvent,
@@ -90,76 +41,121 @@ type WorkflowRunPayload = Extract<
 >['payload']
 
 /**
- * The single pull request in the `workflow_run` payload whose head matches
- * the run's branch and sha.
+ * The number of the single pull request in the `workflow_run` payload whose
+ * head matches the run's branch and sha.
  */
-const pullRequestToCommentWorkflowRun = Effect.fn(
-  'pullRequestToCommentWorkflowRun'
-)(function* (payload: WorkflowRunPayload) {
-  const {head_branch, head_sha} = payload.workflow_run
-  const [match, ...rest] = payload.workflow_run.pull_requests.filter(
-    pullRequest =>
-      pullRequest !== null &&
-      pullRequest.head.ref === head_branch &&
-      pullRequest.head.sha === head_sha
-  )
+const pullRequestLookupWorkflowRun = Effect.fn('pullRequestLookupWorkflowRun')(
+  function* (payload: WorkflowRunPayload) {
+    const {head_branch, head_sha} = payload.workflow_run
+    const [match, ...rest] = payload.workflow_run.pull_requests.filter(
+      pullRequest =>
+        pullRequest !== null &&
+        pullRequest.head.ref === head_branch &&
+        pullRequest.head.sha === head_sha
+    )
 
-  if (!match) {
-    return yield* new CommentError({
-      message:
-        'No pull request found in workflow_run event matching head branch and sha'
-    })
+    if (!match) {
+      return yield* new CommentError({
+        message:
+          'No pull request found in workflow_run event matching head branch and sha'
+      })
+    }
+
+    if (rest.length > 0) {
+      return yield* new CommentError({
+        message:
+          'Multiple pull requests found in workflow_run event matching head branch and sha'
+      })
+    }
+
+    return match.number
   }
-
-  if (rest.length > 0) {
-    return yield* new CommentError({
-      message:
-        'Multiple pull requests found in workflow_run event matching head branch and sha'
-    })
-  }
-
-  return yield* pullRequestNodeId(
-    match.number,
-    'No pull request node id found for workflow_run event'
-  )
-})
+)
 
 /**
- * The pull request to comment on — `pullRequestNumber` when the input is set, else
- * detected from the event — or `undefined` when there is none. It does not
- * depend on the deployment, so the deploy resolves it while wrangler runs.
+ * How to find the pull request to comment on: `pullRequestNumber` when the
+ * input is set, else from the event. It does not depend on the deployment, so
+ * the deploy looks it up while wrangler runs.
  */
-export const pullRequestToComment = Effect.fn('pullRequestToComment')(
-  function* (pullRequestNumber: number | undefined) {
-    const {event} = yield* GitHubContext
-
-    if (pullRequestNumber !== undefined) {
-      return yield* pullRequestNodeId(
-        pullRequestNumber,
-        `No pull request node id found for pr-number input: ${pullRequestNumber}`
-      )
+export const pullRequestLookup = Effect.fn('pullRequestLookup')(function* (
+  pullRequestNumber: number | undefined
+): Effect.fn.Return<PullRequestLookup, CommentError, GitHubContext> {
+  if (pullRequestNumber !== undefined) {
+    return {
+      by: 'number',
+      number: pullRequestNumber,
+      notFound: `No pull request node id found for pr-number input: ${pullRequestNumber}`
     }
+  }
 
-    const {eventName, payload} = event
+  const {event, branch} = yield* GitHubContext
+  const {eventName, payload} = event
 
-    switch (eventName) {
-      case 'workflow_dispatch': {
-        return yield* pullRequestToCommentWorkflowDispatch()
-      }
-      case 'workflow_run': {
-        return yield* pullRequestToCommentWorkflowRun(payload)
-      }
-      case 'pull_request': {
-        if (payload.action === 'closed') {
-          return
-        }
-
-        return payload.pull_request.node_id
-      }
-      default: {
-        return
+  switch (eventName) {
+    case 'workflow_dispatch': {
+      return {by: 'branch', headRefName: branch}
+    }
+    case 'workflow_run': {
+      return {
+        by: 'number',
+        number: yield* pullRequestLookupWorkflowRun(payload),
+        notFound: 'No pull request node id found for workflow_run event'
       }
     }
+    case 'pull_request': {
+      return {
+        by: 'known',
+        id:
+          payload.action === 'closed' ? undefined : payload.pull_request.node_id
+      }
+    }
+    default: {
+      return {by: 'known', id: undefined}
+    }
+  }
+})
+
+/** Whether a GraphQL error is the pull request lookup's, by its path. */
+export const isPullRequestError = ({path}: GitHubGraphQLError): boolean =>
+  path?.[0] === 'repository' &&
+  (path[1] === 'pullRequest' || path[1] === 'pullRequests')
+
+/**
+ * The pull request's node id from GitHub's answer to `lookup`. `errors` are
+ * the answer's errors at the pull request's path (`isPullRequestError`).
+ */
+export const pullRequestFromResponse = Effect.fn('pullRequestFromResponse')(
+  function* (
+    lookup: PullRequestLookup,
+    repository: GetDeployTargetQuery['repository'] | undefined,
+    errors: ReadonlyArray<GitHubGraphQLError>
+  ): Effect.fn.Return<string | undefined, CommentError | GitHubApiError> {
+    if (lookup.by === 'known') {
+      assert.equal(errors.length, 0)
+      return lookup.id
+    }
+    // GitHub answers a pull request that doesn't exist with a NOT_FOUND error.
+    // `[].every` is true, so an empty array must not read as not found.
+    if (Arr.isReadonlyArrayNonEmpty(errors)) {
+      return yield* lookup.by === 'number' &&
+      errors.every(error => error.type === 'NOT_FOUND')
+        ? new CommentError({message: lookup.notFound})
+        : GitHubApiError.fromGraphqlErrors(errors)
+    }
+
+    const nodeId =
+      lookup.by === 'number'
+        ? repository?.pullRequest?.id
+        : repository?.pullRequests?.nodes?.[0]?.id
+    if (!nodeId) {
+      return yield* new CommentError({
+        message:
+          lookup.by === 'number'
+            ? lookup.notFound
+            : 'No pull request node id found for workflow_dispatch event'
+      })
+    }
+    return nodeId
   }
 )
 

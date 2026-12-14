@@ -137,23 +137,19 @@ export type AddPullRequestCommentMutationVariables = Exact<{
 
 export type AddPullRequestCommentMutation = { readonly addComment: { readonly commentEdge: { readonly node: { readonly id: string } | null } | null } | null };
 
-export type GetPullRequestIdQueryVariables = Exact<{
+export type GetDeployTargetQueryVariables = Exact<{
   owner: string;
   repo: string;
-  number: number;
+  environmentName: string;
+  qualifiedName: string;
+  byNumber: boolean;
+  number?: number | null | undefined;
+  byBranch: boolean;
+  headRefName?: string | null | undefined;
 }>;
 
 
-export type GetPullRequestIdQuery = { readonly repository: { readonly pullRequest: { readonly id: string } | null } | null };
-
-export type GetOpenPullRequestByBranchQueryVariables = Exact<{
-  owner: string;
-  repo: string;
-  headRefName: string;
-}>;
-
-
-export type GetOpenPullRequestByBranchQuery = { readonly repository: { readonly pullRequests: { readonly nodes: ReadonlyArray<{ readonly id: string } | null> | null } } | null };
+export type GetDeployTargetQuery = { readonly repository: { readonly environment: { readonly id: string, readonly name: string } | null, readonly ref: { readonly id: string } | null, readonly pullRequest?: { readonly id: string } | null, readonly pullRequests?: { readonly nodes: ReadonlyArray<{ readonly id: string } | null> | null } } | null };
 
 export type CreateGitHubDeploymentMutationVariables = Exact<{
   input: CreateDeploymentInput;
@@ -185,16 +181,6 @@ export type DeactivateAndDeleteGitHubDeploymentAndCommentMutationVariables = Exa
 
 
 export type DeactivateAndDeleteGitHubDeploymentAndCommentMutation = { readonly createDeploymentStatus: { readonly clientMutationId: string | null } | null, readonly deleteDeployment: { readonly clientMutationId: string | null } | null, readonly deleteIssueComment: { readonly clientMutationId: string | null } | null };
-
-export type GetEnvironmentAndRefQueryVariables = Exact<{
-  owner: string;
-  repo: string;
-  environmentName: string;
-  qualifiedName: string;
-}>;
-
-
-export type GetEnvironmentAndRefQuery = { readonly repository: { readonly environment: { readonly id: string, readonly name: string } | null, readonly ref: { readonly id: string } | null } | null };
 
 export class TypedDocumentString<TResult, TVariables>
   extends String
@@ -262,26 +248,27 @@ export const AddPullRequestCommentDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<AddPullRequestCommentMutation, AddPullRequestCommentMutationVariables>;
-export const GetPullRequestIdDocument = new TypedDocumentString(`
-    query GetPullRequestId($owner: String!, $repo: String!, $number: Int!) {
+export const GetDeployTargetDocument = new TypedDocumentString(`
+    query GetDeployTarget($owner: String!, $repo: String!, $environmentName: String!, $qualifiedName: String!, $byNumber: Boolean!, $number: Int = 0, $byBranch: Boolean!, $headRefName: String = "") {
   repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
+    environment(name: $environmentName) {
+      id
+      name
+    }
+    ref(qualifiedName: $qualifiedName) {
       id
     }
-  }
-}
-    `) as unknown as TypedDocumentString<GetPullRequestIdQuery, GetPullRequestIdQueryVariables>;
-export const GetOpenPullRequestByBranchDocument = new TypedDocumentString(`
-    query GetOpenPullRequestByBranch($owner: String!, $repo: String!, $headRefName: String!) {
-  repository(owner: $owner, name: $repo) {
-    pullRequests(first: 1, states: [OPEN], headRefName: $headRefName) {
+    pullRequest(number: $number) @include(if: $byNumber) {
+      id
+    }
+    pullRequests(first: 1, states: [OPEN], headRefName: $headRefName) @include(if: $byBranch) {
       nodes {
         id
       }
     }
   }
 }
-    `) as unknown as TypedDocumentString<GetOpenPullRequestByBranchQuery, GetOpenPullRequestByBranchQueryVariables>;
+    `) as unknown as TypedDocumentString<GetDeployTargetQuery, GetDeployTargetQueryVariables>;
 export const CreateGitHubDeploymentDocument = new TypedDocumentString(`
     mutation CreateGitHubDeployment($input: CreateDeploymentInput!) {
   createDeployment(input: $input) {
@@ -321,16 +308,3 @@ export const DeactivateAndDeleteGitHubDeploymentAndCommentDocument = new TypedDo
   }
 }
     `) as unknown as TypedDocumentString<DeactivateAndDeleteGitHubDeploymentAndCommentMutation, DeactivateAndDeleteGitHubDeploymentAndCommentMutationVariables>;
-export const GetEnvironmentAndRefDocument = new TypedDocumentString(`
-    query GetEnvironmentAndRef($owner: String!, $repo: String!, $environmentName: String!, $qualifiedName: String!) {
-  repository(owner: $owner, name: $repo) {
-    environment(name: $environmentName) {
-      id
-      name
-    }
-    ref(qualifiedName: $qualifiedName) {
-      id
-    }
-  }
-}
-    `) as unknown as TypedDocumentString<GetEnvironmentAndRefQuery, GetEnvironmentAndRefQueryVariables>;

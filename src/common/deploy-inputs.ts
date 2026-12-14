@@ -43,7 +43,7 @@ const WorkingDirectory = Schema.Trim.check(
   )
 )
 
-/** GraphQL's `Int`, which `GetPullRequestId` takes the number as. */
+/** GraphQL's `Int`, which `GetDeployTarget` takes the number as. */
 const PULL_REQUEST_NUMBER_MAX = 2_147_483_647
 
 /** A pull request number: a positive whole number that fits a GraphQL `Int`. */

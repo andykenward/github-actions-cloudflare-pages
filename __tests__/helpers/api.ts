@@ -6,9 +6,9 @@ import type {
   RequestParams,
   Variables
 } from '@/common/github/api/client.js'
-import type {GetEnvironmentAndRefQuery} from '@/gql/graphql.js'
+import type {GetDeployTargetQuery} from '@/gql/graphql.js'
 
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
+import {GetDeployTargetDocument} from '@/gql/graphql.js'
 
 /**
  * The header `CloudflareApi`'s middleware sends, from the token
@@ -135,12 +135,15 @@ export const MOCK_API_PATH_PREVIEW_DELETE = `/client/v4/accounts/${MOCK_ACCOUNT_
 export const MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments?per_page=100`
 export const MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments/${MOCK_PREVIEW_DEPLOYMENT_ID}`
 
-/** The ref id GitHub answers `GetEnvironmentAndRef` with in tests. */
+/** The node id of the pull request in the `pull_request` payload fixture. */
+export const MOCK_PULL_REQUEST_NODE_ID = 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3'
+
+/** The ref id GitHub answers `GetDeployTarget` with in tests. */
 export const MOCK_REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
 
 /** What GitHub returns for an environment that doesn't exist. */
 export const MOCK_ENVIRONMENT_MISSING: {
-  data: GetEnvironmentAndRefQuery
+  data: GetDeployTargetQuery
   errors: {type: string; path: string[]; message: string}[]
 } = {
   // GitHub's GraphQL answers a missing environment with `null`.
@@ -166,12 +169,15 @@ export const interceptEnvironmentAndRef = (
 ): void => {
   mockApi.interceptGithub(
     {
-      query: GetEnvironmentAndRefDocument,
+      query: GetDeployTargetDocument,
       variables: {
         owner: 'andykenward',
         repo: 'github-actions-cloudflare-pages',
         environmentName: 'mock-github-environment',
-        qualifiedName: 'mock-github-head-ref'
+        qualifiedName: 'mock-github-head-ref',
+        // A `pull_request` event names its pull request, so none is looked up.
+        byNumber: false,
+        byBranch: false
       }
     },
     environment === undefined
