@@ -109,6 +109,8 @@ Wrangler reads the Worker, its assets and its Preview settings from the config f
 
 Follow [Migrating from Pages to Workers](../delete/README.md#migrating-from-pages-to-workers). Its first step is to upgrade `/delete`: older versions fail on Workers deployments.
 
+Deploying to both while you move? Give Workers its own GitHub Environments (e.g. `preview-workers` and `production-workers`). An environment shows its latest deployment's URL as current, so with shared environments whichever product deployed last hides the other.
+
 ## Troubleshooting
 
 Messages shared with the Pages action (inputs, environments, pull requests, Wrangler) are in its [Troubleshooting](../README.md#troubleshooting).

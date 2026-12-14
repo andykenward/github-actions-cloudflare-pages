@@ -70,7 +70,8 @@ jobs:
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-environment: preview
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          github-environment: 'preview'
+          # Its own environment, so its URL shows as current beside Pages.
+          github-environment: 'preview-workers'
           working-directory: example-workers
           # Branch names such as Dependabot's (`@types/...`) aren't valid
           # Preview names; the pull request number always is.

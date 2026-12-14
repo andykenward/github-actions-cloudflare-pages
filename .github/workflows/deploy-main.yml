@@ -50,9 +50,10 @@ jobs:
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-environment: production
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          github-environment: production
+          # Its own environment, so its URL shows as current beside Pages.
+          github-environment: production-workers
           working-directory: example-workers
-      # keep-latest counts Pages and Workers separately: 2 of each stay.
+      # Each environment keeps its 2 newest deployments.
       - id: 'cloudflare-pages-delete'
         if: ${{ !cancelled() }}
         uses: $/delete
@@ -61,4 +62,12 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # Only required for legacy action deployments.
           github-environment: production
+          keep-latest: 2
+      - id: 'cloudflare-workers-delete'
+        if: ${{ !cancelled() }}
+        uses: $/delete
+        with:
+          cloudflare-api-token: ${{secrets.CLOUDFLARE_API_TOKEN}}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-environment: production-workers
           keep-latest: 2
