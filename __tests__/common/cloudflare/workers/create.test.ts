@@ -256,6 +256,32 @@ describe('createWorkersDeployment', () => {
     }).pipe(Effect.provide(CommonLayer))
   )
 
+  it.effect(
+    'links the git branch in the summary, and names the Preview apart',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(2)
+        mockWrangler(PREVIEW_OUTPUT)
+
+        yield* createWorkersDeployment({
+          ...OPTIONS,
+          environment: 'preview',
+          branch: 'staging-preview'
+        })
+
+        const rows = vi.mocked(summary.addTable).mock.calls[0]?.[0]
+        // The `branch` input names the Preview, not a branch on GitHub.
+        expect(rows).toContainEqual([
+          'Branch:',
+          "<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/mock-github-head-ref'><code>mock-github-head-ref</code></a>"
+        ])
+        expect(rows).toContainEqual([
+          'Preview:',
+          '<code>staging-preview</code>'
+        ])
+      }).pipe(Effect.provide(CommonLayer))
+  )
+
   it.effect('deploys to production with wrangler deploy', () =>
     Effect.gen(function* () {
       expect.assertions(3)

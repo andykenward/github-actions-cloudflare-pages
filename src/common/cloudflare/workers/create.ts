@@ -5,14 +5,14 @@ import * as Effect from 'effect/Effect'
 import * as Order from 'effect/Order'
 import * as Schema from 'effect/Schema'
 
-import type {Deployment} from '@/common/deployment.js'
+import type {Deployment, SummaryRow} from '@/common/deployment.js'
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 
 import {getWorkersLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {cloudflareFacts, reportDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {escapeHtml} from '@/common/html.js'
+import {code, escapeHtml} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
 import {logVerbatim} from '@/common/utils.js'
 
@@ -373,23 +373,24 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
       )
     }
     const {cloudflareApiToken} = yield* CommonInputs
-    const {repo, branch: contextBranch, sha} = yield* GitHubContext
-    const branch = branchOverride ?? contextBranch
+    const {repo, branch, sha} = yield* GitHubContext
     const runOptions = {...options, tag: sha, apiToken: cloudflareApiToken}
 
-    const {deployment, stdout} =
+    const previewName =
       environment === 'preview'
-        ? yield* createWorkersDeploymentPreview(
-            yield* createWorkersDeploymentPreviewName(
-              branchOverride,
-              contextBranch
-            ),
-            runOptions
-          )
-        : yield* createWorkersDeploymentProduction(runOptions)
+        ? yield* createWorkersDeploymentPreviewName(branchOverride, branch)
+        : undefined
+    const {deployment, stdout} =
+      previewName === undefined
+        ? yield* createWorkersDeploymentProduction(runOptions)
+        : yield* createWorkersDeploymentPreview(previewName, runOptions)
     logVerbatim(stdout)
     assert.equal(deployment.environment, environment)
 
+    // The summary links the git branch, so the Preview, which the `branch`
+    // input may name apart from it, gets a row of its own.
+    const previewRows: Array<SummaryRow> =
+      previewName === undefined ? [] : [['Preview:', code(previewName)]]
     yield* reportDeployment(
       {
         deployment,
@@ -398,7 +399,8 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
         branch,
         sha,
         leadingRows: [
-          ['Worker:', escapeHtml(cloudflareFacts(deployment.cloudflare).name)]
+          ['Worker:', escapeHtml(cloudflareFacts(deployment.cloudflare).name)],
+          ...previewRows
         ]
       },
       WorkersDeploymentError.from
