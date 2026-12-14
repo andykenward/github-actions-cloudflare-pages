@@ -6,6 +6,7 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
+import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 import type {Summary} from '@/common/summary.js'
 
 import {batchDelete, PREFIX} from '@/common/batch-delete.js'
@@ -86,6 +87,25 @@ const deletedSummary =
       ])
 
 /**
+ * Which of the `listed` deployments (newest first) this run deletes: all but
+ * the newest `keepLatest`, and of those only the oldest `DELETE_COUNT_MAX`,
+ * so repeated runs converge on `keepLatest`. `remainingCount` is how many
+ * were eligible before that cap.
+ */
+const deploymentsToDelete = (
+  listed: ReadonlyArray<GitHubDeployment>,
+  keepLatest: number
+): {toDelete: ReadonlyArray<GitHubDeployment>; remainingCount: number} => {
+  assert.ok(keepLatest >= 0)
+  // `slice(0)` is the whole list, so `keepLatest: 0` keeps none.
+  const remaining = listed.slice(keepLatest)
+  const toDelete = remaining.slice(-DELETE_COUNT_MAX)
+  assert.ok(remaining.length <= listed.length)
+  assert.ok(toDelete.length <= DELETE_COUNT_MAX)
+  return {toDelete, remainingCount: remaining.length}
+}
+
+/**
  * Every service `run` needs, built from the action inputs and runner env.
  * `GitHubRestApi` takes its inputs from `CommonLayer`, which stays exposed.
  */
@@ -95,7 +115,10 @@ export const DeleteLayer = Layer.mergeAll(
   PayloadV1Inputs.layer
 )
 
-/** See the note on `run` in `src/deploy/main.ts`. */
+/**
+ * List, select, delete, summarise, then fail if any deletion did. See the note
+ * on `run` in `src/deploy/main.ts` on why this is an Effect value.
+ */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment} = yield* DeleteInputs
 
@@ -106,22 +129,18 @@ export const run = Effect.gen(function* () {
   if (deploymentsListed.length > 0 && keepLatest) {
     info(`${PREFIX} Keeping latest ${keepLatest} deployments`)
   }
-  // Listed newest first, so the first `keepLatest` are the ones to keep.
-  const deploymentsRemaining = keepLatest
-    ? deploymentsListed.slice(keepLatest)
-    : deploymentsListed
-  assert.ok(deploymentsRemaining.length <= deploymentsListed.length)
+  const {toDelete, remainingCount} = deploymentsToDelete(
+    deploymentsListed,
+    keepLatest
+  )
 
-  if (deploymentsRemaining.length > DELETE_COUNT_MAX) {
+  if (remainingCount > DELETE_COUNT_MAX) {
     warning(
-      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${deploymentsRemaining.length} deployments; re-run to delete the rest`
+      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${remainingCount} deployments; re-run to delete the rest`
     )
   }
-  // The oldest go first, so repeated runs converge on `keepLatest`.
-  const deploymentsToDelete = deploymentsRemaining.slice(-DELETE_COUNT_MAX)
-  assert.ok(deploymentsToDelete.length <= DELETE_COUNT_MAX)
 
-  if (deploymentsToDelete.length === 0) {
+  if (toDelete.length === 0) {
     info(`${PREFIX} No deployments to delete`)
 
     yield* writeDeleteSummary(summary =>
@@ -134,12 +153,12 @@ export const run = Effect.gen(function* () {
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each
   const rows = yield* Effect.forEach(
-    deploymentsToDelete,
+    toDelete,
     deployment => batchDelete(deployment),
     {concurrency: DELETE_CONCURRENCY}
   )
 
-  assert.equal(rows.length, deploymentsToDelete.length)
+  assert.equal(rows.length, toDelete.length)
   debug(`${PREFIX} Deleted deployments: ${JSON.stringify(rows)}`)
 
   yield* writeDeleteSummary(deletedSummary(rows))

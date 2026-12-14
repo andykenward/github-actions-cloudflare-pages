@@ -146,9 +146,9 @@ const isNoEntry = (cause: unknown): boolean =>
 
 /**
  * The child's environment. The credentials are scoped to the wrangler child
- * process rather than assigned onto the global `process.env`, which left the
- * Cloudflare API token in plaintext in this process for everything downstream
- * to read. `npx` installs wrangler in this same environment, so lifecycle
+ * process, never assigned onto the global `process.env`, where the Cloudflare
+ * API token would sit in plaintext for everything else in this process to
+ * read. `npx` installs wrangler in this same environment, so lifecycle
  * scripts are off: a compromised dependency's `postinstall` would otherwise
  * run with the token.
  */

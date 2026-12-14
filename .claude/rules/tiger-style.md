@@ -32,7 +32,7 @@ paths:
 ## Assertions
 
 - `import assert from 'node:assert/strict'`; call `assert.ok`, `assert.equal`, `assert.match`, `assert.doesNotMatch`, `assert.fail`. Never bare `assert(x)` (`unicorn/consistent-assert`). One property per call: `assert.ok(a); assert.ok(b)`, not `assert.ok(a && b)`.
-- Assert the arguments at the top of a function and the result just before `return`; at least two per function you touch. Assert both what must hold and what must not (`assert.doesNotMatch(escaped, /[<>"']/)`). Pair them: the same property checked from two code paths (the entry points skip `reportFailure` for an interrupt-only cause; `reportFailure` asserts it never sees one).
+- Assert the arguments at the top of a function and the result just before `return`; at least two per function you touch. Assert both what must hold and what must not (`assert.doesNotMatch(escaped, /[<>"']/)`). Pair them: the same property checked from two code paths (`runAction` skips `reportFailure` for an interrupt-only cause; `reportFailure` asserts it never sees one).
 - Inside `Effect.gen` / `Effect.fn` a failed assertion throws, which Effect records as a defect: `reportFailure` prints its message with `setFailed` and the stack with `debug` (`__tests__/common/errors.test.ts`). Never `Effect.catch` one — `catch`/`catchTag` see only typed failures, so an assertion can't be swallowed by row-level recovery either. Use `Effect.die` only in a pipe callback where a `throw` is awkward.
 - Schemas are the assertions on **external** data (inputs, payloads, API bodies) and produce typed failures; `assert` is for invariants the code itself guarantees. Runner environment variables are external too: `src/common/github/context.ts` checks them with `raise()` and a message naming the variable (`GITHUB_SHA` must be 40 hex), then asserts the built context as the pair. Don't assert a format the fixtures fake without upgrading the fixture first.
 - `bin/` scripts use `node:assert` directly; they run under plain `node` (see `tooling.md`).
@@ -62,6 +62,11 @@ paths:
 ## Comments
 
 - Say why, not what; the code says what. Full sentences: capital letter, full stop.
+- Before writing a comment, ask what a reader couldn't get from the code beside it. Keep: a choice the code doesn't show (why this API, this order, this default), an external fact (what GitHub or Cloudflare really sends), what a failure means to the caller, the reason for a bound or a tolerated error. Don't write: a comment that restates a name or a signature (`/** The variables of a GraphQL operation. */` on `Variables`), or a second description of something documented a few lines away.
+- No module header that says what the file is or which action uses it — the Module index in `docs/architecture.md` holds that once, and a copy per file is 40 comments to keep in step. A header is for something true of the whole file and stated nowhere else (`src/common/html.ts`: every cell is attacker-influenced HTML).
+- State the invariant, not the history: "a non-2xx has to be checked, because …", not "this was previously unchecked". What the code used to do belongs in the commit message.
+- Document an export when its contract isn't in its type: what it fails with, what `undefined` means, what it does not do. Skip the doc when the name and type already say it.
+- A comment is a claim about the code: when you change the code, re-read the comments in and around the change and fix or delete any that no longer hold (`reportFailure`'s note named the entry points until `runAction` took over the check).
 - No `TODO` / `FIXME` / `HACK` (`no-warning-comments`) — open an issue and link it, or do it now.
 - Explain the choice of every bound and every tolerated error next to it.
 

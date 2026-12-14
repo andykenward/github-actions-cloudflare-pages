@@ -131,7 +131,10 @@ const createCloudflareDeploymentSummary =
       ])
   }
 
-/** What the comment and the GitHub Deployment record of a Pages deployment. */
+/**
+ * What the comment and the GitHub Deployment record of a Pages deployment:
+ * the product-neutral `Deployment` that `runDeploy` works with.
+ */
 export const pagesDeployment = (
   deployment: PagesDeployment,
   accountId: string
@@ -155,6 +158,13 @@ export const pagesDeployment = (
   }
 }
 
+/**
+ * Deploys `directory` to the Pages project and waits for Cloudflare to
+ * finish building it. Succeeds with the deployment and wrangler's stdout;
+ * fails with `CreateDeploymentError` when the build ended `failure`,
+ * `canceled` or `skipped`, after the outputs and summary are written.
+ * `branch` overrides the context branch for Cloudflare's `--branch` only.
+ */
 export const createCloudflareDeployment = Effect.fn(
   'createCloudflareDeployment'
 )(function* ({

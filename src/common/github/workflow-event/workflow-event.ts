@@ -16,9 +16,9 @@ const decodeEvent = Schema.decodeUnknownResult(WorkflowEvent)
 
 /**
  * Loads the file from the runner that contains the full event webhook payload.
- * Only the JSON parse is guarded here, so a truncated or malformed file
- * reports itself rather than surfacing as an opaque `SyntaxError`; the shape
- * is checked by `getWorkflowEvent`.
+ * An unset path, a missing file and a truncated or malformed one each throw
+ * naming the problem, rather than surfacing as an opaque `TypeError` or
+ * `SyntaxError`; the shape is checked by `getWorkflowEvent`.
  */
 const readEventPayloadFile = (): {path: string; payload: unknown} => {
   const path = process.env.GITHUB_EVENT_PATH
