@@ -6,7 +6,7 @@ import {PayloadV1Inputs} from '@/common/inputs.js'
 
 import type {PayloadGithubDeploymentV2} from './types.js'
 
-import {isWorkersCloudflare, PayloadV1, PayloadV2} from './types.js'
+import {PayloadV1, PayloadV2} from './types.js'
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class PayloadError extends Schema.TaggedError<
@@ -75,14 +75,28 @@ export const CloudflareProduct = Schema.Literals(['pages', 'workers'])
 export type CloudflareProduct = typeof CloudflareProduct.Type
 
 /**
- * Which product the payload's deployment is on, without reading any input.
- * Anything that isn't a Workers payload counts as Pages, which is all there
- * was before Workers support: so an undecodable payload is counted, and
- * reported, as it always was.
+ * Just enough of a Workers payload to tell it apart, even when the rest of it
+ * is invalid: a `workerName`, which no Pages payload has.
  */
-export const payloadProduct = (payload: unknown): CloudflareProduct => {
-  const decoded = decodeV2(payload)
-  return Option.isSome(decoded) && isWorkersCloudflare(decoded.value.cloudflare)
-    ? 'workers'
-    : 'pages'
-}
+const WorkersMarker = Schema.Struct({
+  cloudflare: Schema.Struct({
+    workerName: Schema.String,
+    id: Schema.optional(Schema.String)
+  })
+})
+const decodeWorkersMarker = Schema.decodeUnknownOption(
+  Schema.Union([WorkersMarker, Schema.fromJsonString(WorkersMarker)])
+)
+
+/**
+ * Which product the payload's deployment is on, without reading any input.
+ * A payload naming a Worker is Workers, valid or not, so it is filtered and
+ * counted with its product and fails on its own row. Anything else counts as
+ * Pages, which is all there was before Workers support.
+ */
+export const payloadProduct = (payload: unknown): CloudflareProduct =>
+  Option.isSome(decodeWorkersMarker(payload)) ? 'workers' : 'pages'
+
+/** The Cloudflare id a Workers payload records, if it is one and has one. */
+export const workersDeploymentId = (payload: unknown): string | undefined =>
+  Option.getOrUndefined(decodeWorkersMarker(payload))?.cloudflare.id

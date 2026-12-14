@@ -23,8 +23,10 @@ import {
 import RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE from '@/responses/api.cloudflare.com/pages/deployments/deployments-delete.response.json' with {type: 'json'}
 import RESPONSE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/projects/project-not-found.response.json' with {type: 'json'}
 import RESPONSE_CLOUDFLARE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
+import RESPONSE_WORKERS_ACTIVE from '@/responses/api.cloudflare.com/workers/previews/deployment-active.response.json' with {type: 'json'}
 import RESPONSE_WORKERS_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
 import {
+  MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_PREVIEW_DEPLOYMENT_URL,
   MOCK_WORKER_URL
 } from '@/tests/helpers/api.js'
@@ -35,6 +37,7 @@ import {
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENTS_DELETE,
   MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+  MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
   MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME,
   MOCK_WORKER_LOG_URL,
@@ -42,6 +45,9 @@ import {
 } from '../helpers/api.js'
 
 vi.mock(import('@actions/core'))
+
+/** The Workers deployments the run deletes: the fixture's preview. */
+const DELETING: ReadonlySet<string> = new Set([MOCK_PREVIEW_DEPLOYMENT_ID])
 
 const TestLayer = Layer.mergeAll(CommonLayer, PayloadV1Inputs.layer)
 
@@ -170,7 +176,7 @@ describe('batchDelete', () => {
 
       interceptDeletes()
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: true
       })
@@ -190,17 +196,20 @@ describe('batchDelete', () => {
       interceptDeletes({withComment: false})
 
       expect(
-        yield* batchDelete({
-          ...DEPLOYMENT,
-          payload: {
-            cloudflare: {
-              id: MOCK_DEPLOYMENT_ID,
-              projectName: MOCK_PROJECT_NAME,
-              accountId: MOCK_ACCOUNT_ID
-            },
-            url: ENVIRONMENT_URL
-          }
-        })
+        yield* batchDelete(
+          {
+            ...DEPLOYMENT,
+            payload: {
+              cloudflare: {
+                id: MOCK_DEPLOYMENT_ID,
+                projectName: MOCK_PROJECT_NAME,
+                accountId: MOCK_ACCOUNT_ID
+              },
+              url: ENVIRONMENT_URL
+            }
+          },
+          DELETING
+        )
       ).toStrictEqual({...ROW, commentId: undefined, success: true})
     }).pipe(Effect.provide(TestLayer))
   )
@@ -215,7 +224,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Updating GitHub deployment status failed'
@@ -233,7 +242,7 @@ describe('batchDelete', () => {
       const errors = [errorAt('deleteIssueComment')]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: true,
         warning: `Deleting the GitHub deployment or its comment failed: ${JSON.stringify(errors)}`
@@ -254,7 +263,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Deleting GitHub deployment failed'
@@ -285,7 +294,7 @@ describe('batchDelete', () => {
       ]
       interceptDeletes({errors, withData: false})
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+      expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
         ...ROW,
         success: false,
         error: 'Deleting GitHub deployment failed'
@@ -308,7 +317,7 @@ describe('batchDelete', () => {
           'DELETE'
         )
 
-        expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+        expect(yield* batchDelete(DEPLOYMENT, DELETING)).toStrictEqual({
           ...ROW,
           success: false,
           error: 'Deleting Cloudflare deployment failed'
@@ -325,7 +334,7 @@ describe('batchDelete', () => {
       expect.assertions(2)
 
       expect(
-        yield* batchDelete({...DEPLOYMENT, payload: 'not json'})
+        yield* batchDelete({...DEPLOYMENT, payload: 'not json'}, DELETING)
       ).toStrictEqual({
         success: false,
         error: 'Payload is not valid',
@@ -359,7 +368,9 @@ describe('batchDelete', () => {
           commentId: 'IC_kwDOJn0nrM5WorkersComment'
         })
 
-        expect(yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT)).toStrictEqual({
+        expect(
+          yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
+        ).toStrictEqual({
           deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
           environment: 'preview',
           environmentUrl: url,
@@ -367,6 +378,40 @@ describe('batchDelete', () => {
           success: true
         })
       }).pipe(Effect.provide(TestLayer))
+    )
+
+    it.effect(
+      'keeps the GitHub record when its Preview holds other deployments',
+      () =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          mockApi.interceptCloudflare(
+            MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+            RESPONSE_WORKERS_ACTIVE,
+            409,
+            'DELETE'
+          )
+          // The Preview holds a deployment this run doesn't delete. No GitHub
+          // interceptor: deleting the record would fail the test.
+          mockApi.interceptCloudflare(
+            MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
+            {success: true, errors: [], messages: [], result: [{id: 'other'}]},
+            200
+          )
+
+          expect(
+            yield* batchDelete(WORKERS_PREVIEW_DEPLOYMENT, DELETING)
+          ).toStrictEqual({
+            deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
+            environment: 'preview',
+            environmentUrl: MOCK_PREVIEW_DEPLOYMENT_URL,
+            commentId: 'IC_kwDOJn0nrM5WorkersComment',
+            success: true,
+            warning:
+              'Kept: its Preview holds deployments this run does not delete'
+          })
+        }).pipe(Effect.provide(TestLayer))
     )
 
     it.effect('deletes only the GitHub record of a production deploy', () =>
@@ -382,15 +427,15 @@ describe('batchDelete', () => {
           environmentUrl: url
         })
 
-        expect(yield* batchDelete(WORKERS_PRODUCTION_DEPLOYMENT)).toStrictEqual(
-          {
-            deploymentId: WORKERS_PRODUCTION_DEPLOYMENT.node_id,
-            environment: 'production',
-            environmentUrl: url,
-            commentId: undefined,
-            success: true
-          }
-        )
+        expect(
+          yield* batchDelete(WORKERS_PRODUCTION_DEPLOYMENT, DELETING)
+        ).toStrictEqual({
+          deploymentId: WORKERS_PRODUCTION_DEPLOYMENT.node_id,
+          environment: 'production',
+          environmentUrl: url,
+          commentId: undefined,
+          success: true
+        })
       }).pipe(Effect.provide(TestLayer))
     )
   })
@@ -404,7 +449,7 @@ describe('batchDelete', () => {
           cloudflare: {response: RESPONSE_PROJECT_NOT_FOUND, status: 404}
         })
 
-        expect((yield* batchDelete(DEPLOYMENT)).success).toBe(true)
+        expect((yield* batchDelete(DEPLOYMENT, DELETING)).success).toBe(true)
       }).pipe(Effect.provide(TestLayer))
     )
 
@@ -420,14 +465,17 @@ describe('batchDelete', () => {
         )
 
         expect(
-          yield* batchDelete({
-            ...DEPLOYMENT,
-            payload: {
-              url: ENVIRONMENT_URL,
-              commentId: 'IC_kwDOJn0nrM55B77z',
-              cloudflareId: MOCK_DEPLOYMENT_ID
-            }
-          })
+          yield* batchDelete(
+            {
+              ...DEPLOYMENT,
+              payload: {
+                url: ENVIRONMENT_URL,
+                commentId: 'IC_kwDOJn0nrM55B77z',
+                cloudflareId: MOCK_DEPLOYMENT_ID
+              }
+            },
+            DELETING
+          )
         ).toMatchObject({
           success: false,
           error: 'Deleting Cloudflare deployment failed'

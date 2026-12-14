@@ -70,6 +70,13 @@ const OPERATIONS: Array<{pattern: RegExp; methods: string[]}> = [
       /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}$/u,
     methods: ['delete']
   },
+  // List a Workers Preview's deployments: the delete action checks a
+  // Preview holds only deployments it deletes before deleting the Preview
+  {
+    pattern:
+      /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}\/deployments$/u,
+    methods: ['get']
+  },
   // Delete one Workers Preview deployment
   {
     pattern:

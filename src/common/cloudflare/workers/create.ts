@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import {warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -72,10 +73,19 @@ class WorkersDeploymentError extends Schema.TaggedError<
 export const isPreviewName = (name: string): boolean =>
   name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
 
+/** The path of a route with no scheme: what follows its host, or `''`. */
+const routePath = (route: string): string => {
+  const host = route.replace(/^https?:\/\//u, '')
+  const slash = host.indexOf('/')
+  return slash === -1 ? '' : host.slice(slash).replace(/\/$/u, '')
+}
+
 /**
- * A `wrangler deploy` target as a URL, or `undefined` when it names no single
- * page: `example.com (custom domain)` and `example.com/*` give
- * `https://example.com`, a wildcard host gives nothing.
+ * A `wrangler deploy` target as a URL, or `undefined` when it names no page
+ * the Worker serves at its root: `example.com (custom domain)` and
+ * `example.com/*` give `https://example.com`; a wildcard host, a path route
+ * such as `example.com/api/*` (a prefix, not a page) and non-route targets
+ * give nothing.
  */
 export const targetUrl = (target: string): string | undefined => {
   const route = target
@@ -83,7 +93,7 @@ export const targetUrl = (target: string): string | undefined => {
     .replace(/\/\*$/u, '')
     .trim()
   // Wildcards, and non-route targets such as `schedule: @daily`, aren't pages.
-  if (route === '' || /[\s*@]/u.test(route)) {
+  if (route === '' || /[\s*@]/u.test(route) || routePath(route) !== '') {
     return undefined
   }
   const candidate = /^https?:\/\//u.test(route) ? route : `https://${route}`
@@ -117,19 +127,30 @@ export const workersDeployment = ({
   }
 }
 
-/** The Preview deployment's record, from wrangler's `preview` entry. */
+/**
+ * The Preview deployment's record, from wrangler's `preview` entry. With
+ * preview URLs turned off it has none, and the Worker's dashboard page stands
+ * in: the deployment is live either way, and recorded so the delete action
+ * can find it.
+ */
 const previewDeployment = (
   entry: PreviewEntry,
   accountId: string
-): Deployment | undefined => {
+): Deployment => {
+  const dashboard = getWorkersLogEndpoint({
+    accountId,
+    workerName: entry.worker_name
+  })
   const url = entry.deployment_urls?.[0]
   const alias = entry.preview_urls?.[0]
   if (url === undefined || alias === undefined) {
-    return undefined
+    warning(
+      `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
+    )
   }
   return workersDeployment({
-    url,
-    alias,
+    url: url ?? dashboard,
+    alias: alias ?? url ?? dashboard,
     cloudflare: {
       id: entry.deployment_id,
       accountId,
@@ -175,8 +196,9 @@ const versionParts = (version: string): ReadonlyArray<number> =>
   version.split(/[.-]/u, VERSION_PARTS).map(Number)
 
 /**
- * Whether `version` (an exact `MAJOR.MINOR.PATCH`, the input's only form) is
- * at least `WORKERS_WRANGLER_VERSION_MIN`. A pre-release counts as its release.
+ * Whether `version` (an exact `MAJOR.MINOR.PATCH`, with an optional
+ * pre-release suffix) is at least `WORKERS_WRANGLER_VERSION_MIN`. A
+ * pre-release comes before its release, so one of the minimum is too old.
  */
 export const isWorkersWranglerVersion = (version: string): boolean => {
   const have = versionParts(version)
@@ -187,7 +209,10 @@ export const isWorkersWranglerVersion = (version: string): boolean => {
     `Not a version: ${version}`
   )
   const index = have.findIndex((part, at) => part !== need[at])
-  return index === -1 || (have[index] ?? 0) > (need[index] ?? 0)
+  if (index === -1) {
+    return !version.includes('-')
+  }
+  return (have[index] ?? 0) > (need[index] ?? 0)
 }
 
 /** Runs `wrangler preview` for `previewName` and checks what it reported. */
@@ -210,13 +235,7 @@ const createWorkersDeploymentPreview = Effect.fn(
   if (entry === undefined) {
     return yield* WorkersDeploymentError.noEntry('preview')
   }
-  const deployment = previewDeployment(entry, options.accountId)
-  if (deployment === undefined) {
-    return yield* new WorkersDeploymentError({
-      message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
-    })
-  }
-  return {deployment, stdout}
+  return {deployment: previewDeployment(entry, options.accountId), stdout}
 })
 
 /** Runs `wrangler deploy` and checks what it reported. */

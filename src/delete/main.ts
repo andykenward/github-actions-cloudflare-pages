@@ -14,7 +14,10 @@ import {batchDelete, PREFIX} from '@/common/batch-delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
-import {payloadProduct} from '@/common/github/deployment/payload.js'
+import {
+  payloadProduct,
+  workersDeploymentId
+} from '@/common/github/deployment/payload.js'
 import {code, escapeHtml, headerRow, link} from '@/common/html.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -124,6 +127,17 @@ const runSelect = (
   return selected
 }
 
+/**
+ * The Cloudflare ids of the Workers deployments in `deployments`. A Workers
+ * Preview is only deleted when every deployment it holds is among them.
+ */
+const workersDeploymentIds = (
+  deployments: ReadonlyArray<GitHubDeployment>
+): ReadonlySet<string> =>
+  new Set(
+    deployments.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
+  )
+
 /** See the note on `run` in `src/deploy/main.ts`. */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
@@ -134,7 +148,9 @@ export const run = Effect.gen(function* () {
 
   if (deploymentsListed.length > 0 && keepLatest) {
     info(
-      `${PREFIX} Keeping the latest ${keepLatest} deployments of each Cloudflare product`
+      cloudflareProduct === undefined
+        ? `${PREFIX} Keeping the latest ${keepLatest} deployments of each Cloudflare product`
+        : `${PREFIX} Keeping the latest ${keepLatest} ${cloudflareProduct} deployments`
     )
   }
   // Listed newest first, so the first `keepLatest` of each are kept.
@@ -162,12 +178,13 @@ export const run = Effect.gen(function* () {
     return
   }
 
+  const workersDeleting = workersDeploymentIds(deploymentsToDelete)
   // `unicorn/no-array-for-each` matches on the name; this is Effect's
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each
   const rows = yield* Effect.forEach(
     deploymentsToDelete,
-    deployment => batchDelete(deployment),
+    deployment => batchDelete(deployment, workersDeleting),
     {concurrency: DELETE_CONCURRENCY}
   )
 

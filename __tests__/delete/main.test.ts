@@ -14,6 +14,7 @@ import {
   WORKERS_PREVIEW_DEPLOYMENT
 } from '@/fixtures/github-deployment.js'
 import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {MOCK_PREVIEW_DEPLOYMENT_ID} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -208,7 +209,7 @@ describe('delete', () => {
       stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
 
       return Effect.gen(function* () {
-        expect.assertions(1)
+        expect.assertions(2)
 
         vi.mocked(batchDelete).mockReturnValue(
           Effect.succeed({...ROW, success: true})
@@ -218,6 +219,10 @@ describe('delete', () => {
 
         // The live Pages deployment stays, however many Workers ones follow.
         expect(deletedIds()).toStrictEqual(['W_2', 'W_1', 'P_1'])
+        // Each row knows which Workers deployments the run deletes.
+        expect(vi.mocked(batchDelete).mock.calls[0]?.[1]).toStrictEqual(
+          new Set([MOCK_PREVIEW_DEPLOYMENT_ID])
+        )
       }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
     })
 
@@ -237,6 +242,25 @@ describe('delete', () => {
         yield* run
 
         expect(deletedIds()).toStrictEqual(deleted)
+      }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
+    })
+
+    it.effect('names the product it keeps the latest of', () => {
+      stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+      stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, 'pages')
+
+      return Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        expect(info).toHaveBeenCalledWith(
+          'delete - Keeping the latest 1 pages deployments'
+        )
       }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
     })
 

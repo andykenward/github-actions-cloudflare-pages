@@ -77,6 +77,139 @@ export type Workers_messages = ReadonlyArray<
     }
   } & {readonly [x: string]: Schema.Json}
 >
+export type Workers_assets = {
+  readonly config?: {
+    readonly base_path?: string | null
+    readonly html_handling?:
+      | 'auto-trailing-slash'
+      | 'force-trailing-slash'
+      | 'drop-trailing-slash'
+      | 'none'
+    readonly not_found_handling?:
+      | 'none'
+      | '404-page'
+      | 'single-page-application'
+    readonly run_worker_first?: ReadonlyArray<string> | boolean
+  } & {readonly [x: string]: Schema.Json}
+  readonly jwt?: string
+} & {readonly [x: string]: Schema.Json}
+export type Workers_binding_name = string
+export type Workers_namespace_identifier = string
+export type Workers_cache_options = {
+  readonly cross_version_cache?: boolean
+  readonly enabled: boolean
+}
+export type Workers_compatibility_date = string
+export type Workers_compatibility_flag = string
+export type Workers_container_item = {readonly class_name: string} & {
+  readonly [x: string]: Schema.Json
+}
+export type Workers_env_binding_item = {readonly type: string} & {
+  readonly [x: string]: Schema.Json
+}
+export type Workers_entrypoint_cache_options = {readonly enabled: boolean}
+export type Workers_export_storage = 'sqlite' | 'legacy-kv'
+export type Workers_durable_object_deleted_export = {
+  readonly state: 'deleted'
+  readonly type: 'durable-object'
+}
+export type Workers_durable_object_renamed_export = {
+  readonly renamed_to: string
+  readonly state: 'renamed'
+  readonly type: 'durable-object'
+}
+export type Workers_durable_object_transferred_export = {
+  readonly state: 'transferred'
+  readonly transferred_to: string
+  readonly type: 'durable-object'
+}
+export type Workers_single_step_migrations = {
+  readonly new_tag?: string
+  readonly old_tag?: string
+  readonly deleted_classes?: ReadonlyArray<string>
+  readonly new_classes?: ReadonlyArray<string>
+  readonly new_sqlite_classes?: ReadonlyArray<string>
+  readonly renamed_classes?: ReadonlyArray<
+    {readonly from?: string; readonly to?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  >
+  readonly transferred_classes?: ReadonlyArray<
+    {
+      readonly from?: string
+      readonly from_script?: string
+      readonly to?: string
+    } & {readonly [x: string]: Schema.Json}
+  >
+} & {readonly [x: string]: Schema.Json}
+export type Workers_migration_step = {
+  readonly deleted_classes?: ReadonlyArray<string>
+  readonly new_classes?: ReadonlyArray<string>
+  readonly new_sqlite_classes?: ReadonlyArray<string>
+  readonly renamed_classes?: ReadonlyArray<
+    {readonly from?: string; readonly to?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  >
+  readonly transferred_classes?: ReadonlyArray<
+    {
+      readonly from?: string
+      readonly from_script?: string
+      readonly to?: string
+    } & {readonly [x: string]: Schema.Json}
+  >
+} & {readonly [x: string]: Schema.Json}
+export type Workers_placement_target =
+  | {readonly region: string}
+  | {readonly hostname: string}
+  | {readonly host: string}
+export type Workers_exports_reconciliation_scenario =
+  | 'code_class_not_in_exports'
+  | 'provisioned_class_missing_from_config'
+  | 'config_export_not_in_code'
+  | 'config_references_nonexistent_class'
+  | 'orphaned_provisioned_namespace'
+  | 'storage_type_mismatch'
+  | 'free_tier_requires_sqlite'
+  | 'invalid_export'
+  | 'tombstone_delete_class_still_in_code'
+  | 'tombstone_delete_blocked_by_external_bindings'
+  | 'tombstone_renamed_to_occupied'
+  | 'transferred_pending_not_found'
+  | 'transferred_target_missing'
+  | 'transferred_target_mismatch'
+  | 'phase_one_transfer_source_missing'
+  | 'phase_one_transfer_source_namespace_missing'
+  | 'phase_one_transfer_target_class_provisioned'
+  | 'phase_one_transfer_after_commit_mismatch'
+  | 'phase_one_transfer_duplicate'
+  | 'phase_one_transfer_target_in_dispatch_namespace'
+  | 'phase_one_transfer_source_in_dispatch_namespace'
+  | 'transferred_source_in_dispatch_namespace'
+  | 'transferred_target_in_dispatch_namespace'
+  | 'container_undeclared_reference'
+  | 'container_class_not_durable_object'
+  | 'container_wiring_inconsistent'
+  | 'container_multiple_durable_objects'
+  | 'transfer_container_parity_mismatch'
+  | 'transfer_container_parity_mismatch_on_commit'
+  | 'tombstone_class_still_in_code'
+  | 'stale_tombstone'
+  | 'transfer_receive_already_applied'
+  | 'transfer_receive_cleanup_complete'
+export type Workers_exports_reconciliation_rename = {
+  readonly from: string
+  readonly to: string
+} & {readonly [x: string]: Schema.Json}
+export type Workers_exports_reconciliation_transfer_pending = {
+  readonly class: string
+  readonly from: string
+} & {readonly [x: string]: Schema.Json}
+export type Workers_exports_reconciliation_transfer = {
+  readonly class: string
+  readonly phase: 'committed'
+  readonly to: string
+} & {readonly [x: string]: Schema.Json}
 export type Pages_api_response_common_failure = {
   readonly errors: ReadonlyArray<
     {
@@ -119,6 +252,286 @@ export type Workers_api_response_common_failure = {
   readonly result: null
   readonly success: false
 } & {readonly [x: string]: Schema.Json}
+export type Workers_binding_item =
+  | ({readonly name: Workers_binding_name; readonly type: 'ai'} & {
+      readonly [x: string]: Schema.Json
+    })
+  | ({
+      readonly instance_name: string
+      readonly name: Workers_binding_name
+      readonly namespace?: string
+      readonly type: 'ai_search'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace: string
+      readonly type: 'ai_search_namespace'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace: string
+      readonly type: 'messaging'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly dataset: string
+      readonly name: Workers_binding_name
+      readonly type: 'analytics_engine'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace: string
+      readonly type: 'artifacts'
+    } & {readonly [x: string]: Schema.Json})
+  | ({readonly name: Workers_binding_name; readonly type: 'assets'} & {
+      readonly [x: string]: Schema.Json
+    })
+  | ({readonly name: Workers_binding_name; readonly type: 'browser'} & {
+      readonly [x: string]: Schema.Json
+    })
+  | ({
+      readonly database_id: string
+      readonly id?: string
+      readonly name: Workers_binding_name
+      readonly type: 'd1'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly part: string
+      readonly type: 'data_blob'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace: string
+      readonly outbound?: {
+        readonly params?: ReadonlyArray<
+          {readonly name: string} & {readonly [x: string]: Schema.Json}
+        >
+        readonly worker?: {
+          readonly entrypoint?: string
+          readonly environment?: string
+          readonly service?: string
+        } & {readonly [x: string]: Schema.Json}
+      } & {readonly [x: string]: Schema.Json}
+      readonly type: 'dispatch_namespace'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly class_name?: string
+      readonly dispatch_namespace?: string
+      readonly environment?: string
+      readonly name: Workers_binding_name
+      readonly namespace_id?: string
+      readonly script_name?: string
+      readonly type: 'durable_object_namespace'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly id: string
+      readonly name: Workers_binding_name
+      readonly type: 'hyperdrive'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: string
+      readonly old_name?: string
+      readonly type: 'inherit'
+      readonly version_id?: string
+    } & {readonly [x: string]: Schema.Json})
+  | ({readonly name: Workers_binding_name; readonly type: 'images'} & {
+      readonly [x: string]: Schema.Json
+    })
+  | ({
+      readonly json: {readonly [x: string]: Schema.Json}
+      readonly name: Workers_binding_name
+      readonly type: 'json'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace_id: Workers_namespace_identifier
+      readonly type: 'kv_namespace'
+    } & {readonly [x: string]: Schema.Json})
+  | ({readonly name: Workers_binding_name; readonly type: 'media'} & {
+      readonly [x: string]: Schema.Json
+    })
+  | ({
+      readonly certificate_id: string
+      readonly name: Workers_binding_name
+      readonly type: 'mtls_certificate'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly text: string
+      readonly type: 'plain_text'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly pipeline: string
+      readonly type: 'pipelines'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly stream: string
+      readonly type: 'k2'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly queue_name: string
+      readonly type: 'queue'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly namespace_id: string
+      readonly simple: {
+        readonly limit: number
+        readonly mitigation_timeout?: number
+        readonly period: number
+      } & {readonly [x: string]: Schema.Json}
+      readonly type: 'ratelimit'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly bucket_name: string
+      readonly jurisdiction?: 'eu' | 'fedramp' | 'fedramp-high' | 'us'
+      readonly name: Workers_binding_name
+      readonly type: 'r2_bucket'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly text: string
+      readonly type: 'secret_text'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly allowed_destination_addresses?: ReadonlyArray<string>
+      readonly allowed_sender_addresses?: ReadonlyArray<string>
+      readonly destination_address?: string
+      readonly name: Workers_binding_name
+      readonly type: 'send_email'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly entrypoint?: string
+      readonly environment?: string
+      readonly name: Workers_binding_name
+      readonly service: string
+      readonly type: 'service'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly part: string
+      readonly type: 'text_blob'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly index_name: string
+      readonly name: Workers_binding_name
+      readonly type: 'vectorize'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly type: 'version_metadata'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly secret_name: string
+      readonly store_id: string
+      readonly type: 'secrets_store_secret'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly app_id: string
+      readonly name: Workers_binding_name
+      readonly type: 'flagship'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly algorithm: {readonly [x: string]: Schema.Json}
+      readonly format: 'raw' | 'pkcs8' | 'spki' | 'jwk'
+      readonly key_base64?: string
+      readonly key_jwk?: {readonly [x: string]: Schema.Json}
+      readonly name: Workers_binding_name
+      readonly type: 'secret_key'
+      readonly usages: ReadonlyArray<
+        | 'encrypt'
+        | 'decrypt'
+        | 'sign'
+        | 'verify'
+        | 'deriveKey'
+        | 'deriveBits'
+        | 'wrapKey'
+        | 'unwrapKey'
+      >
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly class_name?: string
+      readonly name: Workers_binding_name
+      readonly script_name?: string
+      readonly type: 'workflow'
+      readonly workflow_name: string
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly part: string
+      readonly type: 'wasm_module'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly name: Workers_binding_name
+      readonly service_id: string
+      readonly type: 'vpc_service'
+    } & {readonly [x: string]: Schema.Json})
+  | ({
+      readonly identity?: 'runtime-email-alpha'
+      readonly name: Workers_binding_name
+      readonly network_id?: string
+      readonly tunnel_id?: string
+      readonly type: 'vpc_network'
+    } & {readonly [x: string]: Schema.Json})
+  | ({readonly name: Workers_binding_name; readonly type: 'worker_loader'} & {
+      readonly [x: string]: Schema.Json
+    })
+export type Workers_compatibility_flags =
+  ReadonlyArray<Workers_compatibility_flag>
+export type Workers_containers = ReadonlyArray<Workers_container_item>
+export type Workers_env = {readonly [x: string]: Workers_env_binding_item}
+export type Workers_worker_export = {
+  readonly cache?: Workers_entrypoint_cache_options
+  readonly state?: 'created'
+  readonly type: 'worker'
+}
+export type Workers_durable_object_export = {
+  readonly container?: string
+  readonly state?: 'created'
+  readonly storage: Workers_export_storage
+  readonly type: 'durable-object'
+}
+export type Workers_durable_object_expecting_transfer_export = {
+  readonly container?: string
+  readonly state: 'expecting-transfer'
+  readonly storage: Workers_export_storage
+  readonly transfer_from: string
+  readonly type: 'durable-object'
+}
+export type Workers_multiple_step_migrations = {
+  readonly new_tag?: string
+  readonly old_tag?: string
+  readonly steps?: ReadonlyArray<Workers_migration_step>
+} & {readonly [x: string]: Schema.Json}
+export type Workers_placement_info_no_status =
+  | {readonly mode: 'smart'}
+  | {readonly region: string}
+  | {readonly hostname: string}
+  | {readonly host: string}
+  | {readonly mode: 'targeted'; readonly region: string}
+  | {readonly hostname: string; readonly mode: 'targeted'}
+  | {readonly host: string; readonly mode: 'targeted'}
+  | {
+      readonly mode: 'targeted'
+      readonly target: ReadonlyArray<Workers_placement_target>
+    }
+export type Workers_exports_reconciliation_info = {
+  readonly class: string
+  readonly message: string
+  readonly namespace_id?: string
+  readonly referencing_scripts?: ReadonlyArray<string>
+  readonly scenario: Workers_exports_reconciliation_scenario
+} & {readonly [x: string]: Schema.Json}
+export type Workers_exports_reconciliation_warning = {
+  readonly class: string
+  readonly message: string
+  readonly namespace_id?: string
+  readonly scenario: Workers_exports_reconciliation_scenario
+} & {readonly [x: string]: Schema.Json}
 export type Pages_deployment = {
   readonly aliases: ReadonlyArray<string> | null
   readonly build_config: Pages_build_config
@@ -153,6 +566,77 @@ export type Pages_deployment = {
   readonly stages: ReadonlyArray<Pages_stage>
   readonly url: string
   readonly uses_functions?: boolean | null
+} & {readonly [x: string]: Schema.Json}
+export type Workers_bindings = ReadonlyArray<Workers_binding_item>
+export type Workers_durable_object_export_variants =
+  | Workers_durable_object_export
+  | Workers_durable_object_deleted_export
+  | Workers_durable_object_renamed_export
+  | Workers_durable_object_transferred_export
+  | Workers_durable_object_expecting_transfer_export
+export type Workers_exports_reconciliation_result = {
+  readonly created: ReadonlyArray<string>
+  readonly deleted: ReadonlyArray<string>
+  readonly info: ReadonlyArray<Workers_exports_reconciliation_info>
+  readonly removable_entries: ReadonlyArray<string>
+  readonly renamed: ReadonlyArray<Workers_exports_reconciliation_rename>
+  readonly transfer_pending: ReadonlyArray<Workers_exports_reconciliation_transfer_pending>
+  readonly transferred: ReadonlyArray<Workers_exports_reconciliation_transfer>
+  readonly updated: ReadonlyArray<string>
+  readonly warnings: ReadonlyArray<Workers_exports_reconciliation_warning>
+} & {readonly [x: string]: Schema.Json}
+export type Workers_export_config =
+  | Workers_worker_export
+  | Workers_durable_object_export_variants
+export type Workers_exports_config_map = {
+  readonly [x: string]: Workers_export_config
+}
+export type Workers_PreviewDeployment = {
+  readonly annotations?: {
+    readonly 'workers/commit_sha'?: string
+    readonly 'workers/message'?: string
+    readonly 'workers/pull_request_number'?: string
+    readonly 'workers/pull_request_title'?: string
+    readonly 'workers/pull_request_url'?: string
+    readonly 'workers/repository_url'?: string
+    readonly 'workers/tag'?: string
+    readonly 'workers/triggered_by'?: string
+  } & {readonly [x: string]: Schema.Json}
+  readonly assets?: Workers_assets
+  readonly bindings?: Workers_bindings
+  readonly cache_options?: Workers_cache_options
+  readonly compatibility_date?: Workers_compatibility_date
+  readonly compatibility_flags?: Workers_compatibility_flags
+  readonly containers?: Workers_containers
+  readonly env?: Workers_env
+  readonly exports?: Workers_exports_config_map
+  readonly limits?: {
+    readonly cpu_ms?: number
+    readonly subrequests?: number
+  } & {readonly [x: string]: Schema.Json}
+  readonly main_module?: string
+  readonly migrations?:
+    | Workers_single_step_migrations
+    | Workers_multiple_step_migrations
+  readonly placement?: Workers_placement_info_no_status
+  readonly usage_model?: 'standard' | 'bundled' | 'unbound'
+  readonly modules?: ReadonlyArray<
+    {
+      readonly content_base64: string
+      readonly content_type: string
+      readonly name: string
+    } & {readonly [x: string]: Schema.Json}
+  >
+  readonly author_email: string
+  readonly author_id: string
+  readonly created_on: string
+  readonly exports_reconciliation?: Workers_exports_reconciliation_result
+  readonly id: string
+  readonly migration_tag?: string
+  readonly number: number
+  readonly source?: string
+  readonly startup_time_ms?: number
+  readonly urls: ReadonlyArray<string>
 } & {readonly [x: string]: Schema.Json}
 // schemas
 export type PagesDeploymentGetDeploymentsParams = {
@@ -194,6 +678,25 @@ export type PagesDeploymentDeleteDeployment4XX =
 export type WorkersPreviewsDeleteParams = {readonly force?: boolean}
 export type WorkersPreviewsDelete200 = Workers_api_response_common
 export type WorkersPreviewsDelete4XX = Workers_api_response_common_failure
+export type WorkersPreviewsDeploymentsListParams = {
+  readonly page?: number
+  readonly per_page?: number
+}
+export type WorkersPreviewsDeploymentsList200 = {
+  readonly errors: Workers_messages
+  readonly messages: Workers_messages
+  readonly success: true
+  readonly result_info?: {
+    readonly count?: number
+    readonly page?: number
+    readonly per_page?: number
+    readonly total_count?: number
+    readonly total_pages?: number
+  } & {readonly [x: string]: Schema.Json}
+  readonly result: ReadonlyArray<Workers_PreviewDeployment>
+} & {readonly [x: string]: Schema.Json}
+export type WorkersPreviewsDeploymentsList4XX =
+  Workers_api_response_common_failure
 export type WorkersPreviewsDeploymentsDelete200 = Workers_api_response_common
 export type WorkersPreviewsDeploymentsDelete4XX =
   Workers_api_response_common_failure
@@ -467,6 +970,36 @@ export const make = <E, R>(
           )
         )
       ),
+    workersPreviewsDeploymentsList: (
+      accountId,
+      workerId,
+      previewId,
+      options: Parameters<Cloudflare['workersPreviewsDeploymentsList']>[3]
+    ) =>
+      __makePathRequest(
+        HttpClientRequest.get,
+        [accountId, workerId, previewId],
+        () =>
+          '/accounts/' +
+          __encodePathParam(accountId) +
+          '/workers/workers/' +
+          __encodePathParam(workerId) +
+          '/previews/' +
+          __encodePathParam(previewId) +
+          '/deployments'
+      ).pipe(
+        Effect.flatMap(request =>
+          request.pipe(
+            HttpClientRequest.setUrlParams({
+              page: options?.params?.['page'] as any,
+              per_page: options?.params?.['per_page'] as any
+            }),
+            onRequest(options?.config)(['2xx'], {
+              '4xx': 'WorkersPreviewsDeploymentsList4XX'
+            })
+          )
+        )
+      ),
     workersPreviewsDeploymentsDelete: (
       accountId,
       workerId,
@@ -663,6 +1196,52 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       | E
       | HttpClientError.HttpClientError
       | CloudflareError<'WorkersPreviewsDelete4XX', WorkersPreviewsDelete4XX>,
+      R
+    >
+  }
+  /**
+   * List all deployments for a Preview.
+   */
+  readonly workersPreviewsDeploymentsList: {
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      options: {
+        readonly params?: WorkersPreviewsDeploymentsListParams | undefined
+        readonly config: Config
+      }
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsDeploymentsList200, Config>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<
+          'WorkersPreviewsDeploymentsList4XX',
+          WorkersPreviewsDeploymentsList4XX
+        >,
+      R
+    >
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: string,
+      workerId: string,
+      previewId: string,
+      options:
+        | {
+            readonly params?: WorkersPreviewsDeploymentsListParams | undefined
+            readonly config?: Config | undefined
+          }
+        | undefined
+    ): Effect.Effect<
+      WithOptionalResponse<
+        WorkersPreviewsDeploymentsList200,
+        Config | undefined
+      >,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<
+          'WorkersPreviewsDeploymentsList4XX',
+          WorkersPreviewsDeploymentsList4XX
+        >,
       R
     >
   }

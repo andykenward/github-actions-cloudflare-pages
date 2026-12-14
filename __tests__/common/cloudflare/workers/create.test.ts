@@ -1,4 +1,4 @@
-import {setOutput, summary} from '@actions/core'
+import {setOutput, summary, warning} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import {afterEach, describe, expect, test, vi} from 'vitest'
@@ -75,7 +75,9 @@ describe(targetUrl, () => {
     ['https://w.example.workers.dev', 'https://w.example.workers.dev'],
     ['example.com (custom domain)', 'https://example.com'],
     ['example.com/*', 'https://example.com'],
-    ['example.com/blog/* (zone name: example.com)', 'https://example.com/blog'],
+    // A route under a path serves only part of the site.
+    ['example.com/blog/* (zone name: example.com)', undefined],
+    ['example.com/api/*', undefined],
     ['*.example.com/*', undefined],
     ['*/*', undefined],
     ['schedule: @daily', undefined],
@@ -93,6 +95,8 @@ describe(isWorkersWranglerVersion, () => {
     ['4.171.0', true],
     ['5.0.0', true],
     ['4.137.0-beta.1', true],
+    // A pre-release comes before its release.
+    ['4.136.0-beta.1', false],
     ['4.135.9', false],
     ['3.200.0', false]
   ])('is %j for %s', (version, expected) => {
@@ -328,9 +332,9 @@ describe('createWorkersDeployment', () => {
     }).pipe(Effect.provide(CommonLayer))
   )
 
-  it.effect('fails when the Preview has no URL', () =>
+  it.effect('records the dashboard when the Preview has no URL', () =>
     Effect.gen(function* () {
-      expect.assertions(1)
+      expect.assertions(2)
       mockWrangler(
         PREVIEW_OUTPUT.replaceAll(
           /"(preview|deployment)_urls":\[[^\]]*\]/gu,
@@ -338,11 +342,16 @@ describe('createWorkersDeployment', () => {
         )
       )
 
-      const error = yield* Effect.flip(
-        createWorkersDeployment({...OPTIONS, environment: 'preview'})
-      )
+      const {deployment} = yield* createWorkersDeployment({
+        ...OPTIONS,
+        environment: 'preview'
+      })
 
-      expect(error.message).toBe(
+      expect(deployment).toMatchObject({
+        url: MOCK_WORKER_LOG_URL,
+        alias: MOCK_WORKER_LOG_URL
+      })
+      expect(warning).toHaveBeenCalledWith(
         'Workers Deployment: the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.'
       )
     }).pipe(Effect.provide(CommonLayer))

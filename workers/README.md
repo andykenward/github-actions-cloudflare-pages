@@ -150,7 +150,7 @@ Errors about inputs, the GitHub Environment, the pull request or the GitHub API 
 | `Workers Deployment: wrangler-version <version> is too old. Use 4.136.0 or newer.`                    | Set `wrangler-version` to 4.136.0 or newer, or leave it out for the default.                                                                                    |
 | `Workers Deployment: wrangler preview reported no deployment. Use wrangler-version 4.136.0 or newer.` | `wrangler-version` is too old, or, for `deploy`, a gradual deployment was declined. Use a newer version.                                                        |
 | `Workers Deployment: wrangler deploy didn't report the Worker's name. Set cloudflare-worker-name.`    | Wrangler wrote no name for the Worker. Set `cloudflare-worker-name`.                                                                                            |
-| `Workers Deployment: the Preview has no URL. …`                                                       | The Worker has preview URLs turned off. Set `preview_urls` to `true` in the Wrangler config.                                                                    |
+| `Workers Deployment: the Preview has no URL. …` (a warning)                                           | The Worker has preview URLs turned off, so the deployment links to the dashboard. Set `preview_urls` to `true` in the Wrangler config.                          |
 | `Workers Deployment: <Wrangler's error>`                                                              | Wrangler failed and its message says why. A missing `previews` block, a missing config file, or a token without **Workers Scripts: Edit** are the usual causes. |
 
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/

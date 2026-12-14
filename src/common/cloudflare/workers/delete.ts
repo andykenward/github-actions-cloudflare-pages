@@ -5,6 +5,8 @@ import * as Effect from 'effect/Effect'
 
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
 
+import type {CloudflareApiError} from '../api/error.js'
+
 import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
 
 /**
@@ -28,18 +30,81 @@ const NOT_FOUND_CODES = new Map([
 ])
 
 /**
+ * The most deployments one listing of a Preview returns (Cloudflare's
+ * `per_page` limit). A Preview with this many may hold more, so it is kept.
+ */
+const PREVIEW_DEPLOYMENTS_MAX = 100
+
+/**
+ * Whether the deployment's GitHub record goes too. It stays only when its
+ * Preview is kept, so a later run can delete them both.
+ */
+export type WorkersDeleteOutcome = 'delete-record' | 'keep-record'
+
+/**
+ * Deletes the Preview `id` is the latest of, when every deployment it holds
+ * is one this run deletes (`deleting`). Otherwise the Preview is kept: it
+ * holds a deployment of another branch, environment or run, or one made by
+ * hand, which deleting the Preview would take with it.
+ */
+const deleteWorkersPreview = Effect.fn('deleteWorkersPreview')(function* (
+  {
+    id,
+    accountId,
+    workerName,
+    previewId
+  }: Extract<WorkersCloudflare, {environment: 'preview'}>,
+  deleting: ReadonlySet<string>
+) {
+  assert.ok(deleting.has(id), 'The deployment being deleted is in the run')
+  const cloudflare = yield* CloudflareApi
+
+  const listed = yield* cloudflare.result(client =>
+    client.workersPreviewsDeploymentsList(accountId, workerName, previewId, {
+      params: {per_page: PREVIEW_DEPLOYMENTS_MAX},
+      ...WITH_RESPONSE
+    })
+  )
+  assert.ok(listed.length <= PREVIEW_DEPLOYMENTS_MAX)
+  const others = listed.filter(deployment => !deleting.has(deployment.id))
+  if (others.length > 0 || listed.length === PREVIEW_DEPLOYMENTS_MAX) {
+    info(
+      `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${previewId}`
+    )
+    return 'keep-record' as const
+  }
+
+  yield* cloudflare.success(client =>
+    client.workersPreviewsDelete(
+      accountId,
+      workerName,
+      previewId,
+      WITH_RESPONSE
+    )
+  )
+  info(
+    `Cloudflare Workers Preview deleted, as ${id} was its latest deployment: ${previewId}`
+  )
+  return 'delete-record' as const
+})
+
+/**
  * Deletes one Workers deployment the payload records. Production is never
  * touched: the version may be live, and older ones are what a rollback needs,
  * so only the GitHub record goes. A preview deployment is deleted; when it is
  * its Preview's latest, which Cloudflare won't delete alone, the whole Preview
- * is. The delete action only selects a latest one once every newer
- * deployment of that Preview is selected too, so nothing it keeps goes.
+ * is, if every deployment in it is one this run deletes (`deleting`, the
+ * Cloudflare ids of the run's Workers deployments). Else the Preview and the
+ * GitHub record are both kept.
  */
 export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
-  function* (deployment: WorkersCloudflare) {
+  function* (
+    deployment: WorkersCloudflare,
+    deleting: ReadonlySet<string>
+  ): Effect.fn.Return<WorkersDeleteOutcome, CloudflareApiError, CloudflareApi> {
     if (deployment.environment === 'production') {
       info(`Cloudflare Workers production version kept: ${deployment.id}`)
-      return
+      return 'delete-record'
     }
     const {id, accountId, workerName, previewId} = deployment
     assert.ok(id.length > 0)
@@ -59,24 +124,13 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
     )
     if (deleted._tag === 'Success') {
       info(`Cloudflare Workers preview deployment deleted: ${id}`)
-      return
+      return 'delete-record'
     }
     const {reason} = deleted.failure
     if (reason._tag !== 'ApiErrors' || reason.code !== ACTIVE_DEPLOYMENT_CODE) {
       return yield* Effect.fail(deleted.failure)
     }
-
-    yield* cloudflare.success(client =>
-      client.workersPreviewsDelete(
-        accountId,
-        workerName,
-        previewId,
-        WITH_RESPONSE
-      )
-    )
-    info(
-      `Cloudflare Workers Preview deleted, as ${id} was its latest deployment: ${previewId}`
-    )
+    return yield* deleteWorkersPreview(deployment, deleting)
   },
   (effect, {id}) =>
     Effect.catch(effect, failure => {
@@ -89,6 +143,6 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
       warning(
         `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${id}`
       )
-      return Effect.void
+      return Effect.succeed<WorkersDeleteOutcome>('delete-record')
     })
 )

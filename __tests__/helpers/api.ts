@@ -131,6 +131,8 @@ export const MOCK_WORKER_LOG_URL = `https://dash.cloudflare.com/${MOCK_ACCOUNT_I
 export const MOCK_PREVIEW_DEPLOYMENT_ID = '7250a33c-b495-4e38-9d67-e802f70ba787'
 
 export const MOCK_API_PATH_PREVIEW_DELETE = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews/${MOCK_PREVIEW_ID}`
+/** Listing a Preview's deployments, as the delete action asks for them. */
+export const MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments?per_page=100`
 export const MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments/${MOCK_PREVIEW_DEPLOYMENT_ID}`
 
 /** The ref id GitHub answers `GetEnvironmentAndRef` with in tests. */

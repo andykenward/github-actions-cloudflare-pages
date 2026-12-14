@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": [
+    {
+      "id": "7250a33c-b495-4e38-9d67-e802f70ba787",
+      "number": 2,
+      "created_on": "2026-12-13T10:21:48.137Z",
+      "source": "wrangler",
+      "urls": ["https://7250a33c-gha-pages-spike.example.workers.dev"]
+    }
+  ],
+  "result_info": {"page": 1, "per_page": 100, "count": 1, "total_count": 1, "total_pages": 1}
+}

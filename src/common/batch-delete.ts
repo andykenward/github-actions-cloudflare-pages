@@ -11,6 +11,7 @@ import {
 } from '@/gql/graphql.js'
 
 import type {CloudflareApi} from './cloudflare/api/client.js'
+import type {WorkersDeleteOutcome} from './cloudflare/workers/delete.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 import type {PayloadV1Inputs} from './inputs.js'
@@ -72,25 +73,63 @@ const batchDeleteRow = (
  * to say so: a legacy payload's comes from an input, where a typo gives the
  * same error.
  */
-const batchDeleteProduct = ({
-  cloudflare,
-  legacy
-}: {
-  cloudflare: PayloadGithubDeploymentV2['cloudflare']
-  legacy: boolean
-}) => {
+const batchDeleteProduct = (
+  {
+    cloudflare,
+    legacy
+  }: {
+    cloudflare: PayloadGithubDeploymentV2['cloudflare']
+    legacy: boolean
+  },
+  workersDeleting: ReadonlySet<string>
+) => {
   if (isWorkersCloudflare(cloudflare)) {
     return {
       logUrl: getWorkersLogEndpoint(cloudflare),
-      remove: deleteWorkersDeployment(cloudflare)
+      remove: deleteWorkersDeployment(cloudflare, workersDeleting)
     }
   }
   return {
     logUrl: getCloudflareLogEndpoint(cloudflare),
     remove: deleteCloudflareDeployment(cloudflare, {
       projectGoneIsDeleted: !legacy
-    })
+    }).pipe(Effect.as<WorkersDeleteOutcome>('delete-record'))
   }
+}
+
+/**
+ * The row for a deployment whose Cloudflare delete failed, or that Cloudflare
+ * kept; `undefined` when its GitHub record goes next.
+ */
+const batchDeleteCloudflareRow = (
+  deployment: GitHubDeployment,
+  cloudflareId: string,
+  deleted: Result.Result<WorkersDeleteOutcome, {message: string}>,
+  payload: {url: string; commentId: string | undefined}
+): BatchDeleteItem | undefined => {
+  assert.ok(cloudflareId.length > 0)
+  if (Result.isFailure(deleted)) {
+    // Include the reason, so a failed delete says why.
+    error(
+      `Cloudflare Error deleting deployment: ${cloudflareId} - ${deleted.failure.message}`
+    )
+    return batchDeleteRow(
+      deployment,
+      {success: false, error: 'Deleting Cloudflare deployment failed'},
+      payload
+    )
+  }
+  if (deleted.success === 'keep-record') {
+    return batchDeleteRow(
+      deployment,
+      {
+        success: true,
+        warning: 'Kept: its Preview holds deployments this run does not delete'
+      },
+      payload
+    )
+  }
+  return undefined
 }
 
 /**
@@ -145,30 +184,31 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
  * explicit type pins the `never` error channel the `Effect.catch` below gives.
  */
 export const batchDelete: (
-  deployment: GitHubDeployment
+  deployment: GitHubDeployment,
+  workersDeleting: ReadonlySet<string>
 ) => Effect.Effect<
   BatchDeleteItem,
   never,
   CloudflareApi | GitHubApi | PayloadV1Inputs
 > = Effect.fn('batchDelete')(
-  function* (deployment: GitHubDeployment) {
+  function* (
+    deployment: GitHubDeployment,
+    workersDeleting: ReadonlySet<string>
+  ) {
     const decoded = yield* getPayload(deployment.payload)
     const {commentId, url, cloudflare} = decoded
     const payload = {url, commentId}
     // Delete the Cloudflare deployment first; GitHub's record follows it.
-    const {logUrl, remove} = batchDeleteProduct(decoded)
+    const {logUrl, remove} = batchDeleteProduct(decoded, workersDeleting)
     const deleted = yield* Effect.result(remove)
-
-    if (Result.isFailure(deleted)) {
-      // Include the reason, so a failed delete says why.
-      error(
-        `Cloudflare Error deleting deployment: ${cloudflare.id} - ${deleted.failure.message}`
-      )
-      return batchDeleteRow(
-        deployment,
-        {success: false, error: 'Deleting Cloudflare deployment failed'},
-        payload
-      )
+    const stopped = batchDeleteCloudflareRow(
+      deployment,
+      cloudflare.id,
+      deleted,
+      payload
+    )
+    if (stopped) {
+      return stopped
     }
 
     // Then mark the GitHub deployment inactive and delete it, with its

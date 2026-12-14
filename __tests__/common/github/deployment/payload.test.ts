@@ -8,7 +8,11 @@ import type {
 } from '@/common/github/deployment/types.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {getPayload, payloadProduct} from '@/common/github/deployment/payload.js'
+import {
+  getPayload,
+  payloadProduct,
+  workersDeploymentId
+} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -224,9 +228,25 @@ describe(payloadProduct, () => {
     {payload: JSON.stringify(PAYLOAD_WORKERS), product: 'workers'},
     {payload: PAYLOAD_V2, product: 'pages'},
     {payload: PAYLOAD_V1, product: 'pages'},
+    // Named for its Worker, so a bad Workers payload never reaches Pages.
+    {
+      payload: {cloudflare: {workerName: 'cf-worker', environment: 'staging'}},
+      product: 'workers'
+    },
     // Counted as it always was, before Workers support.
     {payload: 'not json', product: 'pages'}
   ])('reads $payload as $product', ({payload, product}) => {
     expect(payloadProduct(payload)).toBe(product)
+  })
+})
+
+describe(workersDeploymentId, () => {
+  test.each([
+    {payload: PAYLOAD_WORKERS, id: 'cf-id'},
+    {payload: JSON.stringify(PAYLOAD_WORKERS), id: 'cf-id'},
+    {payload: PAYLOAD_V2, id: undefined},
+    {payload: 'not json', id: undefined}
+  ])('reads $payload as $id', ({payload, id}) => {
+    expect(workersDeploymentId(payload)).toBe(id)
   })
 })
