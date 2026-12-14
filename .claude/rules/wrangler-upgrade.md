@@ -2,6 +2,7 @@
 paths:
   - '__generated__/cloudflare/**'
   - 'src/common/inputs.ts'
+  - 'src/common/cloudflare/wrangler.ts'
   - 'src/common/cloudflare/deployment/wrangler.ts'
   - 'src/common/cloudflare/workers/**'
   - 'bin/sync-versions.ts'

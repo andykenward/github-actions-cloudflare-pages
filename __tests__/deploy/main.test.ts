@@ -4,7 +4,6 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
-import type {GetEnvironmentAndRefQuery} from '@/gql/graphql.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {GitHubApi, GitHubApiError} from '@/common/github/api/client.js'
@@ -12,35 +11,21 @@ import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
 import {DeployLayer, run} from '@/deploy/main.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
 import {INPUT_KEY_WRANGLER_COMMENT_OUTPUT} from '@/input-keys'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {MOCK_API_PATH_DEPLOYMENTS, setMockApi} from '@/tests/helpers/api.js'
+import {
+  MOCK_API_PATH_DEPLOYMENTS,
+  setMockApi,
+  interceptEnvironmentAndRef,
+  MOCK_ENVIRONMENT_MISSING,
+  MOCK_REF_ID
+} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@/common/github/deployment/create.js'))
 vi.mock(import('@/common/github/comment.js'))
-
-const REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
-
-/** `checkEnvironment`'s answer when the environment has not been created. */
-/** What GitHub returns for an environment that doesn't exist. */
-const ENVIRONMENT_MISSING: {
-  data: GetEnvironmentAndRefQuery
-  errors: {type: string; path: string[]; message: string}[]
-} = {
-  data: {repository: {environment: null, ref: {id: REF_ID}}},
-  errors: [
-    {
-      type: 'NOT_FOUND',
-      path: ['repository', 'environment'],
-      message:
-        'Could not resolve to an Environment with the name mock-github-environment.'
-    }
-  ]
-}
 
 describe('deploy', () => {
   describe('main', () => {
@@ -67,28 +52,10 @@ describe('deploy', () => {
         RESPONSE_DEPLOYMENTS,
         200
       )
-      mockApi.interceptGithub(
-        {
-          query: GetEnvironmentAndRefDocument,
-          variables: {
-            owner: 'andykenward',
-            repo: 'github-actions-cloudflare-pages',
-            environmentName: 'mock-github-environment',
-            qualifiedName: 'mock-github-head-ref'
-          }
-        },
-        {
-          data: {
-            repository: {
-              environment: {
-                name: 'unlike-dev (Preview)',
-                id: 'EN_kwDOJn0nrM5D_l8n'
-              },
-              ref: {id: REF_ID}
-            }
-          }
-        }
-      )
+      interceptEnvironmentAndRef(mockApi, {
+        name: 'unlike-dev (Preview)',
+        id: 'EN_kwDOJn0nrM5D_l8n'
+      })
     }
 
     describe('run effect', () => {
@@ -121,7 +88,7 @@ describe('deploy', () => {
             environment: {
               name: 'unlike-dev (Preview)',
               id: 'EN_kwDOJn0nrM5D_l8n',
-              refId: REF_ID
+              refId: MOCK_REF_ID
             }
           })
         }).pipe(Effect.provide(DeployLayer))
@@ -205,7 +172,7 @@ describe('deploy', () => {
           GitHubApi.of({
             request: () =>
               Effect.promise(() => wranglerStarted).pipe(
-                Effect.as(ENVIRONMENT_MISSING as never)
+                Effect.as(MOCK_ENVIRONMENT_MISSING as never)
               )
           })
         )

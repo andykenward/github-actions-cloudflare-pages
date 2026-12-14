@@ -6,6 +6,9 @@ import type {
   RequestParams,
   Variables
 } from '@/common/github/api/client.js'
+import type {GetEnvironmentAndRefQuery} from '@/gql/graphql.js'
+
+import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
 
 /**
  * The header `CloudflareApi`'s middleware sends, from the token
@@ -116,9 +119,61 @@ export const MOCK_GITHUB_PATH_DEPLOYMENTS =
 /** The Worker, Preview and deployment of the `__fixtures__/wrangler/` files. */
 export const MOCK_WORKER_NAME = 'gha-pages-spike'
 export const MOCK_PREVIEW_ID = '08a85d437dc54c4cae54121c024faaac'
+/** The URLs and production version of the `__fixtures__/wrangler/` files. */
+export const MOCK_PREVIEW_DEPLOYMENT_URL =
+  'https://7250a33c-gha-pages-spike.example.workers.dev'
+export const MOCK_PREVIEW_URL =
+  'https://feature-x-gha-pages-spike.example.workers.dev'
+export const MOCK_WORKER_URL = 'https://gha-pages-spike.example.workers.dev'
+export const MOCK_WORKER_VERSION_ID = '52be4293-2262-49cc-b721-9bbd4a663001'
 /** The Worker's dashboard page, its deployments' log URL. */
 export const MOCK_WORKER_LOG_URL = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/workers/services/view/${MOCK_WORKER_NAME}/production`
 export const MOCK_PREVIEW_DEPLOYMENT_ID = '7250a33c-b495-4e38-9d67-e802f70ba787'
 
 export const MOCK_API_PATH_PREVIEW_DELETE = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews/${MOCK_PREVIEW_ID}`
 export const MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE = `${MOCK_API_PATH_PREVIEW_DELETE}/deployments/${MOCK_PREVIEW_DEPLOYMENT_ID}`
+
+/** The ref id GitHub answers `GetEnvironmentAndRef` with in tests. */
+export const MOCK_REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
+
+/** What GitHub returns for an environment that doesn't exist. */
+export const MOCK_ENVIRONMENT_MISSING: {
+  data: GetEnvironmentAndRefQuery
+  errors: {type: string; path: string[]; message: string}[]
+} = {
+  // GitHub's GraphQL answers a missing environment with `null`.
+  // oxlint-disable-next-line unicorn/no-null
+  data: {repository: {environment: null, ref: {id: MOCK_REF_ID}}},
+  errors: [
+    {
+      type: 'NOT_FOUND',
+      path: ['repository', 'environment'],
+      message:
+        'Could not resolve to an Environment with the name mock-github-environment.'
+    }
+  ]
+}
+
+/**
+ * GitHub's answer for the test environment and head ref: `environment`, or
+ * `undefined` for one that was never created.
+ */
+export const interceptEnvironmentAndRef = (
+  mockApi: MockApi,
+  environment: {name: string; id: string} | undefined
+): void => {
+  mockApi.interceptGithub(
+    {
+      query: GetEnvironmentAndRefDocument,
+      variables: {
+        owner: 'andykenward',
+        repo: 'github-actions-cloudflare-pages',
+        environmentName: 'mock-github-environment',
+        qualifiedName: 'mock-github-head-ref'
+      }
+    },
+    environment === undefined
+      ? MOCK_ENVIRONMENT_MISSING
+      : {data: {repository: {environment, ref: {id: MOCK_REF_ID}}}}
+  )
+}

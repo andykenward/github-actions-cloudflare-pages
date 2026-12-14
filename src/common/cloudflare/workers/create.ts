@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {WranglerOptions} from '@/common/cloudflare/deployment/wrangler.js'
 import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {WorkersCloudflare} from '@/common/github/deployment/types.js'
@@ -22,7 +21,11 @@ import {CommonInputs} from '@/common/inputs.js'
 import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
 
-import type {DeployEntry, PreviewEntry} from './wrangler.js'
+import type {
+  DeployEntry,
+  PreviewEntry,
+  WorkersWranglerOptions
+} from './wrangler.js'
 
 import {wranglerDeploy, wranglerPreview} from './wrangler.js'
 
@@ -52,7 +55,13 @@ class WorkersDeploymentError extends Schema.TaggedError<
       cause
     })
 
-  /** Wrangler ran but reported nothing to record: it is too old. */
+  /** `wrangler-version` is older than the first that reports the Worker. */
+  static readonly versionTooOld = (version: string): WorkersDeploymentError =>
+    new WorkersDeploymentError({
+      message: `${PREFIX} wrangler-version ${version} is too old. Use ${WORKERS_WRANGLER_VERSION_MIN} or newer.`
+    })
+
+  /** Wrangler ran but reported nothing to record. */
   static readonly noEntry = (command: string): WorkersDeploymentError =>
     new WorkersDeploymentError({
       message: `${PREFIX} wrangler ${command} reported no deployment. Use wrangler-version ${WORKERS_WRANGLER_VERSION_MIN} or newer.`
@@ -155,18 +164,30 @@ export const productionDeployment = (
 /** What the deploy and the comment need from one wrangler run. */
 type WorkersRun = {deployment: Deployment; stdout: string}
 
-/** What both wrangler commands take. */
-type WorkersRunOptions = {
-  accountId: string
-  workerName: string | undefined
-  workingDirectory: string
-  wranglerVersion: string
-}
+/** What the action passes in: the wrangler options less the tag and token. */
+type WorkersRunOptions = Omit<WorkersWranglerOptions, 'tag' | 'apiToken'>
 
-/** What both wrangler commands are run with: the inputs, the tag, the token. */
-type WranglerRunOptions = WorkersRunOptions & {
-  tag: string
-  apiToken: WranglerOptions['apiToken']
+/** A version's `MAJOR.MINOR.PATCH`: the parts versions compare by. */
+const VERSION_PARTS = 3
+
+/** The numbers of `version`'s `MAJOR.MINOR.PATCH`, less any pre-release. */
+const versionParts = (version: string): ReadonlyArray<number> =>
+  version.split(/[.-]/u, VERSION_PARTS).map(Number)
+
+/**
+ * Whether `version` (an exact `MAJOR.MINOR.PATCH`, the input's only form) is
+ * at least `WORKERS_WRANGLER_VERSION_MIN`. A pre-release counts as its release.
+ */
+export const isWorkersWranglerVersion = (version: string): boolean => {
+  const have = versionParts(version)
+  const need = versionParts(WORKERS_WRANGLER_VERSION_MIN)
+  assert.equal(need.length, VERSION_PARTS)
+  assert.ok(
+    have.every(part => Number.isInteger(part)),
+    `Not a version: ${version}`
+  )
+  const index = have.findIndex((part, at) => part !== need[at])
+  return index === -1 || (have[index] ?? 0) > (need[index] ?? 0)
 }
 
 /** Runs `wrangler preview` for `previewName` and checks what it reported. */
@@ -174,7 +195,7 @@ const createWorkersDeploymentPreview = Effect.fn(
   'createWorkersDeploymentPreview'
 )(function* (
   previewName: string,
-  options: WranglerRunOptions
+  options: WorkersWranglerOptions
 ): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
   if (!isPreviewName(previewName)) {
     return yield* new WorkersDeploymentError({
@@ -202,7 +223,7 @@ const createWorkersDeploymentPreview = Effect.fn(
 const createWorkersDeploymentProduction = Effect.fn(
   'createWorkersDeploymentProduction'
 )(function* (
-  options: WranglerRunOptions
+  options: WorkersWranglerOptions
 ): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
   const {stdout, entry} = yield* wranglerDeploy(options).pipe(
     Effect.mapError(WorkersDeploymentError.from)
@@ -262,6 +283,12 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
     environment: WorkersCloudflare['environment']
     branch: string | undefined
   }) {
+    // Checked first: an older wrangler deploys, then reports nothing to record.
+    if (!isWorkersWranglerVersion(options.wranglerVersion)) {
+      return yield* WorkersDeploymentError.versionTooOld(
+        options.wranglerVersion
+      )
+    }
     const {cloudflareApiToken} = yield* CommonInputs
     const {repo, branch: contextBranch, sha} = yield* GitHubContext
     const branch = branchOverride ?? contextBranch

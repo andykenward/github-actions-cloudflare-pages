@@ -65,8 +65,6 @@ const batchDeleteRow = (
   }
 }
 
-type Cloudflare = PayloadGithubDeploymentV2['cloudflare']
-
 /**
  * The deployment's product, picked once: its dashboard page, and the delete of
  * what Cloudflare holds of it. A Pages project that is gone took its
@@ -78,20 +76,20 @@ const batchDeleteProduct = ({
   cloudflare,
   legacy
 }: {
-  cloudflare: Cloudflare
+  cloudflare: PayloadGithubDeploymentV2['cloudflare']
   legacy: boolean
 }) => {
   if (isWorkersCloudflare(cloudflare)) {
     return {
       logUrl: getWorkersLogEndpoint(cloudflare),
-      remove: Effect.result(deleteWorkersDeployment(cloudflare))
+      remove: deleteWorkersDeployment(cloudflare)
     }
   }
   return {
     logUrl: getCloudflareLogEndpoint(cloudflare),
-    remove: Effect.result(
-      deleteCloudflareDeployment(cloudflare, {projectGoneIsDeleted: !legacy})
-    )
+    remove: deleteCloudflareDeployment(cloudflare, {
+      projectGoneIsDeleted: !legacy
+    })
   }
 }
 
@@ -159,7 +157,7 @@ export const batchDelete: (
     const payload = {url, commentId}
     // Delete the Cloudflare deployment first; GitHub's record follows it.
     const {logUrl, remove} = batchDeleteProduct(decoded)
-    const deleted = yield* remove
+    const deleted = yield* Effect.result(remove)
 
     if (Result.isFailure(deleted)) {
       // Include the reason, so a failed delete says why.

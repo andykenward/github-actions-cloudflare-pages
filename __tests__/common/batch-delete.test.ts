@@ -24,6 +24,10 @@ import RESPONSE_CLOUDFLARE_DEPLOYMENT_DELETE from '@/responses/api.cloudflare.co
 import RESPONSE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/projects/project-not-found.response.json' with {type: 'json'}
 import RESPONSE_CLOUDFLARE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import RESPONSE_WORKERS_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
+import {
+  MOCK_PREVIEW_DEPLOYMENT_URL,
+  MOCK_WORKER_URL
+} from '@/tests/helpers/api.js'
 
 import type {MockApi} from '../helpers/api.js'
 
@@ -61,24 +65,35 @@ const errorAt = (field: string): GitHubGraphQLError => ({
 describe('batchDelete', () => {
   let mockApi: MockApi
 
-  /** The GitHub request for a Workers deployment, with its comment if any. */
+  /**
+   * The one GitHub request `batchDelete` sends after the Cloudflare delete —
+   * with the comment deletion only when the deployment has a comment. Same key
+   * order as `batchDelete` sends: the body must match exactly.
+   */
   const interceptGitHubDelete = ({
     deploymentId,
     environment,
     environmentUrl,
-    commentId
+    logUrl,
+    commentId,
+    errors,
+    withData = true
   }: {
     deploymentId: string
     environment: string
     environmentUrl: string
+    logUrl: string
     commentId?: string
+    errors?: GitHubGraphQLError[]
+    /** `false` for a request GitHub rejected before running any mutation. */
+    withData?: boolean
   }): void => {
     const variables = {
       status: {
         deploymentId,
         environment,
         environmentUrl,
-        logUrl: MOCK_WORKER_LOG_URL,
+        logUrl,
         state: DeploymentStatusState.Inactive,
         autoInactive: false
       },
@@ -91,7 +106,7 @@ describe('batchDelete', () => {
     if (commentId === undefined) {
       mockApi.interceptGithub(
         {query: DeactivateAndDeleteGitHubDeploymentDocument, variables},
-        {data}
+        withData ? {data, errors} : {errors}
       )
       return
     }
@@ -100,14 +115,17 @@ describe('batchDelete', () => {
         query: DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
         variables: {...variables, comment: {id: commentId}}
       },
-      {data: {...data, deleteIssueComment: {clientMutationId: null}}}
+      withData
+        ? {
+            data: {...data, deleteIssueComment: {clientMutationId: null}},
+            errors
+          }
+        : // GitHub omits `data` when it ran nothing.
+          {errors}
     )
   }
 
-  /**
-   * The Cloudflare DELETE, then the one GitHub request that follows it — with
-   * the comment deletion only when the deployment has a comment.
-   */
+  /** The Pages deployment's Cloudflare DELETE, then its GitHub request. */
   const interceptDeletes = ({
     errors,
     withComment = true,
@@ -116,7 +134,6 @@ describe('batchDelete', () => {
   }: {
     errors?: GitHubGraphQLError[]
     withComment?: boolean
-    /** `false` for a request GitHub rejected before running any mutation. */
     withData?: boolean
     /** What Cloudflare answers the DELETE with. */
     cloudflare?: {response: FetchResult<unknown>; status: number}
@@ -127,44 +144,15 @@ describe('batchDelete', () => {
       cloudflare.status,
       'DELETE'
     )
-
-    // Same key order as `batchDelete` sends: the body must match exactly.
-    const variables = {
-      status: {
-        deploymentId: 'DE_kwDOJn0nrM5U35aT',
-        environment: 'preview',
-        environmentUrl: ENVIRONMENT_URL,
-        logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/mock-cloudflare-project-name/${MOCK_DEPLOYMENT_ID}`,
-        state: DeploymentStatusState.Inactive,
-        autoInactive: false
-      },
-      deployment: {id: 'DE_kwDOJn0nrM5U35aT'}
-    }
-    const data = {
-      createDeploymentStatus: {clientMutationId: null},
-      deleteDeployment: {clientMutationId: null}
-    }
-
-    if (withComment) {
-      mockApi.interceptGithub(
-        {
-          query: DeactivateAndDeleteGitHubDeploymentAndCommentDocument,
-          variables: {...variables, comment: {id: 'IC_kwDOJn0nrM55B77z'}}
-        },
-        withData
-          ? {
-              data: {...data, deleteIssueComment: {clientMutationId: null}},
-              errors
-            }
-          : // GitHub omits `data` when it ran nothing.
-            {errors}
-      )
-    } else {
-      mockApi.interceptGithub(
-        {query: DeactivateAndDeleteGitHubDeploymentDocument, variables},
-        withData ? {data, errors} : {errors}
-      )
-    }
+    interceptGitHubDelete({
+      deploymentId: 'DE_kwDOJn0nrM5U35aT',
+      environment: 'preview',
+      environmentUrl: ENVIRONMENT_URL,
+      logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/mock-cloudflare-project-name/${MOCK_DEPLOYMENT_ID}`,
+      ...(withComment && {commentId: 'IC_kwDOJn0nrM55B77z'}),
+      errors,
+      withData
+    })
   }
 
   beforeEach(() => {
@@ -362,8 +350,9 @@ describe('batchDelete', () => {
           200,
           'DELETE'
         )
-        const url = 'https://7250a33c-gha-pages-spike.example.workers.dev'
+        const url = MOCK_PREVIEW_DEPLOYMENT_URL
         interceptGitHubDelete({
+          logUrl: MOCK_WORKER_LOG_URL,
           deploymentId: WORKERS_PREVIEW_DEPLOYMENT.node_id,
           environment: 'preview',
           environmentUrl: url,
@@ -384,9 +373,10 @@ describe('batchDelete', () => {
       Effect.gen(function* () {
         expect.assertions(1)
 
-        const url = 'https://gha-pages-spike.example.workers.dev'
+        const url = MOCK_WORKER_URL
         // No Cloudflare interceptor: a Cloudflare request would fail the row.
         interceptGitHubDelete({
+          logUrl: MOCK_WORKER_LOG_URL,
           deploymentId: WORKERS_PRODUCTION_DEPLOYMENT.node_id,
           environment: 'production',
           environmentUrl: url

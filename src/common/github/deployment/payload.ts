@@ -32,7 +32,7 @@ const decodeV1 = Schema.decodeUnknownOption(
  * A decoded payload. `legacy` marks a V1 one, whose account and project come
  * from inputs rather than from the payload.
  */
-export type DecodedPayload = PayloadGithubDeploymentV2 & {legacy: boolean}
+type DecodedPayload = PayloadGithubDeploymentV2 & {legacy: boolean}
 
 export const getPayload = Effect.fn('getPayload')(function* (
   payload: unknown

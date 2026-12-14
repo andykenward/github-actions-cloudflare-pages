@@ -16,7 +16,7 @@ import {
   CLOUDFLARE_ACCOUNT_ID,
   CLOUDFLARE_API_TOKEN,
   WRANGLER_OUTPUT_FILE_PATH
-} from '@/common/cloudflare/deployment/wrangler.js'
+} from '@/common/cloudflare/wrangler.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
 import RESPONSE_NOT_FOUND_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments-not-found.response.json' with {type: 'json'}

@@ -195,9 +195,7 @@ describe('delete', () => {
           'delete - Keeping the latest 1 deployments of each Cloudflare product'
         )
         // Listed newest first, so the first is kept.
-        expect(
-          vi.mocked(batchDelete).mock.calls.map(([{node_id}]) => node_id)
-        ).toStrictEqual(['DE_2', 'DE_3'])
+        expect(deletedIds()).toStrictEqual(['DE_2', 'DE_3'])
       }).pipe(
         Effect.provide(
           listing([withId('DE_1'), withId('DE_2'), withId('DE_3')])
@@ -255,9 +253,7 @@ describe('delete', () => {
         expect(warning).toHaveBeenCalledWith(
           'delete - Deleting the oldest 500 of 501 deployments; re-run to delete the rest'
         )
-        const deleted = vi
-          .mocked(batchDelete)
-          .mock.calls.map(([{node_id}]) => node_id)
+        const deleted = deletedIds()
         expect(deleted).toHaveLength(500)
         // Listed newest first: the newest, DE_0, is the one left over.
         expect(deleted).not.toContain('DE_0')

@@ -1,7 +1,10 @@
 import {readFileSync} from 'node:fs'
 import {appendFile} from 'node:fs/promises'
 
-import {WRANGLER_OUTPUT_FILE_PATH} from '@/common/cloudflare/deployment/wrangler.js'
+import {vi} from 'vitest'
+
+import {WRANGLER_OUTPUT_FILE_PATH} from '@/common/cloudflare/wrangler.js'
+import {execFileAsync} from '@/common/utils.js'
 
 /** The `execFileAsync` options a wrangler mock reads. */
 export type ExecFileOptions = {env: NodeJS.ProcessEnv}
@@ -29,7 +32,7 @@ export const wranglerReporting =
  * ND-JSON, such as a `__fixtures__/wrangler/` file) to its output file, then
  * succeeding with `stdout`.
  */
-export const wranglerWriting =
+const wranglerWriting =
   (output: string, stdout = 'success') =>
   async (
     _file: string,
@@ -43,3 +46,13 @@ export const wranglerWriting =
 /** The contents of `__fixtures__/wrangler/<name>.output.jsonl`. */
 export const wranglerFixture = (name: string): string =>
   readFileSync(`__fixtures__/wrangler/${name}.output.jsonl`, 'utf8')
+
+/**
+ * Has the mocked `execFileAsync` behave once like wrangler writing `output`.
+ * The test file must `vi.mock` `@/common/utils.js`.
+ */
+export const mockWrangler = (output: string, stdout?: string): void => {
+  vi.mocked(execFileAsync).mockImplementationOnce(
+    wranglerWriting(output, stdout) as never
+  )
+}

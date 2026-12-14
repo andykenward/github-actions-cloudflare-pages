@@ -28,8 +28,6 @@ import {CloudflareApiTestLayer} from '@/tests/helpers/layers.js'
 
 vi.mock(import('@actions/core'))
 
-const PREVIEW = WORKERS_PREVIEW_CLOUDFLARE
-
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
 describe('deleteWorkersDeployment', () => {
@@ -74,7 +72,7 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(PREVIEW)
+      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE)
 
       expect(info).toHaveBeenCalledWith(
         `Cloudflare Workers preview deployment deleted: ${MOCK_PREVIEW_DEPLOYMENT_ID}`
@@ -102,7 +100,7 @@ describe('deleteWorkersDeployment', () => {
           'DELETE'
         )
 
-        yield* deleteWorkersDeployment(PREVIEW)
+        yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE)
 
         expect(info).toHaveBeenCalledWith(
           `Cloudflare Workers Preview deleted, as ${MOCK_PREVIEW_DEPLOYMENT_ID} was its latest deployment: ${MOCK_PREVIEW_ID}`
@@ -114,7 +112,7 @@ describe('deleteWorkersDeployment', () => {
     {gone: 'deployment', response: RESPONSE_NOT_FOUND},
     {gone: 'Preview', response: RESPONSE_PREVIEW_NOT_FOUND},
     {gone: 'Worker', response: RESPONSE_WORKER_NOT_FOUND}
-  ])('counts a deployment whose  is gone as deleted', ({gone, response}) =>
+  ])('counts a deployment whose $gone is gone as deleted', ({gone, response}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
@@ -125,7 +123,7 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(PREVIEW)
+      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE)
 
       expect(warning).toHaveBeenCalledWith(
         `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${MOCK_PREVIEW_DEPLOYMENT_ID}`
@@ -150,7 +148,7 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(PREVIEW)
+      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE)
 
       expect(warning).toHaveBeenCalledOnce()
     }).pipe(Effect.provide(CloudflareApiTestLayer))
@@ -167,7 +165,9 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      const failure = yield* Effect.flip(deleteWorkersDeployment(PREVIEW))
+      const failure = yield* Effect.flip(
+        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE)
+      )
 
       expect(failure._tag).toBe('CloudflareApiError')
       expect(warning).not.toHaveBeenCalled()

@@ -22,7 +22,8 @@ import {
   getMockApi,
   MOCK_ACCOUNT_ID,
   MOCK_WORKER_LOG_URL,
-  MOCK_WORKER_NAME
+  MOCK_WORKER_NAME,
+  MOCK_PREVIEW_DEPLOYMENT_URL
 } from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
@@ -185,7 +186,7 @@ describe('createGitHubDeployment', () => {
     Effect.gen(function* () {
       expect.assertions(1)
 
-      const url = 'https://7250a33c-gha-pages-spike.example.workers.dev'
+      const url = MOCK_PREVIEW_DEPLOYMENT_URL
       const logUrl = MOCK_WORKER_LOG_URL
       interceptCreateDeployment(
         `{"url":"${url}","cloudflare":{"id":"d-1","accountId":"${MOCK_ACCOUNT_ID}","workerName":"${MOCK_WORKER_NAME}","environment":"preview","previewId":"p-1"}}`,

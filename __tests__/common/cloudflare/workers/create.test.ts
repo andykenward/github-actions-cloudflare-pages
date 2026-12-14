@@ -4,31 +4,41 @@ import * as Effect from 'effect/Effect'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
 import {
-  CLOUDFLARE_ACCOUNT_ID,
-  CLOUDFLARE_API_TOKEN
-} from '@/common/cloudflare/deployment/wrangler.js'
-import {
   createWorkersDeployment,
+  isWorkersWranglerVersion,
   isPreviewName,
   productionDeployment,
   targetUrl
 } from '@/common/cloudflare/workers/create.js'
+import {
+  CLOUDFLARE_ACCOUNT_ID,
+  CLOUDFLARE_API_TOKEN
+} from '@/common/cloudflare/wrangler.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
+import {WORKERS_PREVIEW_CLOUDFLARE} from '@/fixtures/github-deployment.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_PREVIEW_DEPLOYMENT_ID,
-  MOCK_PREVIEW_ID,
   MOCK_WORKER_LOG_URL,
-  MOCK_WORKER_NAME
+  MOCK_WORKER_NAME,
+  MOCK_PREVIEW_DEPLOYMENT_URL,
+  MOCK_PREVIEW_URL,
+  MOCK_WORKER_URL,
+  MOCK_WORKER_VERSION_ID
 } from '@/tests/helpers/api.js'
-import {wranglerWriting, wranglerFixture} from '@/tests/helpers/wrangler.js'
+import {wranglerFixture, mockWrangler} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@actions/core'))
 
 const PREVIEW_OUTPUT = wranglerFixture('preview')
 const DEPLOY_OUTPUT = wranglerFixture('deploy')
+/** `DEPLOY_OUTPUT` with the null Worker name wrangler's type allows. */
+const NAMELESS_DEPLOY_OUTPUT = DEPLOY_OUTPUT.replace(
+  `"worker_name":"${MOCK_WORKER_NAME}"`,
+  '"worker_name":null'
+)
 
 const SHA = 'ffac537e6cbbf934b08745a378932722df287a53'
 
@@ -77,6 +87,19 @@ describe(targetUrl, () => {
   })
 })
 
+describe(isWorkersWranglerVersion, () => {
+  test.each([
+    ['4.136.0', true],
+    ['4.171.0', true],
+    ['5.0.0', true],
+    ['4.137.0-beta.1', true],
+    ['4.135.9', false],
+    ['3.200.0', false]
+  ])('is %j for %s', (version, expected) => {
+    expect(isWorkersWranglerVersion(version)).toBe(expected)
+  })
+})
+
 describe(productionDeployment, () => {
   const entry = {
     type: 'deploy' as const,
@@ -113,9 +136,7 @@ describe('createWorkersDeployment', () => {
   it.effect('deploys a Preview named after the branch', () =>
     Effect.gen(function* () {
       expect.assertions(5)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(PREVIEW_OUTPUT) as never
-      )
+      mockWrangler(PREVIEW_OUTPUT)
 
       const {deployment, wranglerOutput} = yield* createWorkersDeployment({
         ...OPTIONS,
@@ -130,19 +151,13 @@ describe('createWorkersDeployment', () => {
       expect(deployment).toStrictEqual({
         product: 'Cloudflare Workers',
         id: MOCK_PREVIEW_DEPLOYMENT_ID,
-        url: 'https://7250a33c-gha-pages-spike.example.workers.dev',
-        alias: 'https://feature-x-gha-pages-spike.example.workers.dev',
+        url: MOCK_PREVIEW_DEPLOYMENT_URL,
+        alias: MOCK_PREVIEW_URL,
         environment: 'preview',
         nameLabel: 'Worker',
         name: MOCK_WORKER_NAME,
         logUrl: MOCK_WORKER_LOG_URL,
-        cloudflare: {
-          id: MOCK_PREVIEW_DEPLOYMENT_ID,
-          accountId: MOCK_ACCOUNT_ID,
-          workerName: MOCK_WORKER_NAME,
-          environment: 'preview',
-          previewId: MOCK_PREVIEW_ID
-        }
+        cloudflare: WORKERS_PREVIEW_CLOUDFLARE
       })
       expect(wranglerOutput).toBe('success')
       expect(setOutput).toHaveBeenCalledWith('environment', 'preview')
@@ -153,9 +168,7 @@ describe('createWorkersDeployment', () => {
   it.effect('passes the branch input and Worker name to wrangler preview', () =>
     Effect.gen(function* () {
       expect.assertions(1)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(PREVIEW_OUTPUT) as never
-      )
+      mockWrangler(PREVIEW_OUTPUT)
 
       yield* createWorkersDeployment({
         ...OPTIONS,
@@ -167,8 +180,8 @@ describe('createWorkersDeployment', () => {
       expect(wranglerArguments()).toStrictEqual([
         'preview',
         '--name=feature/x',
-        `--tag=${SHA}`,
-        `--worker-name=${MOCK_WORKER_NAME}`
+        `--worker-name=${MOCK_WORKER_NAME}`,
+        `--tag=${SHA}`
       ])
     }).pipe(Effect.provide(CommonLayer))
   )
@@ -176,9 +189,7 @@ describe('createWorkersDeployment', () => {
   it.effect('deploys to production with wrangler deploy', () =>
     Effect.gen(function* () {
       expect.assertions(3)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(DEPLOY_OUTPUT) as never
-      )
+      mockWrangler(DEPLOY_OUTPUT)
 
       const {deployment} = yield* createWorkersDeployment({
         ...OPTIONS,
@@ -188,15 +199,15 @@ describe('createWorkersDeployment', () => {
 
       expect(wranglerArguments()).toStrictEqual([
         'deploy',
-        `--tag=${SHA}`,
-        `--name=${MOCK_WORKER_NAME}`
+        `--name=${MOCK_WORKER_NAME}`,
+        `--tag=${SHA}`
       ])
       expect(deployment).toMatchObject({
-        id: '52be4293-2262-49cc-b721-9bbd4a663001',
-        url: 'https://gha-pages-spike.example.workers.dev',
+        id: MOCK_WORKER_VERSION_ID,
+        url: MOCK_WORKER_URL,
         environment: 'production',
         cloudflare: {
-          id: '52be4293-2262-49cc-b721-9bbd4a663001',
+          id: MOCK_WORKER_VERSION_ID,
           environment: 'production'
         }
       })
@@ -207,9 +218,7 @@ describe('createWorkersDeployment', () => {
   it.effect('scopes the credentials to the wrangler child process', () =>
     Effect.gen(function* () {
       expect.assertions(4)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(DEPLOY_OUTPUT) as never
-      )
+      mockWrangler(DEPLOY_OUTPUT)
 
       yield* createWorkersDeployment({...OPTIONS, environment: 'production'})
 
@@ -256,9 +265,7 @@ describe('createWorkersDeployment', () => {
     ({environment, command, output}) =>
       Effect.gen(function* () {
         expect.assertions(2)
-        vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerWriting(output) as never
-        )
+        mockWrangler(output)
 
         const error = yield* Effect.flip(
           createWorkersDeployment({...OPTIONS, environment})
@@ -274,14 +281,8 @@ describe('createWorkersDeployment', () => {
   it.effect('names the Worker from the input when wrangler reports none', () =>
     Effect.gen(function* () {
       expect.assertions(2)
-      const nameless = DEPLOY_OUTPUT.replace(
-        `"worker_name":"${MOCK_WORKER_NAME}"`,
-        '"worker_name":null'
-      )
-      expect(nameless).not.toBe(DEPLOY_OUTPUT)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(nameless) as never
-      )
+      expect(NAMELESS_DEPLOY_OUTPUT).not.toBe(DEPLOY_OUTPUT)
+      mockWrangler(NAMELESS_DEPLOY_OUTPUT)
 
       const {deployment} = yield* createWorkersDeployment({
         ...OPTIONS,
@@ -296,14 +297,7 @@ describe('createWorkersDeployment', () => {
   it.effect('fails when neither wrangler nor the input names the Worker', () =>
     Effect.gen(function* () {
       expect.assertions(1)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(
-          DEPLOY_OUTPUT.replace(
-            `"worker_name":"${MOCK_WORKER_NAME}"`,
-            '"worker_name":null'
-          )
-        ) as never
-      )
+      mockWrangler(NAMELESS_DEPLOY_OUTPUT)
 
       const error = yield* Effect.flip(
         createWorkersDeployment({...OPTIONS, environment: 'production'})
@@ -315,16 +309,33 @@ describe('createWorkersDeployment', () => {
     }).pipe(Effect.provide(CommonLayer))
   )
 
+  it.effect('fails before running wrangler older than 4.136.0', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      const error = yield* Effect.flip(
+        createWorkersDeployment({
+          ...OPTIONS,
+          environment: 'production',
+          wranglerVersion: '4.135.0'
+        })
+      )
+
+      expect(error.message).toBe(
+        'Workers Deployment: wrangler-version 4.135.0 is too old. Use 4.136.0 or newer.'
+      )
+      expect(execFileAsync).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
   it.effect('fails when the Preview has no URL', () =>
     Effect.gen(function* () {
       expect.assertions(1)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(
-          PREVIEW_OUTPUT.replaceAll(
-            /"(preview|deployment)_urls":\[[^\]]*\]/gu,
-            '"$1_urls":[]'
-          )
-        ) as never
+      mockWrangler(
+        PREVIEW_OUTPUT.replaceAll(
+          /"(preview|deployment)_urls":\[[^\]]*\]/gu,
+          '"$1_urls":[]'
+        )
       )
 
       const error = yield* Effect.flip(

@@ -7,7 +7,10 @@ import {
   MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_PREVIEW_ID,
   MOCK_PROJECT_NAME,
-  MOCK_WORKER_NAME
+  MOCK_WORKER_NAME,
+  MOCK_PREVIEW_DEPLOYMENT_URL,
+  MOCK_WORKER_URL,
+  MOCK_WORKER_VERSION_ID
 } from '@/tests/helpers/api.js'
 
 /** A listed deployment, as `getGitHubDeployments` decodes one. */
@@ -25,7 +28,6 @@ export const DEPLOYMENT: GitHubDeployment = {
   }
 }
 
-/** A listed Workers preview deployment, as the Workers action records it. */
 /** Where the Workers preview deployment below lives. */
 export const WORKERS_PREVIEW_CLOUDFLARE: WorkersCloudflare = {
   id: MOCK_PREVIEW_DEPLOYMENT_ID,
@@ -35,11 +37,12 @@ export const WORKERS_PREVIEW_CLOUDFLARE: WorkersCloudflare = {
   previewId: MOCK_PREVIEW_ID
 }
 
+/** A listed Workers preview deployment, as the Workers action records it. */
 export const WORKERS_PREVIEW_DEPLOYMENT: GitHubDeployment = {
   node_id: 'DE_kwDOJn0nrM5WorkersPreview',
   environment: 'preview',
   payload: {
-    url: 'https://7250a33c-gha-pages-spike.example.workers.dev',
+    url: MOCK_PREVIEW_DEPLOYMENT_URL,
     commentId: 'IC_kwDOJn0nrM5WorkersComment',
     cloudflare: WORKERS_PREVIEW_CLOUDFLARE
   }
@@ -50,9 +53,9 @@ export const WORKERS_PRODUCTION_DEPLOYMENT: GitHubDeployment = {
   node_id: 'DE_kwDOJn0nrM5WorkersProduction',
   environment: 'production',
   payload: JSON.stringify({
-    url: 'https://gha-pages-spike.example.workers.dev',
+    url: MOCK_WORKER_URL,
     cloudflare: {
-      id: '52be4293-2262-49cc-b721-9bbd4a663001',
+      id: MOCK_WORKER_VERSION_ID,
       accountId: MOCK_ACCOUNT_ID,
       workerName: MOCK_WORKER_NAME,
       environment: 'production'

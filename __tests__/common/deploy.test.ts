@@ -11,14 +11,16 @@ import {GitHubApiError} from '@/common/github/api/client.js'
 import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {CommonLayer} from '@/common/layer.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
-import {MOCK_ACCOUNT_ID, setMockApi} from '@/tests/helpers/api.js'
+import {
+  MOCK_ACCOUNT_ID,
+  setMockApi,
+  interceptEnvironmentAndRef,
+  MOCK_REF_ID
+} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/github/deployment/create.js'))
 vi.mock(import('@/common/github/comment.js'))
-
-const REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
 
 const DEPLOYMENT: Deployment = {
   product: 'Cloudflare Workers',
@@ -51,35 +53,9 @@ describe('runDeploy', () => {
 
   /** GitHub's answer for the environment: found, or not. */
   const interceptEnvironment = (found: boolean): void => {
-    mockApi.interceptGithub(
-      {
-        query: GetEnvironmentAndRefDocument,
-        variables: {
-          owner: 'andykenward',
-          repo: 'github-actions-cloudflare-pages',
-          environmentName: 'mock-github-environment',
-          qualifiedName: 'mock-github-head-ref'
-        }
-      },
-      found
-        ? {
-            data: {
-              repository: {
-                environment: {name: 'preview', id: 'EN_1'},
-                ref: {id: REF_ID}
-              }
-            }
-          }
-        : {
-            data: {repository: {environment: null, ref: {id: REF_ID}}},
-            errors: [
-              {
-                type: 'NOT_FOUND',
-                path: ['repository', 'environment'],
-                message: 'Could not resolve to an Environment.'
-              }
-            ]
-          }
+    interceptEnvironmentAndRef(
+      mockApi,
+      found ? {name: 'preview', id: 'EN_1'} : undefined
     )
   }
 
@@ -110,7 +86,7 @@ describe('runDeploy', () => {
       expect(createGitHubDeployment).toHaveBeenCalledExactlyOnceWith({
         deployment: DEPLOYMENT,
         commentId: 'mock-comment-id',
-        environment: {name: 'preview', id: 'EN_1', refId: REF_ID}
+        environment: {name: 'preview', id: 'EN_1', refId: MOCK_REF_ID}
       })
     }).pipe(Effect.provide(CommonLayer))
   )

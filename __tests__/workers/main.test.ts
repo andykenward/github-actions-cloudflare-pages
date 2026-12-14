@@ -8,23 +8,22 @@ import type {MockApi} from '@/tests/helpers/api.js'
 import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
 import {INPUT_KEY_CLOUDFLARE_ENVIRONMENT} from '@/input-keys'
 import {
   MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_PREVIEW_ID,
-  setMockApi
+  setMockApi,
+  interceptEnvironmentAndRef,
+  MOCK_REF_ID
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
-import {wranglerWriting, wranglerFixture} from '@/tests/helpers/wrangler.js'
+import {wranglerFixture, mockWrangler} from '@/tests/helpers/wrangler.js'
 import {run, WorkersLayer} from '@/workers/main.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@/common/github/deployment/create.js'))
 vi.mock(import('@/common/github/comment.js'))
-
-const REF_ID = 'MDg6Q2hlY2tSdW4xMjM0NTY3ODk='
 
 const ENVIRONMENT = {name: 'preview', id: 'EN_kwDOJn0nrM5D_l8n'}
 
@@ -33,18 +32,7 @@ describe('workers', () => {
 
   beforeEach(() => {
     mockApi = setMockApi()
-    mockApi.interceptGithub(
-      {
-        query: GetEnvironmentAndRefDocument,
-        variables: {
-          owner: 'andykenward',
-          repo: 'github-actions-cloudflare-pages',
-          environmentName: 'mock-github-environment',
-          qualifiedName: 'mock-github-head-ref'
-        }
-      },
-      {data: {repository: {environment: ENVIRONMENT, ref: {id: REF_ID}}}}
-    )
+    interceptEnvironmentAndRef(mockApi, ENVIRONMENT)
   })
 
   afterEach(async () => {
@@ -56,9 +44,7 @@ describe('workers', () => {
   it.effect('deploys a Preview, comments and records it', () =>
     Effect.gen(function* () {
       expect.assertions(3)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(wranglerFixture('preview')) as never
-      )
+      mockWrangler(wranglerFixture('preview'))
 
       yield* run
 
@@ -75,7 +61,7 @@ describe('workers', () => {
           cloudflare: expect.objectContaining({previewId: MOCK_PREVIEW_ID})
         }),
         commentId: 'mock-comment-id',
-        environment: {...ENVIRONMENT, refId: REF_ID}
+        environment: {...ENVIRONMENT, refId: MOCK_REF_ID}
       })
     }).pipe(Effect.provide(WorkersLayer))
   )
@@ -86,9 +72,7 @@ describe('workers', () => {
 
     return Effect.gen(function* () {
       expect.assertions(2)
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerWriting(wranglerFixture('deploy')) as never
-      )
+      mockWrangler(wranglerFixture('deploy'))
 
       yield* run
 
