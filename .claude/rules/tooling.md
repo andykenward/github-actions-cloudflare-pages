@@ -49,7 +49,10 @@ paths:
 
 ## Bundling (`esbuild.config.js`)
 
-- A banner adds a `createRequire` shim; `wrangler` is external; minification is syntax + whitespace only (`keepNames`); sourcemaps are on.
+- A banner adds a `createRequire` shim; `wrangler` is external; minification is syntax, whitespace and identifiers, with `keepNames` so function and class names stay readable in errors.
+- Sourcemaps are on with `sourcesContent: false`: they point at `src/` and `node_modules` instead of embedding them (each map ~400 KB instead of ~6.5 MB). Node reads them only under `--enable-source-maps`, which maps stack frames to `src/` lines without the embedded sources.
+- `effect` is ~83% of each bundle (its runtime and `Schema`); our own code is ~40 KB.
+- The Actions runner runs an action from GitHub's archive of the repo (`TarballUrl` in actions/runner `ActionManager.cs`), not a clone. `.gitattributes` is a keep-list: `* export-ignore`, then `-export-ignore` on the `action.yml` files, `dist/**` (minus `*.map`), `skills/**`, `LICENSE` and `.github/actions/**` (~0.23 MB, from 15.6 MB). The last is for this repo's own workflows: `$/.github/actions/setup-pnpm` is downloaded from the same archive, and dropping it failed every job that uses it in "Set up job" (#1032). A new sub-action, composite action or runtime file must be added there, or it works in a git checkout and fails when the runner downloads it. `pnpm run check:archive` (`bin/check-archive.ts`, run by `check-dist.yml`) lists `git archive` and fails when an `action.yml` or a file its `runs` names is missing; a folder needs `-export-ignore` on both `/dir` and `/dir/**`.
 - The `sideEffectFree` plugin marks `undici` / `tunnel` side-effect-free so the unused OIDC proxy path pulled in by `@actions/core` → `@actions/http-client` is tree-shaken (~570 KB, 70% of each bundle). CommonJS deps without a `sideEffects` field are otherwise kept whole — enable esbuild's `metafile` and inspect it before blaming the bundler.
 
 ## Hooks and editor

@@ -38,9 +38,16 @@ const config = {
   target: 'node24',
   platform: 'node',
   sourcemap: true,
+  // The maps point at src/ and node_modules instead of embedding them: 95%
+  // smaller. Node reads maps only with --enable-source-maps, and maps frames
+  // to file and line without the embedded sources.
+  sourcesContent: false,
   legalComments: 'external',
   logLevel: 'info',
   minify: false,
+  // Shortens local names (37% smaller); keepNames keeps function and class
+  // names readable in errors.
+  minifyIdentifiers: true,
   minifySyntax: true,
   minifyWhitespace: true,
   external: ['wrangler'],

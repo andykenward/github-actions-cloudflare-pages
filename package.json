@@ -22,6 +22,7 @@
     "all": "node bin/sync-versions.ts && pnpm run knip && pnpm run codegen && pnpm run codegen:events && pnpm run codegen:cloudflare && pnpm run tsc:check && pnpm run format && pnpm run lint && pnpm run test && pnpm run build",
     "build": "rm -rf ./dist/* && node ./esbuild.config.js",
     "changeset": "changeset",
+    "check:archive": "node bin/check-archive.ts",
     "codegen": "graphql-codegen --config graphql.config.ts",
     "codegen:cloudflare": "node bin/codegen/cloudflare.ts && pnpm run format",
     "codegen:events": "node bin/codegen/github-workflow-events.ts && pnpm run format",
