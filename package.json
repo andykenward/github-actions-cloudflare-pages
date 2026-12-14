@@ -54,8 +54,8 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "1.0.1",
-    "@changesets/cli": "3.0.3",
+    "@changesets/changelog-github": "2.0.0",
+    "@changesets/cli": "3.1.0",
     "@effect/openapi-generator": "4.2.1",
     "@effect/tsgo": "0.76.0",
     "@effect/vitest": "4.2.1",
