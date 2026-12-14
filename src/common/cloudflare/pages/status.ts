@@ -11,20 +11,20 @@ import * as Schema from 'effect/Schema'
 import type {GitHubContext} from '@/common/github/context.js'
 
 import type {CloudflareApi, CloudflareApiError} from '../api/client.js'
-import type {CloudflareApiEndpoint} from '../api/endpoints.js'
+import type {PagesEndpoint} from '../api/endpoints.js'
 import type {PagesDeployment} from '../types.js'
 
-import {findCloudflareLatestDeployment, getCloudflareDeployment} from './get.js'
+import {findPagesLatestDeployment, getPagesDeployment} from './get.js'
 
 const PREFIX = `Status Of Deployment:`
 
 /**
  * How long to wait between polls. A `Context.Reference` rather than an
  * argument: production never overrides it, and tests provide zero instead of
- * threading a test-only option through `createCloudflareDeployment`.
+ * threading a test-only option through `createPagesDeployment`.
  */
 export const PollInterval = Context.Reference<Duration.Duration>(
-  'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollInterval',
+  'github-actions-cloudflare-pages/common/cloudflare/pages/status/PollInterval',
   {defaultValue: () => Duration.seconds(1)}
 )
 
@@ -36,7 +36,7 @@ const POLL_TIMEOUT_MINUTES = 10
  * killed it.
  */
 export const PollTimeout = Context.Reference<Duration.Duration>(
-  'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollTimeout',
+  'github-actions-cloudflare-pages/common/cloudflare/pages/status/PollTimeout',
   {defaultValue: () => Duration.minutes(POLL_TIMEOUT_MINUTES)}
 )
 
@@ -49,7 +49,7 @@ const POLL_COUNT_MAX = 1000
 
 /** The most polls a deploy makes before giving up, whatever the clock says. */
 export const PollCountMax = Context.Reference<number>(
-  'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollCountMax',
+  'github-actions-cloudflare-pages/common/cloudflare/pages/status/PollCountMax',
   {defaultValue: () => POLL_COUNT_MAX}
 )
 
@@ -79,7 +79,7 @@ class DeploymentPollTimeoutError extends Schema.TaggedError<
   {readonly brand: unique symbol}
 >()('DeploymentPollTimeoutError', {message: Schema.String}) {}
 
-export type DeploymentTarget = CloudflareApiEndpoint & {
+export type DeploymentTarget = PagesEndpoint & {
   /**
    * The id wrangler reported. Without one, the deployment is found by commit
    * hash.
@@ -97,8 +97,8 @@ const pollOnce = Effect.fn('pollOnce')(function* (
   const {deploymentId, ...endpoint} = target
   const deployment =
     deploymentId === undefined
-      ? yield* findCloudflareLatestDeployment(endpoint)
-      : yield* getCloudflareDeployment({...endpoint, deploymentId})
+      ? yield* findPagesLatestDeployment(endpoint)
+      : yield* getPagesDeployment({...endpoint, deploymentId})
 
   if (deployment === undefined) {
     return yield* new DeploymentPendingError({reason: 'not-registered'})
@@ -163,42 +163,42 @@ const isRetryable = (
  * pending stage and a transient failure (`isTransientError`) are retried on
  * the same bounded schedule; any other `CloudflareApiError` fails at once.
  */
-export const statusCloudflareDeployment = Effect.fn(
-  'statusCloudflareDeployment'
-)(function* (target: DeploymentTarget) {
-  const pollInterval = yield* PollInterval
-  const pollTimeout = yield* PollTimeout
-  const pollCountMax = yield* PollCountMax
-  assert.ok(pollCountMax >= 1)
-  assert.ok(Duration.toMillis(pollTimeout) > 0)
+export const statusPagesDeployment = Effect.fn('statusPagesDeployment')(
+  function* (target: DeploymentTarget) {
+    const pollInterval = yield* PollInterval
+    const pollTimeout = yield* PollTimeout
+    const pollCountMax = yield* PollCountMax
+    assert.ok(pollCountMax >= 1)
+    assert.ok(Duration.toMillis(pollTimeout) > 0)
 
-  return yield* pollOnce(target).pipe(
-    // A user can't act on a blip that the next poll recovers from, so it goes
-    // to the debug log; one that exhausts the schedule still fails the step.
-    Effect.tapErrorTag('CloudflareApiError', error =>
-      Effect.sync(() => debug(`${PREFIX} ${error.message}`))
-    ),
-    Effect.retry({
-      while: isRetryable,
-      // Bounded both ways. `times` counts schedule steps, and the effect runs
-      // once before the first step, so the poll runs at most `times + 1`.
-      schedule: Schedule.spaced(pollInterval).pipe(
-        Schedule.upTo({duration: pollTimeout, times: pollCountMax})
+    return yield* pollOnce(target).pipe(
+      // A user can't act on a blip that the next poll recovers from, so it goes
+      // to the debug log; one that exhausts the schedule still fails the step.
+      Effect.tapErrorTag('CloudflareApiError', error =>
+        Effect.sync(() => debug(`${PREFIX} ${error.message}`))
+      ),
+      Effect.retry({
+        while: isRetryable,
+        // Bounded both ways. `times` counts schedule steps, and the effect runs
+        // once before the first step, so the poll runs at most `times + 1`.
+        schedule: Schedule.spaced(pollInterval).pipe(
+          Schedule.upTo({duration: pollTimeout, times: pollCountMax})
+        )
+      }),
+      // `Schedule.upTo` is only observed on the following schedule step, so a
+      // hung request could outlive it. This is the actual ceiling.
+      Effect.timeout(pollTimeout),
+      // The poll ran out of time or polls, by either route: the retry schedule
+      // exhausted (propagating the last `DeploymentPendingError`) or the overall
+      // `Effect.timeout` fired. `CloudflareApiError` deliberately falls through
+      // so a failed request, transient or not, surfaces with its own message.
+      Effect.catchTag(
+        ['DeploymentPendingError', 'TimeoutError'],
+        () =>
+          new DeploymentPollTimeoutError({
+            message: `${PREFIX} timed out after ${Duration.format(pollTimeout)} waiting for the deploy stage to complete.`
+          })
       )
-    }),
-    // `Schedule.upTo` is only observed on the following schedule step, so a
-    // hung request could outlive it. This is the actual ceiling.
-    Effect.timeout(pollTimeout),
-    // The poll ran out of time or polls, by either route: the retry schedule
-    // exhausted (propagating the last `DeploymentPendingError`) or the overall
-    // `Effect.timeout` fired. `CloudflareApiError` deliberately falls through
-    // so a failed request, transient or not, surfaces with its own message.
-    Effect.catchTag(
-      ['DeploymentPendingError', 'TimeoutError'],
-      () =>
-        new DeploymentPollTimeoutError({
-          message: `${PREFIX} timed out after ${Duration.format(pollTimeout)} waiting for the deploy stage to complete.`
-        })
     )
-  )
-})
+  }
+)

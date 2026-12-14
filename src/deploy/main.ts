@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
-import {createCloudflareDeployment} from '@/common/cloudflare/deployment/create.js'
+import {createPagesDeployment} from '@/common/cloudflare/pages/create.js'
 import {runDeploy} from '@/common/deploy.js'
 import {CommonLayer} from '@/common/layer.js'
 
@@ -29,7 +29,7 @@ export const run = Effect.gen(function* () {
   } = yield* DeployInputs
 
   yield* runDeploy({
-    deploy: createCloudflareDeployment({
+    deploy: createPagesDeployment({
       accountId: cloudflareAccountId,
       projectName: cloudflareProjectName,
       directory,

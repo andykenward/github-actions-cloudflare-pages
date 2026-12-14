@@ -13,8 +13,8 @@ import {CloudflareApi} from '@/common/cloudflare/api/client.js'
 import {
   PollCountMax,
   PollTimeout,
-  statusCloudflareDeployment
-} from '@/common/cloudflare/deployment/status.js'
+  statusPagesDeployment
+} from '@/common/cloudflare/pages/status.js'
 import {GitHubContext} from '@/common/github/context.js'
 import {CommonLayer} from '@/common/layer.js'
 import RESPONSE_DEPLOYMENTS_IDLE from '@/responses/api.cloudflare.com/pages/deployments/deployments.idle.response.json' with {type: 'json'}
@@ -79,7 +79,7 @@ const withLatestStage = (
  * `Effect.fn` returns an anonymous function, so the title is a string.
  */
 // oxlint-disable-next-line vitest/prefer-describe-function-title
-describe('statusCloudflareDeployment', () => {
+describe('statusPagesDeployment', () => {
   let mockApi: MockApi
 
   beforeEach(() => {
@@ -100,8 +100,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {deployment, status} =
-        yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {deployment, status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
       expect(deployment.id).toMatchInlineSnapshot(
@@ -125,7 +124,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -145,7 +144,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -165,7 +164,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -189,8 +188,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {deployment, status} =
-        yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {deployment, status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
       expect(deployment.id).toBe(registered?.id)
@@ -207,7 +205,7 @@ describe('statusCloudflareDeployment', () => {
         .interceptCloudflare(MOCK_API_PATH_DEPLOYMENTS, RESPONSE_DEPLOYMENTS)
         .delay(200)
 
-      const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+      const error = yield* Effect.flip(statusPagesDeployment(API_ENDPOINT))
 
       expect(error).toMatchObject({
         _tag: 'DeploymentPollTimeoutError',
@@ -232,7 +230,7 @@ describe('statusCloudflareDeployment', () => {
         )
         .times(3)
 
-      const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+      const error = yield* Effect.flip(statusPagesDeployment(API_ENDPOINT))
 
       expect(error).toMatchObject({_tag: 'DeploymentPollTimeoutError'})
     }).pipe(
@@ -246,7 +244,7 @@ describe('statusCloudflareDeployment', () => {
       expect.assertions(1)
 
       const fiber = yield* Effect.forkChild(
-        Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+        Effect.flip(statusPagesDeployment(API_ENDPOINT))
       )
       yield* TestClock.adjust(Duration.minutes(10))
 
@@ -273,7 +271,7 @@ describe('statusCloudflareDeployment', () => {
           withLatestStage(stage, status)
         )
 
-        const result = yield* statusCloudflareDeployment(API_ENDPOINT)
+        const result = yield* statusPagesDeployment(API_ENDPOINT)
 
         expect(result.status).toBe(status)
       }).pipe(Effect.provide(TestLayer))
@@ -292,7 +290,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -310,7 +308,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -329,7 +327,7 @@ describe('statusCloudflareDeployment', () => {
         RESPONSE_DEPLOYMENTS
       )
 
-      const {status} = yield* statusCloudflareDeployment(API_ENDPOINT)
+      const {status} = yield* statusPagesDeployment(API_ENDPOINT)
 
       expect(status).toBe('success')
     }).pipe(Effect.provide(TestLayer))
@@ -345,7 +343,7 @@ describe('statusCloudflareDeployment', () => {
         .reply(502, '<html>Bad Gateway</html>')
         .times(2)
 
-      const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+      const error = yield* Effect.flip(statusPagesDeployment(API_ENDPOINT))
 
       expect(error).toMatchObject({
         _tag: 'CloudflareApiError',
@@ -367,7 +365,7 @@ describe('statusCloudflareDeployment', () => {
         404
       )
 
-      const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+      const error = yield* Effect.flip(statusPagesDeployment(API_ENDPOINT))
 
       expect(error).toMatchObject({
         _tag: 'CloudflareApiError',
@@ -386,7 +384,7 @@ const deploymentResponse = (status: LatestStage['status']) => ({
   }
 })
 
-describe('statusCloudflareDeployment with a deployment id', () => {
+describe('statusPagesDeployment with a deployment id', () => {
   let mockApi: MockApi
 
   beforeEach(() => {
@@ -414,7 +412,7 @@ describe('statusCloudflareDeployment with a deployment id', () => {
         deploymentResponse('success')
       )
 
-      const {deployment, status} = yield* statusCloudflareDeployment({
+      const {deployment, status} = yield* statusPagesDeployment({
         ...API_ENDPOINT,
         deploymentId: MOCK_DEPLOYMENT_ID
       })

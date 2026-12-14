@@ -3,7 +3,7 @@ paths:
   - '__generated__/cloudflare/**'
   - 'src/common/inputs.ts'
   - 'src/common/cloudflare/wrangler.ts'
-  - 'src/common/cloudflare/deployment/wrangler.ts'
+  - 'src/common/cloudflare/pages/wrangler.ts'
   - 'src/common/cloudflare/workers/**'
   - 'bin/sync-versions.ts'
 ---
@@ -23,7 +23,7 @@ Whenever `devDependencies.wrangler` changes (a Dependabot cloudflare-group PR or
 
    Under about ten releases, read `range.md` in full. Otherwise search it case-insensitively for `pages`, `preview`, `wrangler deploy`, `WRANGLER_OUTPUT_FILE`, `CLOUDFLARE_`, `API token`, `deprecat`, `retry`, `Node`, `security`, `GHSA` and `undici`. Most entries are about Worker bundling or bindings and don't apply; anything touching `wrangler preview`, `wrangler deploy` or their output-file entries (`preview`, `deploy`) does, since `/workers` parses them (`src/common/cloudflare/workers/wrangler.ts`; minimum `4.136.0`, the first that writes `worker_name` in the `preview` entry); a security fix in a bundled dependency does, as a reason to take the bump promptly.
 
-3. **Check the Pages types.** They and the generated client come from Cloudflare's OpenAPI schema (`cloudflare/api-schemas`), not from wrangler, so `git diff origin/main -- __generated__/cloudflare/` shows API drift since the last regeneration and is often empty. Reworded descriptions are noise. Diff or not, confirm every value of the enums the action branches on is handled: `latest_stage.status` and `name` (`pollOnce` in `src/common/cloudflare/deployment/status.ts` treats an unknown status as still pending, so an unhandled terminal status polls to the 10-minute timeout), `skip_reason`, `environment`. Note any new field on `pages_deployment` worth an output or a summary row.
+3. **Check the Pages types.** They and the generated client come from Cloudflare's OpenAPI schema (`cloudflare/api-schemas`), not from wrangler, so `git diff origin/main -- __generated__/cloudflare/` shows API drift since the last regeneration and is often empty. Reworded descriptions are noise. Diff or not, confirm every value of the enums the action branches on is handled: `latest_stage.status` and `name` (`pollOnce` in `src/common/cloudflare/pages/status.ts` treats an unknown status as still pending, so an unhandled terminal status polls to the 10-minute timeout), `skip_reason`, `environment`. Note any new field on `pages_deployment` worth an output or a summary row.
 4. **Compare the two versions**, because the release notes omit detail. Read; never execute a downloaded package.
    - **Source first** — readable TypeScript, fetched from GitHub at the release tags (wrangler's source isn't vendored: the action never imports it, and a single snapshot can't show a difference). List the commits that touched the Pages code in the range, then diff the deploy command itself:
 

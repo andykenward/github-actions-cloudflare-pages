@@ -16,7 +16,7 @@ import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 import {
   deploymentIdFrom,
   wranglerPagesDeploy
-} from '@/common/cloudflare/deployment/wrangler.js'
+} from '@/common/cloudflare/pages/wrangler.js'
 import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
 import {

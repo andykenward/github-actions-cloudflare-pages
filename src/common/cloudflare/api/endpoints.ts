@@ -1,18 +1,18 @@
 import {url} from '@/common/html.js'
 
-export type CloudflareApiEndpoint = {
+export type PagesEndpoint = {
   accountId: string
   projectName: string
 }
 
 /** The deployment's page in the Cloudflare dashboard, with its build log. */
-export const getCloudflareLogEndpoint = ({
+export const getPagesLogEndpoint = ({
   id,
   accountId,
   projectName
 }: {
   id: string
-} & CloudflareApiEndpoint): string =>
+} & PagesEndpoint): string =>
   url(
     'https://dash.cloudflare.com',
     accountId,

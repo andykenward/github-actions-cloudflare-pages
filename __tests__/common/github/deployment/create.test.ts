@@ -8,7 +8,7 @@ import type {Environment} from '@/common/github/environment.js'
 import type {CreateGitHubDeploymentMutation} from '@/gql/graphql.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
+import {pagesDeployment} from '@/common/cloudflare/pages/create.js'
 import {workersDeployment} from '@/common/cloudflare/workers/create.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {CommonLayer} from '@/common/layer.js'

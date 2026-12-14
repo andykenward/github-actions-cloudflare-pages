@@ -28,9 +28,7 @@ const PROJECT_NOT_FOUND_CODE = 8_000_007
  * doesn't — and fails with `CloudflareApiError` otherwise; the caller decides
  * what a failed delete means.
  */
-export const deleteCloudflareDeployment = Effect.fn(
-  'deleteCloudflareDeployment'
-)(
+export const deletePagesDeployment = Effect.fn('deletePagesDeployment')(
   function* (
     {
       id,

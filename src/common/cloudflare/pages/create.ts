@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {CloudflareApiEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import type {PagesEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
-import {getCloudflareLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import {getPagesLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {
   setDeploymentOutputs,
   summaryCommitRows,
@@ -24,8 +24,8 @@ import {logVerbatim} from '@/common/utils.js'
 
 import type {DeploymentStatus} from './status.js'
 
-import {getCloudflareDeploymentAlias} from './get.js'
-import {statusCloudflareDeployment} from './status.js'
+import {getPagesDeploymentAlias} from './get.js'
+import {statusPagesDeployment} from './status.js'
 import {wranglerPagesDeploy} from './wrangler.js'
 
 const PREFIX = `Create Deployment:`
@@ -65,12 +65,12 @@ class CreateDeploymentError extends Schema.TaggedError<
   static readonly buildEnded = (
     status: BuildEndedStatus,
     deployment: PagesDeployment,
-    endpoint: CloudflareApiEndpoint
+    endpoint: PagesEndpoint
   ): CreateDeploymentError => {
     const {skip_reason} = deployment
     const reason =
       status === 'skipped' && skip_reason ? ` (${skip_reason})` : ''
-    const logUrl = getCloudflareLogEndpoint({id: deployment.id, ...endpoint})
+    const logUrl = getPagesLogEndpoint({id: deployment.id, ...endpoint})
     return new CreateDeploymentError({
       message: `${PREFIX} the Cloudflare Pages build ${BUILD_OUTCOMES[status]}${reason}. Build log: ${logUrl}`
     })
@@ -78,7 +78,7 @@ class CreateDeploymentError extends Schema.TaggedError<
 }
 
 /** The job summary table; every cell is built with `src/common/html.ts`. */
-const createCloudflareDeploymentSummary =
+const createPagesDeploymentSummary =
   ({
     deployment,
     status,
@@ -121,13 +121,13 @@ export const pagesDeployment = (
   assert.ok(id.length > 0)
   assert.ok(accountId.length > 0)
   const cloudflare = {id, accountId, projectName}
-  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  const logUrl = getPagesLogEndpoint(cloudflare)
   assert.ok(URL.canParse(logUrl))
   return {
     product: 'Cloudflare Pages',
     id,
     url,
-    alias: getCloudflareDeploymentAlias(deployment),
+    alias: getPagesDeploymentAlias(deployment),
     environment,
     nameLabel: 'Project',
     name: projectName,
@@ -136,72 +136,72 @@ export const pagesDeployment = (
   }
 }
 
-export const createCloudflareDeployment = Effect.fn(
-  'createCloudflareDeployment'
-)(function* ({
-  accountId,
-  projectName,
-  directory,
-  workingDirectory = '',
-  branch: branchOverride,
-  wranglerVersion
-}: {
-  accountId: string
-  projectName: string
-  directory: string
-  workingDirectory?: string
-  branch?: string
-  wranglerVersion: string
-}) {
-  const {cloudflareApiToken} = yield* CommonInputs
-  const {repo, branch: contextBranch, sha: commitHash} = yield* GitHubContext
-
-  const branch = branchOverride ?? contextBranch
-
-  const {stdout, deploymentId} = yield* wranglerPagesDeploy({
-    wranglerVersion,
-    apiToken: cloudflareApiToken,
+export const createPagesDeployment = Effect.fn('createPagesDeployment')(
+  function* ({
     accountId,
     projectName,
     directory,
-    branch,
-    commitHash,
-    workingDirectory
-  })
-  logVerbatim(stdout)
+    workingDirectory = '',
+    branch: branchOverride,
+    wranglerVersion
+  }: {
+    accountId: string
+    projectName: string
+    directory: string
+    workingDirectory?: string
+    branch?: string
+    wranglerVersion: string
+  }) {
+    const {cloudflareApiToken} = yield* CommonInputs
+    const {repo, branch: contextBranch, sha: commitHash} = yield* GitHubContext
 
-  // Poll the deployment wrangler created until it reaches a terminal stage.
-  const {deployment, status} = yield* statusCloudflareDeployment({
-    accountId,
-    projectName,
-    deploymentId
-  })
+    const branch = branchOverride ?? contextBranch
 
-  const record = pagesDeployment(deployment, accountId)
-  setDeploymentOutputs(record, stdout)
-
-  yield* writeSummary(
-    createCloudflareDeploymentSummary({
-      deployment,
-      status,
-      alias: record.alias,
-      stdout,
-      repo
-    }),
-    CreateDeploymentError.from
-  )
-
-  /**
-   * A failed, canceled or skipped build fails the step — but only once the
-   * outputs and summary are written, so both still describe it. No comment or
-   * GitHub Deployment records a broken deploy as green.
-   */
-  if (status !== 'success') {
-    return yield* CreateDeploymentError.buildEnded(status, deployment, {
+    const {stdout, deploymentId} = yield* wranglerPagesDeploy({
+      wranglerVersion,
+      apiToken: cloudflareApiToken,
       accountId,
-      projectName
+      projectName,
+      directory,
+      branch,
+      commitHash,
+      workingDirectory
     })
-  }
+    logVerbatim(stdout)
 
-  return {deployment: record, wranglerOutput: stdout}
-})
+    // Poll the deployment wrangler created until it reaches a terminal stage.
+    const {deployment, status} = yield* statusPagesDeployment({
+      accountId,
+      projectName,
+      deploymentId
+    })
+
+    const record = pagesDeployment(deployment, accountId)
+    setDeploymentOutputs(record, stdout)
+
+    yield* writeSummary(
+      createPagesDeploymentSummary({
+        deployment,
+        status,
+        alias: record.alias,
+        stdout,
+        repo
+      }),
+      CreateDeploymentError.from
+    )
+
+    /**
+     * A failed, canceled or skipped build fails the step — but only once the
+     * outputs and summary are written, so both still describe it. No comment or
+     * GitHub Deployment records a broken deploy as green.
+     */
+    if (status !== 'success') {
+      return yield* CreateDeploymentError.buildEnded(status, deployment, {
+        accountId,
+        projectName
+      })
+    }
+
+    return {deployment: record, wranglerOutput: stdout}
+  }
+)

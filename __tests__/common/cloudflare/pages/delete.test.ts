@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {FetchResult} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {deleteCloudflareDeployment} from '@/common/cloudflare/deployment/delete.js'
+import {deletePagesDeployment} from '@/common/cloudflare/pages/delete.js'
 import RESPONSE_DELETE_NOT_FOUND from '@/responses/api.cloudflare.com/pages/deployments/deployments-delete-not-found.response.json' with {type: 'json'}
 import RESPONSE_DELETE from '@/responses/api.cloudflare.com/pages/deployments/deployments-delete.response.json' with {type: 'json'}
 import RESPONSE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/projects/project-not-found.response.json' with {type: 'json'}
@@ -37,7 +37,7 @@ const REQUEST_FAILED = `A request to the Cloudflare API (https://api.cloudflare.
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
-describe('deleteCloudflareDeployment', () => {
+describe('deletePagesDeployment', () => {
   let mockApi: MockApi
 
   beforeEach(() => {
@@ -61,9 +61,7 @@ describe('deleteCloudflareDeployment', () => {
         'DELETE'
       )
 
-      expect(
-        yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
-      ).toBeUndefined()
+      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBeUndefined()
       expect(info).toHaveBeenCalledWith(
         `Cloudflare Deployment Deleted: ${MOCK_DEPLOYMENT_ID}`
       )
@@ -82,9 +80,7 @@ describe('deleteCloudflareDeployment', () => {
         'DELETE'
       )
 
-      expect(
-        yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
-      ).toBeUndefined()
+      expect(yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)).toBeUndefined()
       expect(warning).toHaveBeenCalledWith(
         `Cloudflare Deployment might have been deleted already: ${MOCK_DEPLOYMENT_ID}`
       )
@@ -107,7 +103,7 @@ describe('deleteCloudflareDeployment', () => {
         )
 
         expect(
-          yield* deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+          yield* deletePagesDeployment(DEPLOYMENT, EMBEDDED)
         ).toBeUndefined()
         expect(warning).toHaveBeenCalledWith(
           `Cloudflare Pages project ${MOCK_PROJECT_NAME} no longer exists, so neither does deployment ${MOCK_DEPLOYMENT_ID}`
@@ -145,7 +141,7 @@ describe('deleteCloudflareDeployment', () => {
       )
 
       const failure = yield* Effect.flip(
-        deleteCloudflareDeployment(DEPLOYMENT, FROM_INPUT)
+        deletePagesDeployment(DEPLOYMENT, FROM_INPUT)
       )
 
       expect(failure).toMatchObject({
@@ -166,7 +162,7 @@ describe('deleteCloudflareDeployment', () => {
         .reply(204, '')
 
       const failure = yield* Effect.flip(
-        deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+        deletePagesDeployment(DEPLOYMENT, EMBEDDED)
       )
 
       expect(failure).toMatchObject({
@@ -185,7 +181,7 @@ describe('deleteCloudflareDeployment', () => {
         .replyWithError(new Error('socket hang up'))
 
       const failure = yield* Effect.flip(
-        deleteCloudflareDeployment(DEPLOYMENT, EMBEDDED)
+        deletePagesDeployment(DEPLOYMENT, EMBEDDED)
       )
 
       expect(failure).toMatchObject({

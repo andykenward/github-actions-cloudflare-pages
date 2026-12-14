@@ -17,10 +17,10 @@ import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
 import {
-  getCloudflareLogEndpoint,
+  getPagesLogEndpoint,
   getWorkersLogEndpoint
 } from './cloudflare/api/endpoints.js'
-import {deleteCloudflareDeployment} from './cloudflare/deployment/delete.js'
+import {deletePagesDeployment} from './cloudflare/pages/delete.js'
 import {deleteWorkersDeployment} from './cloudflare/workers/delete.js'
 import {errorMessage} from './errors.js'
 import {formatGraphqlErrors, GitHubApi} from './github/api/client.js'
@@ -92,8 +92,8 @@ const batchDeleteProduct = (
     }
   }
   return {
-    logUrl: getCloudflareLogEndpoint(cloudflare),
-    remove: deleteCloudflareDeployment(cloudflare, {
+    logUrl: getPagesLogEndpoint(cloudflare),
+    remove: deletePagesDeployment(cloudflare, {
       projectGoneIsDeleted: !legacy
     }).pipe(Effect.as<WorkersDeleteOutcome>('delete-record'))
   }

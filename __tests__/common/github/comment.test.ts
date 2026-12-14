@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
+import {pagesDeployment} from '@/common/cloudflare/pages/create.js'
 import {workersDeployment} from '@/common/cloudflare/workers/create.js'
 import {GitHubApi} from '@/common/github/api/client.js'
 import {addComment, pullRequestToComment} from '@/common/github/comment.js'

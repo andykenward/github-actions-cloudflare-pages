@@ -11,7 +11,7 @@ import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 
-import {createCloudflareDeployment} from '@/common/cloudflare/deployment/create.js'
+import {createPagesDeployment} from '@/common/cloudflare/pages/create.js'
 import {
   CLOUDFLARE_ACCOUNT_ID,
   CLOUDFLARE_API_TOKEN,
@@ -44,7 +44,7 @@ const TestLayer = Layer.mergeAll(CommonLayer, NoPollDelay)
  * `Effect.fn` returns an anonymous function, so the title is a string.
  */
 // oxlint-disable-next-line vitest/prefer-describe-function-title
-describe('createCloudflareDeployment', () => {
+describe('createPagesDeployment', () => {
   describe('api calls', () => {
     let mockApi: MockApi
 
@@ -68,7 +68,7 @@ describe('createCloudflareDeployment', () => {
         })
 
         const error = yield* Effect.flip(
-          createCloudflareDeployment({
+          createPagesDeployment({
             accountId: 'mock-cloudflare-account-id',
             projectName: 'mock-cloudflare-project-name',
             directory: 'mock-directory',
@@ -109,7 +109,7 @@ describe('createCloudflareDeployment', () => {
         )
 
         const error = yield* Effect.flip(
-          createCloudflareDeployment({
+          createPagesDeployment({
             accountId: 'mock-cloudflare-account-id',
             projectName: 'mock-cloudflare-project-name',
             directory: 'mock-directory',
@@ -151,7 +151,7 @@ describe('createCloudflareDeployment', () => {
           200
         )
 
-        const {deployment, wranglerOutput} = yield* createCloudflareDeployment({
+        const {deployment, wranglerOutput} = yield* createPagesDeployment({
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
@@ -292,7 +292,7 @@ describe('createCloudflareDeployment', () => {
           200
         )
 
-        yield* createCloudflareDeployment({
+        yield* createPagesDeployment({
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
@@ -373,7 +373,7 @@ describe('createCloudflareDeployment', () => {
           200
         )
 
-        yield* createCloudflareDeployment({
+        yield* createPagesDeployment({
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
@@ -413,7 +413,7 @@ const deploymentResponse = (
   }
 })
 
-describe('createCloudflareDeployment with the deployment id wrangler reports', () => {
+describe('createPagesDeployment with the deployment id wrangler reports', () => {
   let mockApi: MockApi
 
   beforeEach(() => {
@@ -440,7 +440,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
         deploymentResponse('success')
       )
 
-      const {deployment} = yield* createCloudflareDeployment({
+      const {deployment} = yield* createPagesDeployment({
         accountId: 'mock-cloudflare-account-id',
         projectName: 'mock-cloudflare-project-name',
         directory: 'mock-directory',
@@ -466,7 +466,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
       }) as never)
 
       const error = yield* Effect.flip(
-        createCloudflareDeployment({
+        createPagesDeployment({
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
@@ -500,7 +500,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
         )
 
         const error = yield* Effect.flip(
-          createCloudflareDeployment({
+          createPagesDeployment({
             accountId: 'mock-cloudflare-account-id',
             projectName: 'mock-cloudflare-project-name',
             directory: 'mock-directory',
@@ -548,7 +548,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
         )
 
         const error = yield* Effect.flip(
-          createCloudflareDeployment({
+          createPagesDeployment({
             accountId: 'mock-cloudflare-account-id',
             projectName: 'mock-cloudflare-project-name',
             directory: 'mock-directory',

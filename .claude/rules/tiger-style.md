@@ -20,8 +20,8 @@ paths:
 
 - Every loop has a fixed upper bound: `for (let index = 0; index < X_COUNT_MAX; index++)` or `Effect.forEach` over an array whose length something else already bounded. No `while (true)`, no `while (next)` following a server's cursor without a cap.
 - Every schedule is bounded both ways: `Schedule.upTo({duration, times})` — a zero interval (tests) or a stalled clock defeats a duration alone. With `retry`/`repeat` the effect runs `times + 1` times: the first evaluation precedes the first schedule step.
-- Every child process and fetch runs under an `Effect.timeout` whose `TimeoutError` is mapped (`Effect.catchTag`) to the module's tagged error, as `statusCloudflareDeployment` does in `src/common/cloudflare/deployment/status.ts`.
-- Name a bound `X_COUNT_MAX` / `X_MINUTES` as a plain `const`, or a `Context.Reference` named `XMax` when tests need to shrink it (like `PollInterval` in `src/common/cloudflare/deployment/status.ts`). Comment how the number was chosen.
+- Every child process and fetch runs under an `Effect.timeout` whose `TimeoutError` is mapped (`Effect.catchTag`) to the module's tagged error, as `statusPagesDeployment` does in `src/common/cloudflare/pages/status.ts`.
+- Name a bound `X_COUNT_MAX` / `X_MINUTES` as a plain `const`, or a `Context.Reference` named `XMax` when tests need to shrink it (like `PollInterval` in `src/common/cloudflare/pages/status.ts`). Comment how the number was chosen.
 - Exceeding a bound on **external** data (pages GitHub keeps sending, a Cloudflare error chain) fails with the module's `Schema.TaggedError`, message naming the bound. Exceeding an **internal** bound is a bug: `assert.fail`.
 - Bound numeric inputs above as well as below — `Schema.Natural.check(Schema.isLessThanOrEqualTo(X_MAX))` — and say in the comment what the maximum protects.
 
@@ -57,7 +57,7 @@ paths:
 - No abbreviations: `response` not `res`, `pullRequestNumber` not `prNumber`, `directory` not `dir`. Exceptions: GitHub's own vocabulary (`sha`, `repo`, `ref`, `id`, `url`) and Effect's type parameters (`A`, `E`, `R`, `T`, `V` — the `id-length` exceptions).
 - Qualifiers last, by descending significance: `PollCountMax`, `failedCount`, `WRANGLER_VERSION_DEFAULT`, `ERROR_CHAIN_NODE_COUNT_MAX`. A field that mirrors an action input keeps the input's name (`keepLatest`). A name that is already subject-then-qualifier stays (`PollTimeout`, `PollInterval`), as does one that names a library option (`DELETE_CONCURRENCY` is Effect's `concurrency`). A module's message prefix is `PREFIX` everywhere.
 - Say which it is: an `index` is 0-based, a `count` is 1-based, a `size` is in bytes. Never mix them in one name.
-- A helper used by one caller is prefixed with the caller's name (`pollOnce` under `statusCloudflareDeployment` predates this rule; new helpers follow it).
+- A helper used by one caller is prefixed with the caller's name (`pollOnce` under `statusPagesDeployment` predates this rule; new helpers follow it).
 
 ## Comments
 

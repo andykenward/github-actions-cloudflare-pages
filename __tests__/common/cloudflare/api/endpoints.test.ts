@@ -1,13 +1,13 @@
 import {describe, expect, test} from 'vitest'
 
-import {getCloudflareLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import {getPagesLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 
 describe('endpoints', () => {
-  describe(getCloudflareLogEndpoint, () => {
+  describe(getPagesLogEndpoint, () => {
     test('returns correct url', () => {
       expect.assertions(1)
 
-      const url = getCloudflareLogEndpoint({
+      const url = getPagesLogEndpoint({
         id: '123',
         accountId: 'mock-cloudflare-account-id',
         projectName: 'mock-cloudflare-project-name'
@@ -22,7 +22,7 @@ describe('endpoints', () => {
       expect.assertions(1)
 
       expect(
-        getCloudflareLogEndpoint({
+        getPagesLogEndpoint({
           id: '1#2',
           accountId: 'acc ount',
           projectName: 'a?b'
