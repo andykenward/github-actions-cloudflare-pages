@@ -243,7 +243,7 @@ describe('createPagesDeployment', () => {
           ['Environment:', `production`],
           [
             'Branch:',
-            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/main'><code>main</code></a>`
+            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/mock-github-head-ref'><code>mock-github-head-ref</code></a>`
           ],
           [
             'Commit Hash:',
@@ -266,7 +266,7 @@ describe('createPagesDeployment', () => {
 
     it.live('handles branch override', () =>
       Effect.gen(function* () {
-        expect.assertions(4)
+        expect.assertions(6)
 
         vi.mocked(execFileAsync).mockResolvedValueOnce({
           stdout: 'success',
@@ -324,12 +324,25 @@ describe('createPagesDeployment', () => {
         expect(execFileAsync).toHaveBeenCalledTimes(1)
         expect(info).toHaveBeenCalledWith('success')
         expect(summary.addTable).toHaveBeenCalledTimes(1)
+        // The input names Cloudflare's branch, not one on GitHub, so the
+        // link stays on the workflow's branch and the input gets its own row.
+        const table = vi.mocked(summary.addTable).mock.calls[0]?.[0]
+        expect(table).toContainEqual([
+          'Branch:',
+          "<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/mock-github-head-ref'><code>mock-github-head-ref</code></a>"
+        ])
+        expect(table).toContainEqual([
+          'Cloudflare Branch:',
+          '<code>main</code>'
+        ])
       }).pipe(Effect.provide(TestLayer))
     )
 
-    it.live('escapes pull request controlled values in the summary', () =>
-      Effect.gen(function* () {
-        expect.assertions(3)
+    it.live('escapes pull request controlled values in the summary', () => {
+      vi.stubEnv('GITHUB_HEAD_REF', `y'><script>alert(1)</script>`)
+
+      return Effect.gen(function* () {
+        expect.assertions(4)
 
         vi.mocked(execFileAsync).mockResolvedValueOnce({
           stdout: '<b>wrangler</b>',
@@ -372,13 +385,18 @@ describe('createPagesDeployment', () => {
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
-          wranglerVersion: WRANGLER_VERSION
+          wranglerVersion: WRANGLER_VERSION,
+          branch: 'x'
         })
 
         const table = vi.mocked(summary.addTable).mock.calls[0]?.[0]
         expect(table).toContainEqual([
           'Branch:',
-          `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/x&#39;%3E%3Cscript%3Ealert(1)%3C/script%3E'><code>x&#39;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</code></a>`
+          `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/y&#39;%3E%3Cscript%3Ealert(1)%3C/script%3E'><code>y&#39;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</code></a>`
+        ])
+        expect(table).toContainEqual([
+          'Cloudflare Branch:',
+          '<code>x&#39;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</code>'
         ])
         expect(table).toContainEqual([
           'Commit Message:',
@@ -389,7 +407,7 @@ describe('createPagesDeployment', () => {
           '&lt;b&gt;wrangler&lt;/b&gt;'
         ])
       }).pipe(Effect.provide(TestLayer))
-    )
+    })
   })
 })
 

@@ -11,7 +11,7 @@ import {getPagesLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {reportDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {escapeHtml} from '@/common/html.js'
+import {code, escapeHtml} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
 import {logVerbatim} from '@/common/utils.js'
 
@@ -82,6 +82,19 @@ const createPagesDeploymentSummaryRows = (
   ['Status:', `<strong>${escapeHtml(status.toUpperCase())}</strong>`]
 ]
 
+/**
+ * The branch Cloudflare recorded, when the `branch` input set it. That name
+ * need not exist on GitHub, so the summary links the workflow's branch and
+ * shows this one apart.
+ */
+const createPagesDeploymentBranchRows = (
+  branchInput: string | undefined,
+  cloudflareBranch: string
+): ReadonlyArray<SummaryRow> =>
+  branchInput === undefined
+    ? []
+    : [['Cloudflare Branch:', code(cloudflareBranch)]]
+
 /** What the comment and the GitHub Deployment record of a Pages deployment. */
 export const pagesDeployment = (
   deployment: PagesDeployment,
@@ -117,15 +130,13 @@ export const createPagesDeployment = Effect.fn('createPagesDeployment')(
     const {cloudflareApiToken} = yield* CommonInputs
     const {repo, branch: contextBranch, sha: commitHash} = yield* GitHubContext
 
-    const branch = branchOverride ?? contextBranch
-
     const {stdout, deploymentId} = yield* wranglerPagesDeploy({
       wranglerVersion,
       apiToken: cloudflareApiToken,
       accountId,
       projectName,
       directory,
-      branch,
+      branch: branchOverride ?? contextBranch,
       commitHash,
       workingDirectory
     })
@@ -139,15 +150,18 @@ export const createPagesDeployment = Effect.fn('createPagesDeployment')(
     })
 
     const record = pagesDeployment(deployment, accountId)
-    // The branch and commit Cloudflare recorded, which `branch` may override.
     const {metadata} = deployment.deployment_trigger
     yield* reportDeployment(
       {
         deployment: record,
         stdout,
         repo,
-        branch: metadata.branch,
+        branch: contextBranch,
         sha: metadata.commit_hash,
+        leadingRows: createPagesDeploymentBranchRows(
+          branchOverride,
+          metadata.branch
+        ),
         trailingRows: createPagesDeploymentSummaryRows(deployment, status)
       },
       CreateDeploymentError.from
