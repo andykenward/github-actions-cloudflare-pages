@@ -12,7 +12,7 @@ import type {
 } from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
-import {batchDelete, PREFIX} from '@/common/batch-delete.js'
+import {batchDelete, batchDeletePlan, PREFIX} from '@/common/batch-delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
@@ -138,21 +138,6 @@ const runSelect = (
   return selected
 }
 
-/**
- * The Cloudflare ids of the Workers deployments in `deployments`. A Workers
- * Preview is only deleted when every deployment it holds is among them.
- */
-const runWorkersDeploymentIds = (
-  deployments: ReadonlyArray<ListedDeployment>
-): ReadonlySet<string> => {
-  assert.ok(deployments.length > 0)
-  const ids = new Set(
-    deployments.flatMap(({classified}) => classified.workers?.id ?? [])
-  )
-  assert.ok(ids.size <= deployments.length)
-  return ids
-}
-
 /** See the note on `run` in `src/deploy/main.ts`. */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
@@ -194,13 +179,13 @@ export const run = Effect.gen(function* () {
     return
   }
 
-  const workersDeleting = runWorkersDeploymentIds(deploymentsToDelete)
+  const plan = yield* batchDeletePlan(deploymentsToDelete)
   // `unicorn/no-array-for-each` matches on the name; this is Effect's
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each
   const rows = yield* Effect.forEach(
     deploymentsToDelete,
-    listed => batchDelete(listed, workersDeleting),
+    listed => batchDelete(listed, plan),
     {concurrency: DELETE_CONCURRENCY}
   )
 

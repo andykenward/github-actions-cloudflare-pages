@@ -4,9 +4,17 @@ import * as Effect from 'effect/Effect'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type {FetchResult} from '@/common/cloudflare/types.js'
+import type {
+  WorkersPreview,
+  WorkersPreviewPlan
+} from '@/common/cloudflare/workers/delete.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {deleteWorkersDeployment} from '@/common/cloudflare/workers/delete.js'
+import {
+  deleteWorkersDeployment,
+  planWorkersPreviews,
+  workersPreviewKey
+} from '@/common/cloudflare/workers/delete.js'
 import {WORKERS_PREVIEW_CLOUDFLARE} from '@/fixtures/github-deployment.js'
 import RESPONSE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import RESPONSE_ACTIVE from '@/responses/api.cloudflare.com/workers/previews/deployment-active.response.json' with {type: 'json'}
@@ -33,6 +41,16 @@ vi.mock(import('@actions/core'))
 
 /** The run deletes only the fixture's preview deployment. */
 const DELETING: ReadonlySet<string> = new Set([MOCK_PREVIEW_DEPLOYMENT_ID])
+
+/** No Preview planned before the row. */
+const NO_PLAN: WorkersPreviewPlan = new Map()
+
+/** The fixture deployment's Preview. */
+const PREVIEW: WorkersPreview = {
+  accountId: MOCK_ACCOUNT_ID,
+  workerName: MOCK_WORKER_NAME,
+  previewId: MOCK_PREVIEW_ID
+}
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -69,7 +87,8 @@ describe('deleteWorkersDeployment', () => {
           workerName: MOCK_WORKER_NAME,
           environment: 'production'
         },
-        DELETING
+        DELETING,
+        NO_PLAN
       )
 
       expect(outcome).toBe('delete-record')
@@ -92,7 +111,11 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+      yield* deleteWorkersDeployment(
+        WORKERS_PREVIEW_CLOUDFLARE,
+        DELETING,
+        NO_PLAN
+      )
 
       expect(info).toHaveBeenCalledWith(
         `Cloudflare Workers preview deployment deleted: ${MOCK_PREVIEW_DEPLOYMENT_ID}`
@@ -122,10 +145,14 @@ describe('deleteWorkersDeployment', () => {
         )
 
         expect(
-          yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+          yield* deleteWorkersDeployment(
+            WORKERS_PREVIEW_CLOUDFLARE,
+            DELETING,
+            NO_PLAN
+          )
         ).toBe('delete-record')
         expect(info).toHaveBeenCalledWith(
-          `Cloudflare Workers Preview deleted, as ${MOCK_PREVIEW_DEPLOYMENT_ID} was its latest deployment: ${MOCK_PREVIEW_ID}`
+          `Cloudflare Workers Preview deleted, with every deployment in it: ${MOCK_PREVIEW_ID}`
         )
       }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
@@ -160,7 +187,11 @@ describe('deleteWorkersDeployment', () => {
         interceptList({...RESPONSE_LIST, result})
 
         expect(
-          yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+          yield* deleteWorkersDeployment(
+            WORKERS_PREVIEW_CLOUDFLARE,
+            DELETING,
+            NO_PLAN
+          )
         ).toBe('keep-record')
         expect(info).toHaveBeenCalledWith(
           `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${MOCK_PREVIEW_ID} (${blocking})`
@@ -183,7 +214,11 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+      yield* deleteWorkersDeployment(
+        WORKERS_PREVIEW_CLOUDFLARE,
+        DELETING,
+        NO_PLAN
+      )
 
       expect(warning).toHaveBeenCalledWith(
         `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${MOCK_PREVIEW_DEPLOYMENT_ID}`
@@ -209,9 +244,53 @@ describe('deleteWorkersDeployment', () => {
         'DELETE'
       )
 
-      yield* deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+      yield* deleteWorkersDeployment(
+        WORKERS_PREVIEW_CLOUDFLARE,
+        DELETING,
+        NO_PLAN
+      )
 
       expect(warning).toHaveBeenCalledOnce()
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('makes no request for a Preview the run deleted whole', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      // No interceptor: any request would fail.
+      expect(
+        yield* deleteWorkersDeployment(
+          WORKERS_PREVIEW_CLOUDFLARE,
+          DELETING,
+          new Map([[workersPreviewKey(PREVIEW), 'delete-record']])
+        )
+      ).toBe('delete-record')
+      expect(info).toHaveBeenCalledWith(
+        `Cloudflare Workers preview deployment deleted with its Preview: ${MOCK_PREVIEW_DEPLOYMENT_ID}`
+      )
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('keeps the latest deployment of a Preview the run kept', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
+        RESPONSE_ACTIVE,
+        409,
+        'DELETE'
+      )
+      // No listing interceptor: the plan already decided.
+
+      expect(
+        yield* deleteWorkersDeployment(
+          WORKERS_PREVIEW_CLOUDFLARE,
+          DELETING,
+          new Map([[workersPreviewKey(PREVIEW), 'keep-record']])
+        )
+      ).toBe('keep-record')
     }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 
@@ -228,7 +307,7 @@ describe('deleteWorkersDeployment', () => {
       )
 
       const failure = yield* Effect.flip(
-        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING, NO_PLAN)
       )
 
       expect(failure.reason._tag).toBe('HttpError')
@@ -247,11 +326,69 @@ describe('deleteWorkersDeployment', () => {
       )
 
       const failure = yield* Effect.flip(
-        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING)
+        deleteWorkersDeployment(WORKERS_PREVIEW_CLOUDFLARE, DELETING, NO_PLAN)
       )
 
       expect(failure._tag).toBe('CloudflareApiError')
       expect(warning).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+})
+
+// `Effect.fn` returns an anonymous function, so the title is a string.
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('planWorkersPreviews', () => {
+  let mockApi: MockApi
+
+  beforeEach(() => {
+    mockApi = getMockApi()
+  })
+
+  afterEach(async () => {
+    mockApi.mockAgent.assertNoPendingInterceptors()
+    await mockApi.mockAgent.close()
+  })
+
+  it.effect.each<{gone: string; response: FetchResult}>([
+    {gone: 'Preview', response: RESPONSE_PREVIEW_NOT_FOUND},
+    {gone: 'Worker', response: RESPONSE_WORKER_NOT_FOUND}
+  ])('counts a Preview whose $gone is gone as deleted', ({response}) =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
+        response,
+        404
+      )
+
+      expect(yield* planWorkersPreviews([PREVIEW], DELETING)).toStrictEqual(
+        new Map([[workersPreviewKey(PREVIEW), 'delete-record']])
+      )
+      expect(warning).toHaveBeenCalledWith(
+        `Cloudflare Workers Preview no longer exists, so neither do its deployments: ${MOCK_PREVIEW_ID}`
+      )
+    }).pipe(Effect.provide(CloudflareApiTestLayer))
+  )
+
+  it.effect('leaves a Preview it could not check out of the plan', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
+        RESPONSE_UNAUTHORIZED,
+        403
+      )
+
+      expect(yield* planWorkersPreviews([PREVIEW], DELETING)).toStrictEqual(
+        new Map()
+      )
+      expect(warning).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Cloudflare Workers Preview ${MOCK_PREVIEW_ID} could not be checked, so its deployments are deleted one by one: `
+        )
+      )
     }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 })

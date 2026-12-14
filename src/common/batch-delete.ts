@@ -12,13 +12,18 @@ import {
 
 import type {CloudflareApi} from './cloudflare/api/client.js'
 import type {DeleteOutcome} from './cloudflare/delete-outcome.js'
+import type {WorkersPreviewPlan} from './cloudflare/workers/delete.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
 import type {ListedDeployment} from './github/deployment/payload.js'
 import type {PayloadGithubDeploymentV2} from './github/deployment/types.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
 import {deletePagesDeployment} from './cloudflare/pages/delete.js'
-import {deleteWorkersDeployment} from './cloudflare/workers/delete.js'
+import {
+  deleteWorkersDeployment,
+  planWorkersPreviews,
+  workersPreviewKey
+} from './cloudflare/workers/delete.js'
 import {cloudflareFacts} from './deployment.js'
 import {errorMessage} from './errors.js'
 import {formatGraphqlErrors, GitHubApi} from './github/api/client.js'
@@ -79,12 +84,12 @@ const batchDeleteProduct = (
     cloudflare: PayloadGithubDeploymentV2['cloudflare']
     legacy: boolean
   },
-  workersDeleting: ReadonlySet<string>
+  {workersDeleting, previews}: BatchDeletePlan
 ) => {
   assert.ok(cloudflare.accountId.length > 0)
   assert.ok(!legacy || !isWorkersCloudflare(cloudflare), 'Workers is never V1')
   if (isWorkersCloudflare(cloudflare)) {
-    return deleteWorkersDeployment(cloudflare, workersDeleting)
+    return deleteWorkersDeployment(cloudflare, workersDeleting, previews)
   }
   return deletePagesDeployment(cloudflare, {projectGoneIsDeleted: !legacy})
 }
@@ -163,13 +168,52 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
 )
 
 /**
+ * What every row of a run shares: the Cloudflare ids of the run's Workers
+ * deployments, and what was already done with their Previews.
+ */
+export type BatchDeletePlan = {
+  workersDeleting: ReadonlySet<string>
+  previews: WorkersPreviewPlan
+}
+
+/**
+ * Plans the run once, before any row: the Cloudflare ids of its Workers
+ * deployments (a Workers Preview is only deleted when every deployment it
+ * holds is among them), then each of their Previews, listed and, when the run
+ * deletes all it holds, deleted whole.
+ */
+export const batchDeletePlan = Effect.fn('batchDeletePlan')(function* (
+  deployments: ReadonlyArray<ListedDeployment>
+): Effect.fn.Return<BatchDeletePlan, never, CloudflareApi> {
+  assert.ok(deployments.length > 0)
+  const workersDeleting = new Set(
+    deployments.flatMap(({classified}) => classified.workers?.id ?? [])
+  )
+  assert.ok(workersDeleting.size <= deployments.length)
+  const previews = new Map(
+    deployments.flatMap(({classified: {workers}}) =>
+      workers?.environment === 'preview'
+        ? [[workersPreviewKey(workers), workers] as const]
+        : []
+    )
+  )
+  return {
+    workersDeleting,
+    previews:
+      previews.size === 0
+        ? new Map<string, DeleteOutcome>()
+        : yield* planWorkersPreviews([...previews.values()], workersDeleting)
+  }
+})
+
+/**
  * Deletes one deployment from Cloudflare and GitHub. Never fails: a failure
  * comes back as a `success: false` row, so the rest still get deleted. The
  * explicit type pins the `never` error channel the `Effect.catch` below gives.
  */
 export const batchDelete: (
   listed: ListedDeployment,
-  workersDeleting: ReadonlySet<string>
+  plan: BatchDeletePlan
 ) => Effect.Effect<
   BatchDeleteItem,
   never,
@@ -177,14 +221,12 @@ export const batchDelete: (
 > = Effect.fn('batchDelete')(
   function* (
     {deployment, classified}: ListedDeployment,
-    workersDeleting: ReadonlySet<string>
+    plan: BatchDeletePlan
   ) {
     const decoded = yield* getPayload(deployment.payload, classified.v2)
     const payload = {url: decoded.url, commentId: decoded.commentId}
     // Delete the Cloudflare deployment first; GitHub's record follows it.
-    const deleted = yield* Effect.result(
-      batchDeleteProduct(decoded, workersDeleting)
-    )
+    const deleted = yield* Effect.result(batchDeleteProduct(decoded, plan))
     const stopped = batchDeleteCloudflareRow(
       deployment,
       decoded.cloudflare.id,

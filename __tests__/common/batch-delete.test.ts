@@ -8,7 +8,8 @@ import type {FetchResult} from '@/common/cloudflare/types.js'
 import type {GitHubGraphQLError} from '@/common/github/api/client.js'
 import type {GitHubDeployment} from '@/common/github/deployment/types.js'
 
-import {batchDelete} from '@/common/batch-delete.js'
+import {batchDelete, batchDeletePlan} from '@/common/batch-delete.js'
+import {workersPreviewKey} from '@/common/cloudflare/workers/delete.js'
 import {classifyDeployment} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -27,10 +28,15 @@ import RESPONSE_PROJECT_NOT_FOUND from '@/responses/api.cloudflare.com/pages/pro
 import RESPONSE_CLOUDFLARE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import RESPONSE_WORKERS_ACTIVE from '@/responses/api.cloudflare.com/workers/previews/deployment-active.response.json' with {type: 'json'}
 import RESPONSE_WORKERS_DELETE from '@/responses/api.cloudflare.com/workers/previews/deployment-delete.response.json' with {type: 'json'}
+import RESPONSE_WORKERS_LIST from '@/responses/api.cloudflare.com/workers/previews/deployments-list.response.json' with {type: 'json'}
+import RESPONSE_WORKERS_PREVIEW_DELETE from '@/responses/api.cloudflare.com/workers/previews/preview-delete.response.json' with {type: 'json'}
 import {
   MOCK_PREVIEW_DEPLOYMENT_ID,
   MOCK_PREVIEW_DEPLOYMENT_URL,
-  MOCK_WORKER_URL
+  MOCK_PREVIEW_ID,
+  MOCK_WORKER_NAME,
+  MOCK_WORKER_URL,
+  MOCK_WORKER_VERSION_ID
 } from '@/tests/helpers/api.js'
 
 import type {MockApi} from '../helpers/api.js'
@@ -38,6 +44,7 @@ import type {MockApi} from '../helpers/api.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENTS_DELETE,
+  MOCK_API_PATH_PREVIEW_DELETE,
   MOCK_API_PATH_PREVIEW_DEPLOYMENT_DELETE,
   MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
   MOCK_DEPLOYMENT_ID,
@@ -72,7 +79,11 @@ const errorAt = (field: string): GitHubGraphQLError => ({
 const deleteOne = (
   deployment: GitHubDeployment,
   deleting: ReadonlySet<string>
-) => batchDelete(classifyDeployment(deployment), deleting)
+) =>
+  batchDelete(classifyDeployment(deployment), {
+    workersDeleting: deleting,
+    previews: new Map()
+  })
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -510,4 +521,80 @@ describe('batchDelete', () => {
       }).pipe(Effect.provide(TestLayer))
     )
   })
+})
+
+// `Effect.fn` returns an anonymous function, so the title is a string.
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('batchDeletePlan', () => {
+  let mockApi: MockApi
+
+  beforeEach(() => {
+    mockApi = setMockApi()
+  })
+
+  afterEach(async () => {
+    mockApi.mockAgent.assertNoPendingInterceptors()
+    await mockApi.mockAgent.close()
+  })
+
+  it.effect('plans no Preview for Pages and production rows', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // No interceptor: any Cloudflare request would fail.
+      const plan = yield* batchDeletePlan(
+        [DEPLOYMENT, WORKERS_PRODUCTION_DEPLOYMENT].map(deployment =>
+          classifyDeployment(deployment)
+        )
+      )
+
+      expect(plan).toStrictEqual({
+        workersDeleting: new Set([MOCK_WORKER_VERSION_ID]),
+        previews: new Map()
+      })
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect('lists and deletes a Preview shared by several rows once', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      // One interceptor each: a second listing or DELETE would fail.
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DEPLOYMENTS_LIST,
+        {
+          ...RESPONSE_WORKERS_LIST,
+          result: [{id: MOCK_PREVIEW_DEPLOYMENT_ID}]
+        },
+        200
+      )
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_PREVIEW_DELETE,
+        RESPONSE_WORKERS_PREVIEW_DELETE,
+        200,
+        'DELETE'
+      )
+
+      const plan = yield* batchDeletePlan(
+        [
+          WORKERS_PREVIEW_DEPLOYMENT,
+          {...WORKERS_PREVIEW_DEPLOYMENT, node_id: 'DE_second_row'}
+        ].map(deployment => classifyDeployment(deployment))
+      )
+
+      expect(plan.previews).toStrictEqual(
+        new Map([
+          [
+            workersPreviewKey({
+              accountId: MOCK_ACCOUNT_ID,
+              workerName: MOCK_WORKER_NAME,
+              previewId: MOCK_PREVIEW_ID
+            }),
+            'delete-record'
+          ]
+        ])
+      )
+      expect(core.warning).not.toHaveBeenCalled()
+    }).pipe(Effect.provide(TestLayer))
+  )
 })

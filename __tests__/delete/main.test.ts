@@ -2,11 +2,12 @@ import {info, setSecret, summary, warning} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
-import {describe, expect, vi} from 'vitest'
+import {beforeEach, describe, expect, vi} from 'vitest'
 
+import type {BatchDeletePlan} from '@/common/batch-delete.js'
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 
-import {batchDelete} from '@/common/batch-delete.js'
+import {batchDelete, batchDeletePlan} from '@/common/batch-delete.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
 import {
@@ -15,7 +16,6 @@ import {
   WORKERS_PRODUCTION_DEPLOYMENT
 } from '@/fixtures/github-deployment.js'
 import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
-import {MOCK_PREVIEW_DEPLOYMENT_ID} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -36,6 +36,12 @@ const workersWithId = (node_id: string): GitHubDeployment => ({
   ...WORKERS_PREVIEW_DEPLOYMENT,
   node_id
 })
+
+/** The plan `batchDeletePlan` returns: built once, handed to every row. */
+const PLAN: BatchDeletePlan = {
+  workersDeleting: new Set(['W']),
+  previews: new Map()
+}
 
 /** The ids `batchDelete` was called with, in order. */
 const deletedIds = (): ReadonlyArray<string> =>
@@ -66,6 +72,10 @@ const listing = (deployments: Array<GitHubDeployment>) =>
   )
 
 describe('delete', () => {
+  beforeEach(() => {
+    vi.mocked(batchDeletePlan).mockReturnValue(Effect.succeed(PLAN))
+  })
+
   describe('run effect', () => {
     it.effect('succeeds when there are no deployments', () =>
       Effect.gen(function* () {
@@ -210,7 +220,7 @@ describe('delete', () => {
       stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
 
       return Effect.gen(function* () {
-        expect.assertions(2)
+        expect.assertions(3)
 
         vi.mocked(batchDelete).mockReturnValue(
           Effect.succeed({...ROW, success: true})
@@ -220,10 +230,17 @@ describe('delete', () => {
 
         // The live Pages deployment stays, however many Workers ones follow.
         expect(deletedIds()).toStrictEqual(['W_2', 'W_1', 'P_1'])
-        // Each row knows which Workers deployments the run deletes.
-        expect(vi.mocked(batchDelete).mock.calls[0]?.[1]).toStrictEqual(
-          new Set([MOCK_PREVIEW_DEPLOYMENT_ID])
-        )
+        // The run is planned once, from the rows it deletes, for every row.
+        expect(
+          vi
+            .mocked(batchDeletePlan)
+            .mock.calls.map(([listed]) =>
+              listed.map(({deployment}) => deployment.node_id)
+            )
+        ).toStrictEqual([['W_2', 'W_1', 'P_1']])
+        expect(
+          vi.mocked(batchDelete).mock.calls.every(([, plan]) => plan === PLAN)
+        ).toBe(true)
       }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
     })
 
