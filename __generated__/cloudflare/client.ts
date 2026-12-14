@@ -2,15 +2,19 @@
 /* Source: cloudflare/api-schemas @ main */
 
 import type * as HttpClient from 'effect/http/HttpClient'
-import type * as Schema from 'effect/Schema'
 
 import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 import * as HttpClientError from 'effect/http/HttpClientError'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
-// non-recursive definitions
-export type Pages_messages = ReadonlyArray<
+import * as Schema from 'effect/Schema'
+
+export type Pages_identifier = string
+
+export type Pages_project_name = string
+
+export type Pages_messages = globalThis.ReadonlyArray<
   {
     readonly code: number
     readonly documentation_url?: string
@@ -20,6 +24,7 @@ export type Pages_messages = ReadonlyArray<
     }
   } & {readonly [x: string]: Schema.Json}
 >
+
 export type Pages_build_config = {
   readonly build_caching?: boolean | null
   readonly build_command?: string | null
@@ -28,16 +33,23 @@ export type Pages_build_config = {
   readonly web_analytics_tag: string | null
   readonly web_analytics_token: string | null
 } & {readonly [x: string]: Schema.Json}
+
 export type Pages_plain_text_env_var =
   | ({readonly type: 'plain_text'; readonly value: string} & {
       readonly [x: string]: Schema.Json
     })
   | null
+
 export type Pages_secret_text_env_var =
   | ({readonly type: 'secret_text'; readonly value: string} & {
       readonly [x: string]: Schema.Json
     })
   | null
+
+export type Pages_env_vars = {
+  readonly [x: string]: Pages_plain_text_env_var | Pages_secret_text_env_var
+} | null
+
 export type Pages_stage = {
   readonly ended_on: string | null
   readonly name: 'queued' | 'initialize' | 'clone_repo' | 'build' | 'deploy'
@@ -50,168 +62,68 @@ export type Pages_stage = {
     | 'canceled'
     | 'skipped'
 } & {readonly [x: string]: Schema.Json}
-export type Pages_project_name = string
+
 export type Pages_source_config = {
   readonly deployments_enabled: boolean
   readonly owner: string
   readonly owner_id: string
-  readonly path_excludes: ReadonlyArray<string>
-  readonly path_includes: ReadonlyArray<string>
+  readonly path_excludes: globalThis.ReadonlyArray<string>
+  readonly path_includes: globalThis.ReadonlyArray<string>
   readonly pr_comments_enabled: boolean
-  readonly preview_branch_excludes: ReadonlyArray<string>
-  readonly preview_branch_includes: ReadonlyArray<string>
+  readonly preview_branch_excludes: globalThis.ReadonlyArray<string>
+  readonly preview_branch_includes: globalThis.ReadonlyArray<string>
   readonly preview_deployment_setting: 'all' | 'none' | 'custom'
   readonly production_branch: string
   readonly production_deployments_enabled: boolean
   readonly repo_id: string
   readonly repo_name: string
 } & {readonly [x: string]: Schema.Json}
+
 export type Pages_source_type = 'github' | 'gitlab'
-export type Workers_messages = ReadonlyArray<
-  {
-    readonly code: number
-    readonly documentation_url?: string
-    readonly message: string
-    readonly source?: {readonly pointer?: string} & {
-      readonly [x: string]: Schema.Json
-    }
-  } & {readonly [x: string]: Schema.Json}
->
-export type Workers_assets = {
-  readonly config?: {
-    readonly base_path?: string | null
-    readonly html_handling?:
-      | 'auto-trailing-slash'
-      | 'force-trailing-slash'
-      | 'drop-trailing-slash'
-      | 'none'
-    readonly not_found_handling?:
-      | 'none'
-      | '404-page'
-      | 'single-page-application'
-    readonly run_worker_first?: ReadonlyArray<string> | boolean
-  } & {readonly [x: string]: Schema.Json}
-  readonly jwt?: string
+
+export type Pages_source = {
+  readonly config: Pages_source_config
+  readonly type: Pages_source_type
 } & {readonly [x: string]: Schema.Json}
-export type Workers_binding_name = string
-export type Workers_namespace_identifier = string
-export type Workers_cache_options = {
-  readonly cross_version_cache?: boolean
-  readonly enabled: boolean
-}
-export type Workers_compatibility_date = string
-export type Workers_compatibility_flag = string
-export type Workers_container_item = {readonly class_name: string} & {
-  readonly [x: string]: Schema.Json
-}
-export type Workers_env_binding_item = {readonly type: string} & {
-  readonly [x: string]: Schema.Json
-}
-export type Workers_entrypoint_cache_options = {readonly enabled: boolean}
-export type Workers_export_storage = 'sqlite' | 'legacy-kv'
-export type Workers_durable_object_deleted_export = {
-  readonly state: 'deleted'
-  readonly type: 'durable-object'
-}
-export type Workers_durable_object_renamed_export = {
-  readonly renamed_to: string
-  readonly state: 'renamed'
-  readonly type: 'durable-object'
-}
-export type Workers_durable_object_transferred_export = {
-  readonly state: 'transferred'
-  readonly transferred_to: string
-  readonly type: 'durable-object'
-}
-export type Workers_single_step_migrations = {
-  readonly new_tag?: string
-  readonly old_tag?: string
-  readonly deleted_classes?: ReadonlyArray<string>
-  readonly new_classes?: ReadonlyArray<string>
-  readonly new_sqlite_classes?: ReadonlyArray<string>
-  readonly renamed_classes?: ReadonlyArray<
-    {readonly from?: string; readonly to?: string} & {
-      readonly [x: string]: Schema.Json
-    }
-  >
-  readonly transferred_classes?: ReadonlyArray<
-    {
-      readonly from?: string
-      readonly from_script?: string
-      readonly to?: string
+
+export type Pages_deployment = {
+  readonly aliases: globalThis.ReadonlyArray<string> | null
+  readonly build_config: Pages_build_config
+  readonly created_on: string
+  readonly deployment_trigger: {
+    readonly metadata: {
+      readonly branch: string
+      readonly commit_dirty: boolean
+      readonly commit_hash: string
+      readonly commit_message: string
     } & {readonly [x: string]: Schema.Json}
-  >
+    readonly type: 'github:push' | 'ad_hoc' | 'deploy_hook'
+  } & {readonly [x: string]: Schema.Json}
+  readonly env_vars: Pages_env_vars
+  readonly environment: 'preview' | 'production'
+  readonly id: string
+  readonly is_skipped: boolean
+  readonly latest_stage: Pages_stage
+  readonly modified_on: string
+  readonly project_id: string
+  readonly project_name: Pages_project_name
+  readonly short_id: string
+  readonly skip_reason?:
+    | 'commit_message'
+    | 'preview_deployments_disabled'
+    | 'production_deployments_disabled'
+    | 'path_config'
+    | 'branch_config'
+    | 'pages_to_workers_conversion'
+    | 'superseded_queued_build'
+  readonly source: Pages_source | null
+  readonly stages: globalThis.ReadonlyArray<Pages_stage>
+  readonly url: string
+  readonly uses_functions?: boolean | null
 } & {readonly [x: string]: Schema.Json}
-export type Workers_migration_step = {
-  readonly deleted_classes?: ReadonlyArray<string>
-  readonly new_classes?: ReadonlyArray<string>
-  readonly new_sqlite_classes?: ReadonlyArray<string>
-  readonly renamed_classes?: ReadonlyArray<
-    {readonly from?: string; readonly to?: string} & {
-      readonly [x: string]: Schema.Json
-    }
-  >
-  readonly transferred_classes?: ReadonlyArray<
-    {
-      readonly from?: string
-      readonly from_script?: string
-      readonly to?: string
-    } & {readonly [x: string]: Schema.Json}
-  >
-} & {readonly [x: string]: Schema.Json}
-export type Workers_placement_target =
-  | {readonly region: string}
-  | {readonly hostname: string}
-  | {readonly host: string}
-export type Workers_exports_reconciliation_scenario =
-  | 'code_class_not_in_exports'
-  | 'provisioned_class_missing_from_config'
-  | 'config_export_not_in_code'
-  | 'config_references_nonexistent_class'
-  | 'orphaned_provisioned_namespace'
-  | 'storage_type_mismatch'
-  | 'free_tier_requires_sqlite'
-  | 'invalid_export'
-  | 'tombstone_delete_class_still_in_code'
-  | 'tombstone_delete_blocked_by_external_bindings'
-  | 'tombstone_renamed_to_occupied'
-  | 'transferred_pending_not_found'
-  | 'transferred_target_missing'
-  | 'transferred_target_mismatch'
-  | 'phase_one_transfer_source_missing'
-  | 'phase_one_transfer_source_namespace_missing'
-  | 'phase_one_transfer_target_class_provisioned'
-  | 'phase_one_transfer_after_commit_mismatch'
-  | 'phase_one_transfer_duplicate'
-  | 'phase_one_transfer_target_in_dispatch_namespace'
-  | 'phase_one_transfer_source_in_dispatch_namespace'
-  | 'transferred_source_in_dispatch_namespace'
-  | 'transferred_target_in_dispatch_namespace'
-  | 'container_undeclared_reference'
-  | 'container_class_not_durable_object'
-  | 'container_wiring_inconsistent'
-  | 'container_multiple_durable_objects'
-  | 'transfer_container_parity_mismatch'
-  | 'transfer_container_parity_mismatch_on_commit'
-  | 'tombstone_class_still_in_code'
-  | 'stale_tombstone'
-  | 'transfer_receive_already_applied'
-  | 'transfer_receive_cleanup_complete'
-export type Workers_exports_reconciliation_rename = {
-  readonly from: string
-  readonly to: string
-} & {readonly [x: string]: Schema.Json}
-export type Workers_exports_reconciliation_transfer_pending = {
-  readonly class: string
-  readonly from: string
-} & {readonly [x: string]: Schema.Json}
-export type Workers_exports_reconciliation_transfer = {
-  readonly class: string
-  readonly phase: 'committed'
-  readonly to: string
-} & {readonly [x: string]: Schema.Json}
+
 export type Pages_api_response_common_failure = {
-  readonly errors: ReadonlyArray<
+  readonly errors: globalThis.ReadonlyArray<
     {
       readonly code: number
       readonly documentation_url?: string
@@ -225,20 +137,30 @@ export type Pages_api_response_common_failure = {
   readonly result: null
   readonly success: false
 } & {readonly [x: string]: Schema.Json}
-export type Pages_env_vars = {
-  readonly [x: string]: Pages_plain_text_env_var | Pages_secret_text_env_var
-} | null
-export type Pages_source = {
-  readonly config: Pages_source_config
-  readonly type: Pages_source_type
-} & {readonly [x: string]: Schema.Json}
+
+export type Pages_deployment_id = string
+
+export type Workers_identifier = string
+
+export type Workers_messages = globalThis.ReadonlyArray<
+  {
+    readonly code: number
+    readonly documentation_url?: string
+    readonly message: string
+    readonly source?: {readonly pointer?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  } & {readonly [x: string]: Schema.Json}
+>
+
 export type Workers_api_response_common = {
   readonly errors: Workers_messages
   readonly messages: Workers_messages
   readonly success: true
 } & {readonly [x: string]: Schema.Json}
+
 export type Workers_api_response_common_failure = {
-  readonly errors: ReadonlyArray<
+  readonly errors: globalThis.ReadonlyArray<
     {
       readonly code: number
       readonly documentation_url?: string
@@ -252,6 +174,28 @@ export type Workers_api_response_common_failure = {
   readonly result: null
   readonly success: false
 } & {readonly [x: string]: Schema.Json}
+
+export type Workers_assets = {
+  readonly config?: {
+    readonly base_path?: string | null
+    readonly html_handling?:
+      | 'auto-trailing-slash'
+      | 'force-trailing-slash'
+      | 'drop-trailing-slash'
+      | 'none'
+    readonly not_found_handling?:
+      | 'none'
+      | '404-page'
+      | 'single-page-application'
+    readonly run_worker_first?: globalThis.ReadonlyArray<string> | boolean
+  } & {readonly [x: string]: Schema.Json}
+  readonly jwt?: string
+} & {readonly [x: string]: Schema.Json}
+
+export type Workers_binding_name = string
+
+export type Workers_namespace_identifier = string
+
 export type Workers_binding_item =
   | ({readonly name: Workers_binding_name; readonly type: 'ai'} & {
       readonly [x: string]: Schema.Json
@@ -303,7 +247,7 @@ export type Workers_binding_item =
       readonly name: Workers_binding_name
       readonly namespace: string
       readonly outbound?: {
-        readonly params?: ReadonlyArray<
+        readonly params?: globalThis.ReadonlyArray<
           {readonly name: string} & {readonly [x: string]: Schema.Json}
         >
         readonly worker?: {
@@ -397,8 +341,8 @@ export type Workers_binding_item =
       readonly type: 'secret_text'
     } & {readonly [x: string]: Schema.Json})
   | ({
-      readonly allowed_destination_addresses?: ReadonlyArray<string>
-      readonly allowed_sender_addresses?: ReadonlyArray<string>
+      readonly allowed_destination_addresses?: globalThis.ReadonlyArray<string>
+      readonly allowed_sender_addresses?: globalThis.ReadonlyArray<string>
       readonly destination_address?: string
       readonly name: Workers_binding_name
       readonly type: 'send_email'
@@ -442,7 +386,7 @@ export type Workers_binding_item =
       readonly key_jwk?: {readonly [x: string]: Schema.Json}
       readonly name: Workers_binding_name
       readonly type: 'secret_key'
-      readonly usages: ReadonlyArray<
+      readonly usages: globalThis.ReadonlyArray<
         | 'encrypt'
         | 'decrypt'
         | 'sign'
@@ -480,21 +424,68 @@ export type Workers_binding_item =
   | ({readonly name: Workers_binding_name; readonly type: 'worker_loader'} & {
       readonly [x: string]: Schema.Json
     })
+
+export type Workers_bindings = globalThis.ReadonlyArray<Workers_binding_item>
+
+export type Workers_cache_options = {
+  readonly cross_version_cache?: boolean
+  readonly enabled: boolean
+}
+
+export type Workers_compatibility_date = string
+
+export type Workers_compatibility_flag = string
+
 export type Workers_compatibility_flags =
-  ReadonlyArray<Workers_compatibility_flag>
-export type Workers_containers = ReadonlyArray<Workers_container_item>
+  globalThis.ReadonlyArray<Workers_compatibility_flag>
+
+export type Workers_container_item = {readonly class_name: string} & {
+  readonly [x: string]: Schema.Json
+}
+
+export type Workers_containers =
+  globalThis.ReadonlyArray<Workers_container_item>
+
+export type Workers_env_binding_item = {readonly type: string} & {
+  readonly [x: string]: Schema.Json
+}
+
 export type Workers_env = {readonly [x: string]: Workers_env_binding_item}
+
+export type Workers_entrypoint_cache_options = {readonly enabled: boolean}
+
 export type Workers_worker_export = {
   readonly cache?: Workers_entrypoint_cache_options
   readonly state?: 'created'
   readonly type: 'worker'
 }
+
+export type Workers_export_storage = 'sqlite' | 'legacy-kv'
+
 export type Workers_durable_object_export = {
   readonly container?: string
   readonly state?: 'created'
   readonly storage: Workers_export_storage
   readonly type: 'durable-object'
 }
+
+export type Workers_durable_object_deleted_export = {
+  readonly state: 'deleted'
+  readonly type: 'durable-object'
+}
+
+export type Workers_durable_object_renamed_export = {
+  readonly renamed_to: string
+  readonly state: 'renamed'
+  readonly type: 'durable-object'
+}
+
+export type Workers_durable_object_transferred_export = {
+  readonly state: 'transferred'
+  readonly transferred_to: string
+  readonly type: 'durable-object'
+}
+
 export type Workers_durable_object_expecting_transfer_export = {
   readonly container?: string
   readonly state: 'expecting-transfer'
@@ -502,11 +493,71 @@ export type Workers_durable_object_expecting_transfer_export = {
   readonly transfer_from: string
   readonly type: 'durable-object'
 }
+
+export type Workers_durable_object_export_variants =
+  | Workers_durable_object_export
+  | Workers_durable_object_deleted_export
+  | Workers_durable_object_renamed_export
+  | Workers_durable_object_transferred_export
+  | Workers_durable_object_expecting_transfer_export
+
+export type Workers_export_config =
+  | Workers_worker_export
+  | Workers_durable_object_export_variants
+
+export type Workers_exports_config_map = {
+  readonly [x: string]: Workers_export_config
+}
+
+export type Workers_single_step_migrations = {
+  readonly new_tag?: string
+  readonly old_tag?: string
+  readonly deleted_classes?: globalThis.ReadonlyArray<string>
+  readonly new_classes?: globalThis.ReadonlyArray<string>
+  readonly new_sqlite_classes?: globalThis.ReadonlyArray<string>
+  readonly renamed_classes?: globalThis.ReadonlyArray<
+    {readonly from?: string; readonly to?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  >
+  readonly transferred_classes?: globalThis.ReadonlyArray<
+    {
+      readonly from?: string
+      readonly from_script?: string
+      readonly to?: string
+    } & {readonly [x: string]: Schema.Json}
+  >
+} & {readonly [x: string]: Schema.Json}
+
+export type Workers_migration_step = {
+  readonly deleted_classes?: globalThis.ReadonlyArray<string>
+  readonly new_classes?: globalThis.ReadonlyArray<string>
+  readonly new_sqlite_classes?: globalThis.ReadonlyArray<string>
+  readonly renamed_classes?: globalThis.ReadonlyArray<
+    {readonly from?: string; readonly to?: string} & {
+      readonly [x: string]: Schema.Json
+    }
+  >
+  readonly transferred_classes?: globalThis.ReadonlyArray<
+    {
+      readonly from?: string
+      readonly from_script?: string
+      readonly to?: string
+    } & {readonly [x: string]: Schema.Json}
+  >
+} & {readonly [x: string]: Schema.Json}
+
 export type Workers_multiple_step_migrations = {
   readonly new_tag?: string
   readonly old_tag?: string
-  readonly steps?: ReadonlyArray<Workers_migration_step>
+  readonly steps?: globalThis.ReadonlyArray<Workers_migration_step>
 } & {readonly [x: string]: Schema.Json}
+
+export type Workers_placement_target =
+  | {readonly region: string}
+  | {readonly hostname: string}
+  | {readonly host: string}
+
 export type Workers_placement_info_no_status =
   | {readonly mode: 'smart'}
   | {readonly region: string}
@@ -517,80 +568,87 @@ export type Workers_placement_info_no_status =
   | {readonly host: string; readonly mode: 'targeted'}
   | {
       readonly mode: 'targeted'
-      readonly target: ReadonlyArray<Workers_placement_target>
+      readonly target: globalThis.ReadonlyArray<Workers_placement_target>
     }
+
+export type Workers_exports_reconciliation_scenario =
+  | 'code_class_not_in_exports'
+  | 'provisioned_class_missing_from_config'
+  | 'config_export_not_in_code'
+  | 'config_references_nonexistent_class'
+  | 'orphaned_provisioned_namespace'
+  | 'storage_type_mismatch'
+  | 'free_tier_requires_sqlite'
+  | 'invalid_export'
+  | 'tombstone_delete_class_still_in_code'
+  | 'tombstone_delete_blocked_by_external_bindings'
+  | 'tombstone_renamed_to_occupied'
+  | 'transferred_pending_not_found'
+  | 'transferred_target_missing'
+  | 'transferred_target_mismatch'
+  | 'phase_one_transfer_source_missing'
+  | 'phase_one_transfer_source_namespace_missing'
+  | 'phase_one_transfer_target_class_provisioned'
+  | 'phase_one_transfer_after_commit_mismatch'
+  | 'phase_one_transfer_duplicate'
+  | 'phase_one_transfer_target_in_dispatch_namespace'
+  | 'phase_one_transfer_source_in_dispatch_namespace'
+  | 'transferred_source_in_dispatch_namespace'
+  | 'transferred_target_in_dispatch_namespace'
+  | 'container_undeclared_reference'
+  | 'container_class_not_durable_object'
+  | 'container_wiring_inconsistent'
+  | 'container_multiple_durable_objects'
+  | 'transfer_container_parity_mismatch'
+  | 'transfer_container_parity_mismatch_on_commit'
+  | 'tombstone_class_still_in_code'
+  | 'stale_tombstone'
+  | 'transfer_receive_already_applied'
+  | 'transfer_receive_cleanup_complete'
+
 export type Workers_exports_reconciliation_info = {
   readonly class: string
   readonly message: string
   readonly namespace_id?: string
-  readonly referencing_scripts?: ReadonlyArray<string>
+  readonly referencing_scripts?: globalThis.ReadonlyArray<string>
   readonly scenario: Workers_exports_reconciliation_scenario
 } & {readonly [x: string]: Schema.Json}
+
+export type Workers_exports_reconciliation_rename = {
+  readonly from: string
+  readonly to: string
+} & {readonly [x: string]: Schema.Json}
+
+export type Workers_exports_reconciliation_transfer_pending = {
+  readonly class: string
+  readonly from: string
+} & {readonly [x: string]: Schema.Json}
+
+export type Workers_exports_reconciliation_transfer = {
+  readonly class: string
+  readonly phase: 'committed'
+  readonly to: string
+} & {readonly [x: string]: Schema.Json}
+
 export type Workers_exports_reconciliation_warning = {
   readonly class: string
   readonly message: string
   readonly namespace_id?: string
   readonly scenario: Workers_exports_reconciliation_scenario
 } & {readonly [x: string]: Schema.Json}
-export type Pages_deployment = {
-  readonly aliases: ReadonlyArray<string> | null
-  readonly build_config: Pages_build_config
-  readonly created_on: string
-  readonly deployment_trigger: {
-    readonly metadata: {
-      readonly branch: string
-      readonly commit_dirty: boolean
-      readonly commit_hash: string
-      readonly commit_message: string
-    } & {readonly [x: string]: Schema.Json}
-    readonly type: 'github:push' | 'ad_hoc' | 'deploy_hook'
-  } & {readonly [x: string]: Schema.Json}
-  readonly env_vars: Pages_env_vars
-  readonly environment: 'preview' | 'production'
-  readonly id: string
-  readonly is_skipped: boolean
-  readonly latest_stage: Pages_stage
-  readonly modified_on: string
-  readonly project_id: string
-  readonly project_name: Pages_project_name
-  readonly short_id: string
-  readonly skip_reason?:
-    | 'commit_message'
-    | 'preview_deployments_disabled'
-    | 'production_deployments_disabled'
-    | 'path_config'
-    | 'branch_config'
-    | 'pages_to_workers_conversion'
-    | 'superseded_queued_build'
-  readonly source: Pages_source | null
-  readonly stages: ReadonlyArray<Pages_stage>
-  readonly url: string
-  readonly uses_functions?: boolean | null
-} & {readonly [x: string]: Schema.Json}
-export type Workers_bindings = ReadonlyArray<Workers_binding_item>
-export type Workers_durable_object_export_variants =
-  | Workers_durable_object_export
-  | Workers_durable_object_deleted_export
-  | Workers_durable_object_renamed_export
-  | Workers_durable_object_transferred_export
-  | Workers_durable_object_expecting_transfer_export
+
 export type Workers_exports_reconciliation_result = {
-  readonly created: ReadonlyArray<string>
-  readonly deleted: ReadonlyArray<string>
-  readonly info: ReadonlyArray<Workers_exports_reconciliation_info>
-  readonly removable_entries: ReadonlyArray<string>
-  readonly renamed: ReadonlyArray<Workers_exports_reconciliation_rename>
-  readonly transfer_pending: ReadonlyArray<Workers_exports_reconciliation_transfer_pending>
-  readonly transferred: ReadonlyArray<Workers_exports_reconciliation_transfer>
-  readonly updated: ReadonlyArray<string>
-  readonly warnings: ReadonlyArray<Workers_exports_reconciliation_warning>
+  readonly created: globalThis.ReadonlyArray<string>
+  readonly deleted: globalThis.ReadonlyArray<string>
+  readonly info: globalThis.ReadonlyArray<Workers_exports_reconciliation_info>
+  readonly removable_entries: globalThis.ReadonlyArray<string>
+  readonly renamed: globalThis.ReadonlyArray<Workers_exports_reconciliation_rename>
+  readonly transfer_pending: globalThis.ReadonlyArray<Workers_exports_reconciliation_transfer_pending>
+  readonly transferred: globalThis.ReadonlyArray<Workers_exports_reconciliation_transfer>
+  readonly updated: globalThis.ReadonlyArray<string>
+  readonly warnings: globalThis.ReadonlyArray<Workers_exports_reconciliation_warning>
 } & {readonly [x: string]: Schema.Json}
-export type Workers_export_config =
-  | Workers_worker_export
-  | Workers_durable_object_export_variants
-export type Workers_exports_config_map = {
-  readonly [x: string]: Workers_export_config
-}
+
 export type Workers_PreviewDeployment = {
   readonly annotations?: {
     readonly 'workers/commit_sha'?: string
@@ -620,7 +678,7 @@ export type Workers_PreviewDeployment = {
     | Workers_multiple_step_migrations
   readonly placement?: Workers_placement_info_no_status
   readonly usage_model?: 'standard' | 'bundled' | 'unbound'
-  readonly modules?: ReadonlyArray<
+  readonly modules?: globalThis.ReadonlyArray<
     {
       readonly content_base64: string
       readonly content_type: string
@@ -636,14 +694,20 @@ export type Workers_PreviewDeployment = {
   readonly number: number
   readonly source?: string
   readonly startup_time_ms?: number
-  readonly urls: ReadonlyArray<string>
+  readonly urls: globalThis.ReadonlyArray<string>
 } & {readonly [x: string]: Schema.Json}
-// schemas
+
 export type PagesDeploymentGetDeploymentsParams = {
   readonly env?: 'production' | 'preview'
   readonly page?: number
   readonly per_page?: number
 }
+
+export type PagesDeploymentGetDeploymentsPathParams = {
+  readonly account_id: Pages_identifier
+  readonly project_name: Pages_project_name
+}
+
 export type PagesDeploymentGetDeployments200 = {
   readonly errors: Pages_messages
   readonly messages: Pages_messages
@@ -655,33 +719,68 @@ export type PagesDeploymentGetDeployments200 = {
     readonly total_count?: number
     readonly total_pages?: number
   } & {readonly [x: string]: Schema.Json}
-  readonly result: ReadonlyArray<Pages_deployment>
+  readonly result: globalThis.ReadonlyArray<Pages_deployment>
 } & {readonly [x: string]: Schema.Json}
+
 export type PagesDeploymentGetDeployments4XX = Pages_api_response_common_failure
+
+export type PagesDeploymentGetDeploymentInfoPathParams = {
+  readonly account_id: Pages_identifier
+  readonly project_name: Pages_project_name
+  readonly deployment_id: Pages_deployment_id
+}
+
 export type PagesDeploymentGetDeploymentInfo200 = {
   readonly errors: Pages_messages
   readonly messages: Pages_messages
   readonly success: true
   readonly result: Pages_deployment
 } & {readonly [x: string]: Schema.Json}
+
 export type PagesDeploymentGetDeploymentInfo4XX =
   Pages_api_response_common_failure
+
 export type PagesDeploymentDeleteDeploymentParams = {readonly force?: boolean}
+
+export type PagesDeploymentDeleteDeploymentPathParams = {
+  readonly account_id: Pages_identifier
+  readonly project_name: Pages_project_name
+  readonly deployment_id: Pages_deployment_id
+}
+
 export type PagesDeploymentDeleteDeployment200 = {
   readonly errors: Pages_messages
   readonly messages: Pages_messages
   readonly success: true
   readonly result: {readonly [x: string]: Schema.Json} | null
 } & {readonly [x: string]: Schema.Json}
+
 export type PagesDeploymentDeleteDeployment4XX =
   Pages_api_response_common_failure
+
 export type WorkersPreviewsDeleteParams = {readonly force?: boolean}
+
+export type WorkersPreviewsDeletePathParams = {
+  readonly account_id: Workers_identifier
+  readonly worker_id: string
+  readonly preview_id: string
+}
+
 export type WorkersPreviewsDelete200 = Workers_api_response_common
+
 export type WorkersPreviewsDelete4XX = Workers_api_response_common_failure
+
 export type WorkersPreviewsDeploymentsListParams = {
   readonly page?: number
   readonly per_page?: number
 }
+
+export type WorkersPreviewsDeploymentsListPathParams = {
+  readonly account_id: Workers_identifier
+  readonly worker_id: string
+  readonly preview_id: string
+}
+
 export type WorkersPreviewsDeploymentsList200 = {
   readonly errors: Workers_messages
   readonly messages: Workers_messages
@@ -693,11 +792,21 @@ export type WorkersPreviewsDeploymentsList200 = {
     readonly total_count?: number
     readonly total_pages?: number
   } & {readonly [x: string]: Schema.Json}
-  readonly result: ReadonlyArray<Workers_PreviewDeployment>
+  readonly result: globalThis.ReadonlyArray<Workers_PreviewDeployment>
 } & {readonly [x: string]: Schema.Json}
+
 export type WorkersPreviewsDeploymentsList4XX =
   Workers_api_response_common_failure
+
+export type WorkersPreviewsDeploymentsDeletePathParams = {
+  readonly account_id: Workers_identifier
+  readonly worker_id: string
+  readonly preview_id: string
+  readonly deployment_id: string
+}
+
 export type WorkersPreviewsDeploymentsDelete200 = Workers_api_response_common
+
 export type WorkersPreviewsDeploymentsDelete4XX =
   Workers_api_response_common_failure
 
@@ -783,10 +892,52 @@ export const make = <E, R>(
         : request =>
             Effect.flatMap(httpClient.execute(request), withOptionalResponse)
     }
-  const __encodePathParam = encodeURIComponent
+  const __encodePathParam = (
+    name: string,
+    value: unknown,
+    style: 'simple' | 'label' | 'matrix',
+    explode: boolean
+  ): string => {
+    const encode = (value: unknown): string => {
+      if (
+        typeof value !== 'string' &&
+        typeof value !== 'number' &&
+        typeof value !== 'boolean'
+      ) {
+        throw new TypeError(
+          'Path parameters must be scalars or arrays of scalars'
+        )
+      }
+      return encodeURIComponent(String(value)).replace(
+        /[!'()*]/g,
+        char => '%' + char.charCodeAt(0).toString(16).toUpperCase()
+      )
+    }
+    const values = Array.isArray(value) ? value.map(encode) : [encode(value)]
+    if (values.length === 0)
+      throw new TypeError('Path parameter arrays must be non-empty')
+    switch (style) {
+      case 'simple': {
+        const result = values.join(',')
+        if (result === '')
+          throw new TypeError('Path parameters must be non-empty')
+        return result
+      }
+      case 'label':
+        return '.' + values.join(explode ? '.' : ',')
+      case 'matrix': {
+        const prefix = ';' + encode(name)
+        return explode
+          ? values
+              .map(value => prefix + (value === '' ? '' : '=' + value))
+              .join('')
+          : prefix + '=' + values.join(',')
+      }
+    }
+  }
   const __makePathRequest = (
     method: (url: string) => HttpClientRequest.HttpClientRequest,
-    parameters: ReadonlyArray<string>,
+    parameters: ReadonlyArray<unknown>,
     getPath: () => string
   ) =>
     Effect.suspend(() => {
@@ -802,7 +953,9 @@ export const make = <E, R>(
         )
       if (
         parameters.some(
-          value => value === '' || /^(?:\.|%2e){1,2}$/i.test(value)
+          value =>
+            typeof value === 'string' &&
+            (value === '' || /^(?:\.|%2e){1,2}$/i.test(value))
         )
       ) {
         return fail(
@@ -868,9 +1021,9 @@ export const make = <E, R>(
         [accountId, projectName],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/pages/projects/' +
-          __encodePathParam(projectName) +
+          __encodePathParam('project_name', projectName, 'simple', false) +
           '/deployments'
       ).pipe(
         Effect.flatMap(request =>
@@ -897,11 +1050,11 @@ export const make = <E, R>(
         [accountId, projectName, deploymentId],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/pages/projects/' +
-          __encodePathParam(projectName) +
+          __encodePathParam('project_name', projectName, 'simple', false) +
           '/deployments/' +
-          __encodePathParam(deploymentId) +
+          __encodePathParam('deployment_id', deploymentId, 'simple', false) +
           ''
       ).pipe(
         Effect.flatMap(request =>
@@ -923,11 +1076,11 @@ export const make = <E, R>(
         [accountId, projectName, deploymentId],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/pages/projects/' +
-          __encodePathParam(projectName) +
+          __encodePathParam('project_name', projectName, 'simple', false) +
           '/deployments/' +
-          __encodePathParam(deploymentId) +
+          __encodePathParam('deployment_id', deploymentId, 'simple', false) +
           ''
       ).pipe(
         Effect.flatMap(request =>
@@ -952,11 +1105,11 @@ export const make = <E, R>(
         [accountId, workerId, previewId],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/workers/workers/' +
-          __encodePathParam(workerId) +
+          __encodePathParam('worker_id', workerId, 'simple', false) +
           '/previews/' +
-          __encodePathParam(previewId) +
+          __encodePathParam('preview_id', previewId, 'simple', false) +
           ''
       ).pipe(
         Effect.flatMap(request =>
@@ -981,11 +1134,11 @@ export const make = <E, R>(
         [accountId, workerId, previewId],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/workers/workers/' +
-          __encodePathParam(workerId) +
+          __encodePathParam('worker_id', workerId, 'simple', false) +
           '/previews/' +
-          __encodePathParam(previewId) +
+          __encodePathParam('preview_id', previewId, 'simple', false) +
           '/deployments'
       ).pipe(
         Effect.flatMap(request =>
@@ -1012,13 +1165,13 @@ export const make = <E, R>(
         [accountId, workerId, previewId, deploymentId],
         () =>
           '/accounts/' +
-          __encodePathParam(accountId) +
+          __encodePathParam('account_id', accountId, 'simple', false) +
           '/workers/workers/' +
-          __encodePathParam(workerId) +
+          __encodePathParam('worker_id', workerId, 'simple', false) +
           '/previews/' +
-          __encodePathParam(previewId) +
+          __encodePathParam('preview_id', previewId, 'simple', false) +
           '/deployments/' +
-          __encodePathParam(deploymentId) +
+          __encodePathParam('deployment_id', deploymentId, 'simple', false) +
           ''
       ).pipe(
         Effect.flatMap(request =>
@@ -1035,12 +1188,14 @@ export const make = <E, R>(
 export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
   readonly httpClient: HttpClient.HttpClient.With<E, R>
   /**
+   * List Pages deployments
+   *
    * List the production or preview deployments for a Cloudflare Pages project.
    */
   readonly pagesDeploymentGetDeployments: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
+      accountId: PagesDeploymentGetDeploymentsPathParams['account_id'],
+      projectName: PagesDeploymentGetDeploymentsPathParams['project_name'],
       options: {
         readonly params?: PagesDeploymentGetDeploymentsParams | undefined
         readonly config: Config
@@ -1056,8 +1211,8 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
+      accountId: PagesDeploymentGetDeploymentsPathParams['account_id'],
+      projectName: PagesDeploymentGetDeploymentsPathParams['project_name'],
       options:
         | {
             readonly params?: PagesDeploymentGetDeploymentsParams | undefined
@@ -1079,13 +1234,15 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
     >
   }
   /**
+   * Get a Pages deployment
+   *
    * Retrieve the status and details of a Cloudflare Pages deployment.
    */
   readonly pagesDeploymentGetDeploymentInfo: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
-      deploymentId: string,
+      accountId: PagesDeploymentGetDeploymentInfoPathParams['account_id'],
+      projectName: PagesDeploymentGetDeploymentInfoPathParams['project_name'],
+      deploymentId: PagesDeploymentGetDeploymentInfoPathParams['deployment_id'],
       options: {readonly config: Config}
     ): Effect.Effect<
       WithOptionalResponse<PagesDeploymentGetDeploymentInfo200, Config>,
@@ -1098,9 +1255,9 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
-      deploymentId: string,
+      accountId: PagesDeploymentGetDeploymentInfoPathParams['account_id'],
+      projectName: PagesDeploymentGetDeploymentInfoPathParams['project_name'],
+      deploymentId: PagesDeploymentGetDeploymentInfoPathParams['deployment_id'],
       options: {readonly config?: Config | undefined} | undefined
     ): Effect.Effect<
       WithOptionalResponse<
@@ -1117,13 +1274,15 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
     >
   }
   /**
+   * Delete a Pages deployment
+   *
    * Remove a deployment from a Cloudflare Pages project.
    */
   readonly pagesDeploymentDeleteDeployment: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
-      deploymentId: string,
+      accountId: PagesDeploymentDeleteDeploymentPathParams['account_id'],
+      projectName: PagesDeploymentDeleteDeploymentPathParams['project_name'],
+      deploymentId: PagesDeploymentDeleteDeploymentPathParams['deployment_id'],
       options: {
         readonly params?: PagesDeploymentDeleteDeploymentParams | undefined
         readonly config: Config
@@ -1139,9 +1298,9 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      projectName: string,
-      deploymentId: string,
+      accountId: PagesDeploymentDeleteDeploymentPathParams['account_id'],
+      projectName: PagesDeploymentDeleteDeploymentPathParams['project_name'],
+      deploymentId: PagesDeploymentDeleteDeploymentPathParams['deployment_id'],
       options:
         | {
             readonly params?: PagesDeploymentDeleteDeploymentParams | undefined
@@ -1163,13 +1322,15 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
     >
   }
   /**
+   * Delete Preview
+   *
    * Delete a Preview.
    */
   readonly workersPreviewsDelete: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
+      accountId: WorkersPreviewsDeletePathParams['account_id'],
+      workerId: WorkersPreviewsDeletePathParams['worker_id'],
+      previewId: WorkersPreviewsDeletePathParams['preview_id'],
       options: {
         readonly params?: WorkersPreviewsDeleteParams | undefined
         readonly config: Config
@@ -1182,9 +1343,9 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
+      accountId: WorkersPreviewsDeletePathParams['account_id'],
+      workerId: WorkersPreviewsDeletePathParams['worker_id'],
+      previewId: WorkersPreviewsDeletePathParams['preview_id'],
       options:
         | {
             readonly params?: WorkersPreviewsDeleteParams | undefined
@@ -1200,13 +1361,15 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
     >
   }
   /**
+   * List Preview Deployments
+   *
    * List all deployments for a Preview.
    */
   readonly workersPreviewsDeploymentsList: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
+      accountId: WorkersPreviewsDeploymentsListPathParams['account_id'],
+      workerId: WorkersPreviewsDeploymentsListPathParams['worker_id'],
+      previewId: WorkersPreviewsDeploymentsListPathParams['preview_id'],
       options: {
         readonly params?: WorkersPreviewsDeploymentsListParams | undefined
         readonly config: Config
@@ -1222,9 +1385,9 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
+      accountId: WorkersPreviewsDeploymentsListPathParams['account_id'],
+      workerId: WorkersPreviewsDeploymentsListPathParams['worker_id'],
+      previewId: WorkersPreviewsDeploymentsListPathParams['preview_id'],
       options:
         | {
             readonly params?: WorkersPreviewsDeploymentsListParams | undefined
@@ -1246,14 +1409,16 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
     >
   }
   /**
+   * Delete Preview Deployment
+   *
    * Delete a preview deployment.
    */
   readonly workersPreviewsDeploymentsDelete: {
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
-      deploymentId: string,
+      accountId: WorkersPreviewsDeploymentsDeletePathParams['account_id'],
+      workerId: WorkersPreviewsDeploymentsDeletePathParams['worker_id'],
+      previewId: WorkersPreviewsDeploymentsDeletePathParams['preview_id'],
+      deploymentId: WorkersPreviewsDeploymentsDeletePathParams['deployment_id'],
       options: {readonly config: Config}
     ): Effect.Effect<
       WithOptionalResponse<WorkersPreviewsDeploymentsDelete200, Config>,
@@ -1266,10 +1431,10 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
       R
     >
     <Config extends OperationConfig | undefined = undefined>(
-      accountId: string,
-      workerId: string,
-      previewId: string,
-      deploymentId: string,
+      accountId: WorkersPreviewsDeploymentsDeletePathParams['account_id'],
+      workerId: WorkersPreviewsDeploymentsDeletePathParams['worker_id'],
+      previewId: WorkersPreviewsDeploymentsDeletePathParams['preview_id'],
+      deploymentId: WorkersPreviewsDeploymentsDeletePathParams['deployment_id'],
       options: {readonly config?: Config | undefined} | undefined
     ): Effect.Effect<
       WithOptionalResponse<
