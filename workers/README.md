@@ -72,12 +72,12 @@ jobs:
 
 | `cloudflare-environment` | Command                                        | `url` output              | `alias` output                    |
 | ------------------------ | ---------------------------------------------- | ------------------------- | --------------------------------- |
-| `production`             | `wrangler deploy --tag=<sha>`                  | The Worker's first route  | The same                          |
+| `production`             | `wrangler deploy --tag=<sha>`                  | The Worker's main URL     | The same                          |
 | `preview`                | `wrangler preview --name=<branch> --tag=<sha>` | This deployment's own URL | The Preview's URL, for the branch |
 
 - Both commands return once the deployment is live, so there is no build to wait for.
 - A Preview is named after the branch, or the `branch` input. Characters a Preview name can't have in the branch name, such as `@` in a Dependabot branch, become `-`, and the name is trimmed to start and end with a letter or digit. A `branch` input is used as given. Each push to the branch adds a deployment to the same Preview, so its URL stays the same.
-- A production `url` is the first route that is a single URL: a `workers.dev` URL, a custom domain, or a route such as `example.com/*`. With only wildcard routes, it is the Worker's page in the Cloudflare dashboard.
+- A production `url` is a custom domain's URL, else a route's such as `example.com/*`, else the `workers.dev` URL, whatever order wrangler lists them in. Only a route that is a single URL counts, not a wildcard host or a path such as `example.com/api/*`. With none, it is the Worker's page in the Cloudflare dashboard.
 - If the Worker doesn't exist yet, `wrangler preview` creates it. Check `cloudflare-worker-name`, or `name` in the Wrangler config, for typos.
 
 The action supports the same events, and finds the pull request to comment on the same way, as the [main action](../README.md#how-it-works).
