@@ -121,7 +121,9 @@ const batchDeleteCloudflareRow = (
       deployment,
       {
         success: true,
-        warning: 'Kept: its Preview holds deployments this run does not delete'
+        // Both reasons, as the outcome carries neither; the log says which.
+        warning:
+          'Kept: its Preview holds deployments this run does not delete, or too many to check'
       },
       payload
     )

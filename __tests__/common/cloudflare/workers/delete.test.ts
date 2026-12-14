@@ -160,13 +160,13 @@ describe('deleteWorkersDeployment', () => {
   it.effect.each([
     {
       holds: 'a deployment this run does not delete',
-      blocking: 'another-branch',
+      logged: `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${MOCK_PREVIEW_ID} (another-branch)`,
       result: [{id: MOCK_PREVIEW_DEPLOYMENT_ID}, {id: 'another-branch'}]
     },
     {
       // One listing's worth: there may be more than it shows.
       holds: 'as many deployments as one listing returns',
-      blocking: '100 or more',
+      logged: `Cloudflare Workers Preview kept, as it holds 100 or more deployments, more than one listing can check: ${MOCK_PREVIEW_ID}`,
       result: Array.from({length: 100}, () => ({
         id: MOCK_PREVIEW_DEPLOYMENT_ID
       }))
@@ -174,14 +174,14 @@ describe('deleteWorkersDeployment', () => {
     {
       // Cloudflare ignoring `per_page` keeps it too, rather than failing.
       holds: 'more deployments than one listing should return',
-      blocking: '100 or more',
+      logged: `Cloudflare Workers Preview kept, as it holds 100 or more deployments, more than one listing can check: ${MOCK_PREVIEW_ID}`,
       result: Array.from({length: 101}, () => ({
         id: MOCK_PREVIEW_DEPLOYMENT_ID
       }))
     }
   ])(
     'keeps the Preview, and the record, when it holds $holds',
-    ({result, blocking}) =>
+    ({result, logged}) =>
       Effect.gen(function* () {
         expect.assertions(2)
 
@@ -201,9 +201,7 @@ describe('deleteWorkersDeployment', () => {
             NO_PLAN
           )
         ).toBe('keep-record')
-        expect(info).toHaveBeenCalledWith(
-          `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${MOCK_PREVIEW_ID} (${blocking})`
-        )
+        expect(info).toHaveBeenCalledWith(logged)
       }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 

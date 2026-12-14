@@ -447,7 +447,7 @@ describe('batchDelete', () => {
             commentId: 'IC_kwDOJn0nrM5WorkersComment',
             success: true,
             warning:
-              'Kept: its Preview holds deployments this run does not delete'
+              'Kept: its Preview holds deployments this run does not delete, or too many to check'
           })
         }).pipe(Effect.provide(TestLayer))
     )

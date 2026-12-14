@@ -88,9 +88,15 @@ const deleteWorkersPreview = Effect.fn('deleteWorkersPreview')(function* (
     })
   )
   const others = listed.filter(deployment => !deleting.has(deployment.id))
-  if (others.length > 0 || listed.length >= PREVIEW_DEPLOYMENTS_MAX) {
+  if (others.length > 0) {
     info(
-      `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${previewId} (${others.map(deployment => deployment.id).join(', ') || `${PREVIEW_DEPLOYMENTS_MAX} or more`})`
+      `Cloudflare Workers Preview kept, as it holds deployments this run doesn't delete: ${previewId} (${others.map(deployment => deployment.id).join(', ')})`
+    )
+    return 'keep-record' as const
+  }
+  if (listed.length >= PREVIEW_DEPLOYMENTS_MAX) {
+    info(
+      `Cloudflare Workers Preview kept, as it holds ${PREVIEW_DEPLOYMENTS_MAX} or more deployments, more than one listing can check: ${previewId}`
     )
     return 'keep-record' as const
   }
