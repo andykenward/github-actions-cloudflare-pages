@@ -16,7 +16,7 @@ import {
   CLOUDFLARE_ACCOUNT_ID,
   CLOUDFLARE_API_TOKEN,
   WRANGLER_OUTPUT_FILE_PATH
-} from '@/common/cloudflare/deployment/wrangler.js'
+} from '@/common/cloudflare/wrangler.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
 import RESPONSE_NOT_FOUND_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments-not-found.response.json' with {type: 'json'}
@@ -186,7 +186,22 @@ describe('createCloudflareDeployment', () => {
         )
 
         expect(wranglerOutput).toMatchInlineSnapshot(`"success"`)
-        expect(deployment).toStrictEqual(RESPONSE_DEPLOYMENTS.result[0])
+        expect(deployment).toStrictEqual({
+          product: 'Cloudflare Pages',
+          id: MOCK_DEPLOYMENT_ID,
+          url: 'https://206e215c.cloudflare-pages-action-a5z.pages.dev',
+          alias:
+            RESPONSE_DEPLOYMENTS.result[0]?.aliases?.[0] ??
+            RESPONSE_DEPLOYMENTS.result[0]?.url,
+          environment: RESPONSE_DEPLOYMENTS.result[0]?.environment,
+          name: 'cloudflare-pages-action',
+          logUrl: `https://dash.cloudflare.com/mock-cloudflare-account-id/pages/view/cloudflare-pages-action/${MOCK_DEPLOYMENT_ID}`,
+          cloudflare: {
+            id: MOCK_DEPLOYMENT_ID,
+            accountId: 'mock-cloudflare-account-id',
+            projectName: 'cloudflare-pages-action'
+          }
+        })
         expect(info).toHaveBeenCalledWith('success')
 
         expect(setOutput).toHaveBeenCalledTimes(5)

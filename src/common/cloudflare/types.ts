@@ -1,6 +1,9 @@
 import * as Schema from 'effect/Schema'
 
-import type {Pages_deployment} from '@/cloudflare/pages.js'
+import type {
+  Pages_deployment,
+  Workers_PreviewDeployment
+} from '@/cloudflare/client.js'
 
 /** One entry of a Cloudflare envelope's `errors`, possibly with a chain. */
 export interface FetchError {
@@ -23,7 +26,8 @@ export const FetchError: Schema.Codec<FetchError> = Schema.Struct({
  */
 export const Envelope = Schema.Struct({
   success: Schema.Boolean,
-  errors: Schema.Array(FetchError)
+  // The Workers Previews endpoints send `null` rather than `[]` on success.
+  errors: Schema.NullOr(Schema.Array(FetchError))
 })
 
 export type Envelope = typeof Envelope.Type
@@ -39,3 +43,5 @@ export interface FetchResult<ResponseType = unknown> extends Envelope {
  * canonical OpenAPI schema by `pnpm run codegen:cloudflare`.
  */
 export type PagesDeployment = Pages_deployment
+
+export type WorkersPreviewDeployment = Workers_PreviewDeployment

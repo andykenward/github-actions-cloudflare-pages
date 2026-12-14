@@ -9,6 +9,10 @@ import type {PagesDeployment} from '../types.js'
 
 import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
 
+/**
+ * The URL that follows the deployment's branch: its first alias, or its own
+ * URL when Cloudflare lists none.
+ */
 export const getCloudflareDeploymentAlias = (
   deployment: PagesDeployment
 ): string => {

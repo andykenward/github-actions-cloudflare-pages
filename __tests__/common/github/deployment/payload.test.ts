@@ -1,14 +1,15 @@
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
-import {describe, expect, vi} from 'vitest'
+import {describe, expect, test, vi} from 'vitest'
 
 import type {
   PayloadGithubDeploymentV1,
-  PayloadGithubDeploymentV2
+  PayloadGithubDeploymentV2,
+  PayloadWorkers
 } from '@/common/github/deployment/types.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {getPayload} from '@/common/github/deployment/payload.js'
+import {getPayload, payloadProduct} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -31,6 +32,28 @@ const PAYLOAD_V2 = {
   commentId: 'comment-id-123',
   url: 'https://example.com'
 } as const satisfies PayloadGithubDeploymentV2
+
+const PAYLOAD_WORKERS_PREVIEW = {
+  cloudflare: {
+    id: 'workers-deployment-id',
+    accountId: 'cf-account-id',
+    workerName: 'cf-worker',
+    environment: 'preview',
+    previewId: 'workers-preview-id'
+  },
+  commentId: 'comment-id-123',
+  url: 'https://abc123-cf-worker.example.workers.dev'
+} as const satisfies PayloadWorkers
+
+const PAYLOAD_WORKERS_PRODUCTION = {
+  cloudflare: {
+    id: 'workers-version-id',
+    accountId: 'cf-account-id',
+    workerName: 'cf-worker',
+    environment: 'production'
+  },
+  url: 'https://cf-worker.example.workers.dev'
+} as const satisfies PayloadWorkers
 
 /** A fresh `PayloadV1Inputs` per call, so env stubbed beforehand is read. */
 const decode = (payload: unknown) =>
@@ -55,6 +78,8 @@ describe('getPayload', () => {
             "projectName": "cf-project",
           },
           "commentId": "comment-id-123",
+          "legacy": false,
+          "product": "pages",
           "url": "https://example.com",
         }
       `)
@@ -75,6 +100,8 @@ describe('getPayload', () => {
             "projectName": "mock-cloudflare-project-name",
           },
           "commentId": "comment-id-123",
+          "legacy": true,
+          "product": "pages",
           "url": "https://example.com",
         }
       `)
@@ -90,7 +117,38 @@ describe('getPayload', () => {
       // destructured `undefined`s out of it.
       const result = yield* decode(JSON.stringify(PAYLOAD_V2))
 
-      expect(result).toStrictEqual(PAYLOAD_V2)
+      expect(result).toStrictEqual({
+        ...PAYLOAD_V2,
+        product: 'pages',
+        legacy: false
+      })
+    })
+  )
+
+  it.effect.each([
+    {
+      name: 'preview',
+      payload: PAYLOAD_WORKERS_PREVIEW,
+      input: PAYLOAD_WORKERS_PREVIEW
+    },
+    {
+      name: 'production',
+      payload: PAYLOAD_WORKERS_PRODUCTION,
+      input: PAYLOAD_WORKERS_PRODUCTION
+    },
+    {
+      name: 'preview as JSON',
+      payload: PAYLOAD_WORKERS_PREVIEW,
+      input: JSON.stringify(PAYLOAD_WORKERS_PREVIEW)
+    }
+  ])('decodes a Workers $name payload', ({payload, input}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      expect(yield* decode(input)).toStrictEqual({
+        ...payload,
+        product: 'workers'
+      })
     })
   )
 
@@ -107,7 +165,9 @@ describe('getPayload', () => {
           projectName: 'mock-cloudflare-project-name'
         },
         commentId: 'comment-id-123',
-        url: 'https://example.com'
+        url: 'https://example.com',
+        product: 'pages',
+        legacy: true
       })
     })
   )
@@ -134,6 +194,37 @@ describe('getPayload', () => {
       {
         missing: 'v2 cloudflare.projectName',
         payload: {url, cloudflare: {id, accountId}}
+      },
+      {
+        missing: 'Workers cloudflare.workerName',
+        payload: {
+          url,
+          cloudflare: {id, accountId, environment: 'production'}
+        }
+      },
+      {
+        missing: 'Workers preview cloudflare.previewId',
+        payload: {
+          url,
+          cloudflare: {
+            id,
+            accountId,
+            workerName: 'cf-worker',
+            environment: 'preview'
+          }
+        }
+      },
+      {
+        missing: 'a valid Workers cloudflare.environment',
+        payload: {
+          url,
+          cloudflare: {
+            id,
+            accountId,
+            workerName: 'cf-worker',
+            environment: 'staging'
+          }
+        }
       }
     ]
 
@@ -182,5 +273,32 @@ describe('getPayload', () => {
         expect(cloudflare.accountId).toBe('mock-cloudflare-account-id')
       })
     )
+  })
+})
+
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('payloadProduct', () => {
+  test.each([
+    {
+      name: 'a Workers payload',
+      payload: PAYLOAD_WORKERS_PREVIEW,
+      expected: 'workers'
+    },
+    {
+      name: 'a Workers payload as JSON',
+      payload: JSON.stringify(PAYLOAD_WORKERS_PRODUCTION),
+      expected: 'workers'
+    },
+    {name: 'a Pages V2 payload', payload: PAYLOAD_V2, expected: 'pages'},
+    {name: 'a Pages V1 payload', payload: PAYLOAD_V1, expected: 'pages'},
+    {
+      name: 'an invalid payload',
+      payload: {invalidData: 'invalid'},
+      expected: 'pages'
+    }
+  ])('counts $name as $expected', ({payload, expected}) => {
+    expect.assertions(1)
+
+    expect(payloadProduct(payload)).toBe(expected)
   })
 })

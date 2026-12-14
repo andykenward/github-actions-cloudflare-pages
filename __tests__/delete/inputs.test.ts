@@ -4,7 +4,11 @@ import {beforeEach, describe, expect, vi} from 'vitest'
 
 import {errorMessage} from '@/common/errors.js'
 import {DeleteInputs} from '@/delete/inputs.js'
-import {INPUT_KEY_GITHUB_ENVIRONMENT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {
+  INPUT_KEY_CLOUDFLARE_PRODUCT,
+  INPUT_KEY_GITHUB_ENVIRONMENT,
+  INPUT_KEY_KEEP_LATEST
+} from '@/input-keys'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 /** Builds the layer when run, so env stubbed beforehand is picked up. */
@@ -23,7 +27,8 @@ describe(DeleteInputs, () => {
 
       expect(yield* deleteInputs).toStrictEqual({
         keepLatest: 0,
-        gitHubEnvironment: undefined
+        gitHubEnvironment: undefined,
+        cloudflareProduct: undefined
       })
     })
   )
@@ -44,11 +49,25 @@ describe(DeleteInputs, () => {
 
       stubInputEnv(INPUT_KEY_KEEP_LATEST, '3')
       stubInputEnv(INPUT_KEY_GITHUB_ENVIRONMENT)
+      stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, ' workers ')
 
       expect(yield* deleteInputs).toStrictEqual({
         keepLatest: 3,
-        gitHubEnvironment: 'mock-github-environment'
+        gitHubEnvironment: 'mock-github-environment',
+        cloudflareProduct: 'workers'
       })
+    })
+  )
+
+  it.effect('fails for an unknown cloudflare-product', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, 'functions')
+
+      expect(errorMessage(yield* Effect.flip(deleteInputs))).toMatch(
+        /^Input 'cloudflare-product' is invalid: /
+      )
     })
   )
 

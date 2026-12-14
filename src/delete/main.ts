@@ -6,12 +6,19 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
+import type {GitHubDeployment} from '@/common/github/deployment/get.js'
+import type {Product} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
 import {batchDelete, PREFIX} from '@/common/batch-delete.js'
+import {DeletingDeploymentIds} from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
+import {
+  payloadProduct,
+  workersDeploymentId
+} from '@/common/github/deployment/payload.js'
 import {code, escapeHtml, headerRow, link} from '@/common/html.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -34,7 +41,7 @@ const DELETE_COUNT_MAX = 500
 
 const HEADING = 'andykenward/github-actions-cloudflare-pages'
 
-/** See the note on `DeployError` in `src/deploy/main.ts`. */
+/** See the note on `DeployError` in `src/common/deploy.ts`. */
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeleteError extends Schema.TaggedError<
   DeleteError,
@@ -86,6 +93,38 @@ const deletedSummary =
       ])
 
 /**
+ * Which of the `listed` deployments (newest first) this run deletes: those
+ * of `product` (both when `undefined`), all but the newest `keepLatest` of
+ * each product, and of those only the oldest `DELETE_COUNT_MAX`, so repeated
+ * runs converge on `keepLatest`. `remainingCount` is how many were
+ * eligible before that cap.
+ *
+ * Counting each product apart matters on the default branch, where
+ * `keep-latest` is the only cleanup: Workers deploys never push out the live
+ * Pages deployment, nor the reverse.
+ */
+const runDeploymentsToDelete = (
+  listed: ReadonlyArray<GitHubDeployment>,
+  keepLatest: number,
+  product: Product | undefined
+): {toDelete: ReadonlyArray<GitHubDeployment>; remainingCount: number} => {
+  assert.ok(keepLatest >= 0)
+  const seenCount: Record<Product, number> = {pages: 0, workers: 0}
+  const remaining = listed.filter(deployment => {
+    const listedProduct = payloadProduct(deployment.payload)
+    seenCount[listedProduct] += 1
+    return (
+      seenCount[listedProduct] > keepLatest &&
+      (product === undefined || listedProduct === product)
+    )
+  })
+  const toDelete = remaining.slice(-DELETE_COUNT_MAX)
+  assert.ok(remaining.length <= listed.length)
+  assert.ok(toDelete.length <= DELETE_COUNT_MAX)
+  return {toDelete, remainingCount: remaining.length}
+}
+
+/**
  * Every service `run` needs, built from the action inputs and runner env.
  * `GitHubRestApi` takes its inputs from `CommonLayer`, which stays exposed.
  */
@@ -95,33 +134,35 @@ export const DeleteLayer = Layer.mergeAll(
   PayloadV1Inputs.layer
 )
 
-/** See the note on `run` in `src/deploy/main.ts`. */
+/**
+ * List, select, delete, summarise, then fail if any deletion did. See the note
+ * on `run` in `src/deploy/main.ts` on why this is an Effect value.
+ */
 export const run = Effect.gen(function* () {
-  const {keepLatest, gitHubEnvironment} = yield* DeleteInputs
+  const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
   const deploymentsListed = yield* getGitHubDeployments({
     environment: gitHubEnvironment
   })
 
   if (deploymentsListed.length > 0 && keepLatest) {
-    info(`${PREFIX} Keeping latest ${keepLatest} deployments`)
-  }
-  // Listed newest first, so the first `keepLatest` are the ones to keep.
-  const deploymentsRemaining = keepLatest
-    ? deploymentsListed.slice(keepLatest)
-    : deploymentsListed
-  assert.ok(deploymentsRemaining.length <= deploymentsListed.length)
-
-  if (deploymentsRemaining.length > DELETE_COUNT_MAX) {
-    warning(
-      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${deploymentsRemaining.length} deployments; re-run to delete the rest`
+    info(
+      `${PREFIX} Keeping latest ${keepLatest} deployments of each Cloudflare product`
     )
   }
-  // The oldest go first, so repeated runs converge on `keepLatest`.
-  const deploymentsToDelete = deploymentsRemaining.slice(-DELETE_COUNT_MAX)
-  assert.ok(deploymentsToDelete.length <= DELETE_COUNT_MAX)
+  const {toDelete, remainingCount} = runDeploymentsToDelete(
+    deploymentsListed,
+    keepLatest,
+    cloudflareProduct
+  )
 
-  if (deploymentsToDelete.length === 0) {
+  if (remainingCount > DELETE_COUNT_MAX) {
+    warning(
+      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${remainingCount} deployments; re-run to delete the rest`
+    )
+  }
+
+  if (toDelete.length === 0) {
     info(`${PREFIX} No deployments to delete`)
 
     yield* writeDeleteSummary(summary =>
@@ -134,12 +175,19 @@ export const run = Effect.gen(function* () {
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each
   const rows = yield* Effect.forEach(
-    deploymentsToDelete,
+    toDelete,
     deployment => batchDelete(deployment),
     {concurrency: DELETE_CONCURRENCY}
+  ).pipe(
+    Effect.provideService(
+      DeletingDeploymentIds,
+      new Set(
+        toDelete.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
+      )
+    )
   )
 
-  assert.equal(rows.length, deploymentsToDelete.length)
+  assert.equal(rows.length, toDelete.length)
   debug(`${PREFIX} Deleted deployments: ${JSON.stringify(rows)}`)
 
   yield* writeDeleteSummary(deletedSummary(rows))

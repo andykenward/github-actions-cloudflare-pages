@@ -1,0 +1,12 @@
+// The Worker this repository's workflows deploy with the /workers action:
+// example/dist served as Workers static assets. The Pages Function in
+// example/functions isn't part of it.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "github-actions-cloudflare-pages-example",
+  "compatibility_date": "2026-12-01",
+  "assets": {"directory": "../example/dist"},
+  // Gives each Preview a URL, which the action requires.
+  "preview_urls": true,
+  "previews": {}
+}

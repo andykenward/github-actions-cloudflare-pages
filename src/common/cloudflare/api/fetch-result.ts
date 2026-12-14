@@ -7,7 +7,7 @@ import * as HttpClientError from 'effect/http/HttpClientError'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
-import type {CloudflarePagesError} from '@/cloudflare/pages.js'
+import type {CloudflareError} from '@/cloudflare/client.js'
 
 import {Envelope} from '../types.js'
 import {
@@ -35,12 +35,21 @@ export type ClientResponse<Result> = readonly [
 ]
 
 /**
- * What a generated operation fails with: `CloudflarePagesError` for a 4xx
+ * A response whose body is only checked as an envelope: a call with no
+ * `result` to read, whose generated body type may not mention one.
+ */
+export type ClientResponseUnchecked = readonly [
+  body: unknown,
+  response: HttpClientResponse.HttpClientResponse
+]
+
+/**
+ * What a generated operation fails with: `CloudflareError` for a 4xx
  * with a JSON body, `HttpClientError` for everything else.
  */
 export type OperationError =
   | HttpClientError.HttpClientError
-  | CloudflarePagesError<string, unknown>
+  | CloudflareError<string, unknown>
 
 const fail = (
   reason: CloudflareApiError['reason']
@@ -62,24 +71,29 @@ const httpError = (
     statusText: STATUS_CODES[response.status] ?? ''
   })
 
+/** An envelope reporting failure, with the status it came with. */
+const apiErrors = (
+  response: HttpClientResponse.HttpClientResponse,
+  {errors}: Envelope
+): ApiErrors =>
+  new ApiErrors({
+    url: responseUrl(response),
+    status: response.status,
+    errors: errors ?? []
+  })
+
 /** Why a non-2xx response failed: its envelope's errors, or just its status. */
 const errorReason = (
   response: HttpClientResponse.HttpClientResponse,
   body: unknown
 ): ApiErrors | HttpError =>
-  isEnvelope(body)
-    ? new ApiErrors({
-        url: responseUrl(response),
-        status: response.status,
-        errors: body.errors
-      })
-    : httpError(response)
+  isEnvelope(body) ? apiErrors(response, body) : httpError(response)
 
 /**
  * The envelope of a 2xx response, or the reason it has none that reports
  * success: a body that is no envelope, or one that still says `success: false`.
  */
-const envelope = ([body, response]: ClientResponse<unknown>): Result.Result<
+const envelope = ([body, response]: ClientResponseUnchecked): Result.Result<
   Envelope,
   CloudflareApiError
 > => {
@@ -87,13 +101,7 @@ const envelope = ([body, response]: ClientResponse<unknown>): Result.Result<
     return fail(httpError(response))
   }
   if (!body.success) {
-    return fail(
-      new ApiErrors({
-        url: responseUrl(response),
-        status: response.status,
-        errors: body.errors
-      })
-    )
+    return fail(apiErrors(response, body))
   }
   return Result.succeed(body)
 }
@@ -113,7 +121,7 @@ export const unwrap = <R>(
 
 /** For a request with no meaningful `result` (e.g. DELETE): success or why not. */
 export const unwrapSuccess = (
-  clientResponse: ClientResponse<unknown>
+  clientResponse: ClientResponseUnchecked
 ): Result.Result<void, CloudflareApiError> =>
   envelope(clientResponse).pipe(Result.map(() => void 0))
 

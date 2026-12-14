@@ -7,6 +7,7 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
+import {pagesDeployment} from '@/common/cloudflare/deployment/create.js'
 import {GitHubApi} from '@/common/github/api/client.js'
 import {addComment, pullRequestToComment} from '@/common/github/comment.js'
 import {GitHubContext} from '@/common/github/context.js'
@@ -18,7 +19,7 @@ import {
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {setMockApi} from '@/tests/helpers/api.js'
+import {MOCK_ACCOUNT_ID, setMockApi} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
 
@@ -35,7 +36,11 @@ const comment = (
 ) =>
   pullRequestToComment(pullRequestNumber).pipe(
     Effect.flatMap(pullRequestId =>
-      addComment(pullRequestId, deployment, output)
+      addComment(
+        pullRequestId,
+        pagesDeployment(deployment, MOCK_ACCOUNT_ID),
+        output
+      )
     )
   )
 
@@ -597,7 +602,7 @@ describe('addComment', () => {
 
   describe('eventName: other', () => {
     // `push` is supported but has no pull request; `issues` stands in for the
-    // events `main.ts` rejects before the comment is resolved.
+    // events `runDeploy` rejects before the comment is resolved.
     it.effect.each([
       {eventName: 'push' as const},
       {eventName: 'issues' as const}

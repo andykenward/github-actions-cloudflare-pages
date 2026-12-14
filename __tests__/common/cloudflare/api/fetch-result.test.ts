@@ -5,7 +5,7 @@ import * as Fiber from 'effect/Fiber'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
-import type {FetchResult} from '@/common/cloudflare/types.js'
+import type {FetchError} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {CloudflareApi, WITH_RESPONSE} from '@/common/cloudflare/api/client.js'
@@ -72,6 +72,21 @@ describe('api', () => {
         expect.assertions(1)
 
         mockApi.interceptCloudflare(MOCK_API_PATH_DEPLOYMENTS, RESPONSE_OK, 200)
+
+        expect(yield* getDeployments).toStrictEqual(RESPONSE_OK.result)
+      }).pipe(Effect.provide(CloudflareApiTestLayer))
+    )
+
+    it.effect('accepts a success envelope whose errors are null', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        // The Workers Previews endpoints answer this way.
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENTS,
+          {...RESPONSE_OK, errors: null},
+          200
+        )
 
         expect(yield* getDeployments).toStrictEqual(RESPONSE_OK.result)
       }).pipe(Effect.provide(CloudflareApiTestLayer))
@@ -337,7 +352,7 @@ describe('api', () => {
 describe(CloudflareApiError, () => {
   const RESOURCE_URL = `https://api.cloudflare.com/path`
 
-  const apiErrors = (errors: FetchResult['errors']) =>
+  const apiErrors = (errors: ReadonlyArray<FetchError>) =>
     CloudflareApiError.from(
       new ApiErrors({url: RESOURCE_URL, status: 403, errors})
     )
@@ -396,7 +411,7 @@ describe(CloudflareApiError, () => {
   test('stops rendering a chain after 64 errors', () => {
     expect.assertions(3)
 
-    let chain: FetchResult['errors'][number] = {code: 1, message: 'leaf'}
+    let chain: FetchError = {code: 1, message: 'leaf'}
     for (let depth = 0; depth < 100; depth++) {
       chain = {code: 1, message: `level ${depth}`, error_chain: [chain]}
     }

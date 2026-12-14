@@ -1,15 +1,21 @@
-import {setOutput} from '@actions/core'
+import assert from 'node:assert/strict'
+
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
+import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
 import {getCloudflareLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
+import {
+  deploymentSummaryGitRows,
+  setDeploymentOutputs
+} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {code, escapeHtml, githubUrl, headerRow, link} from '@/common/html.js'
+import {escapeHtml, headerRow, link} from '@/common/html.js'
 import {CommonInputs} from '@/common/inputs.js'
 import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
@@ -69,19 +75,6 @@ class CreateDeploymentError extends Schema.TaggedError<
   }
 }
 
-/** The action's outputs, once the deployment reached a terminal stage. */
-const createCloudflareDeploymentOutputs = (
-  deployment: PagesDeployment,
-  alias: string,
-  stdout: string
-): void => {
-  setOutput('id', deployment.id)
-  setOutput('url', deployment.url)
-  setOutput('environment', deployment.environment)
-  setOutput('alias', alias)
-  setOutput('wrangler', stdout)
-}
-
 /** The job summary table; every cell is built with `src/common/html.ts`. */
 const createCloudflareDeploymentSummary =
   ({
@@ -106,20 +99,11 @@ const createCloudflareDeploymentSummary =
       .addTable([
         headerRow('Name', 'Result'),
         ['Environment:', escapeHtml(deployment.environment)],
-        [
-          'Branch:',
-          link(
-            githubUrl(repo.owner, repo.repo, 'tree', metadata.branch),
-            code(metadata.branch)
-          )
-        ],
-        [
-          'Commit Hash:',
-          link(
-            githubUrl(repo.owner, repo.repo, 'commit', metadata.commit_hash),
-            code(metadata.commit_hash)
-          )
-        ],
+        ...deploymentSummaryGitRows(
+          repo,
+          metadata.branch,
+          metadata.commit_hash
+        ),
         ['Commit Message:', escapeHtml(metadata.commit_message)],
         ['Status:', `<strong>${escapeHtml(status.toUpperCase())}</strong>`],
         ['Preview URL:', link(deployment.url, escapeHtml(deployment.url))],
@@ -128,6 +112,39 @@ const createCloudflareDeploymentSummary =
       ])
   }
 
+/**
+ * What the comment and the GitHub Deployment record of a Pages deployment:
+ * the product-neutral `Deployment` that `runDeploy` works with.
+ */
+export const pagesDeployment = (
+  deployment: PagesDeployment,
+  accountId: string
+): Deployment => {
+  const {id, url, environment, project_name: projectName} = deployment
+  assert.ok(id.length > 0)
+  assert.ok(accountId.length > 0)
+  const cloudflare = {id, accountId, projectName}
+  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  assert.ok(URL.canParse(logUrl))
+  return {
+    product: 'Cloudflare Pages',
+    id,
+    url,
+    alias: getCloudflareDeploymentAlias(deployment),
+    environment,
+    name: projectName,
+    logUrl,
+    cloudflare
+  }
+}
+
+/**
+ * Deploys `directory` to the Pages project and waits for Cloudflare to
+ * finish building it. Succeeds with the deployment and wrangler's stdout;
+ * fails with `CreateDeploymentError` when the build ended `failure`,
+ * `canceled` or `skipped`, after the outputs and summary are written.
+ * `branch` overrides the context branch for Cloudflare's `--branch` only.
+ */
 export const createCloudflareDeployment = Effect.fn(
   'createCloudflareDeployment'
 )(function* ({
@@ -169,14 +186,15 @@ export const createCloudflareDeployment = Effect.fn(
     deploymentId
   })
 
-  const alias = getCloudflareDeploymentAlias(deployment)
-  createCloudflareDeploymentOutputs(deployment, alias, stdout)
+  // Outputs and summary describe the deployment whatever its outcome.
+  const record = pagesDeployment(deployment, accountId)
+  setDeploymentOutputs(record, stdout)
 
   yield* writeSummary(
     createCloudflareDeploymentSummary({
       deployment,
       status,
-      alias,
+      alias: record.alias,
       stdout,
       repo
     }),
@@ -195,5 +213,5 @@ export const createCloudflareDeployment = Effect.fn(
     })
   }
 
-  return {deployment, wranglerOutput: stdout}
+  return {deployment: record, wranglerOutput: stdout}
 })
