@@ -11,6 +11,7 @@ import {
 } from '@/gql/graphql.js'
 
 import type {CloudflareApi} from './cloudflare/api/client.js'
+import type {GraphqlResponse} from './github/api/client.js'
 import type {GitHubDeployment} from './github/deployment/get.js'
 import type {PayloadV1Inputs} from './inputs.js'
 
@@ -106,6 +107,53 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
 )
 
 /**
+ * What the response to `batchDeleteGitHubRequest` means for the row, and the
+ * `problem` to log when a mutation failed. The request's fields run in order
+ * — set the status, delete the deployment, delete the comment — and one
+ * failing doesn't stop the next.
+ */
+const batchDeleteOutcome = ({
+  data,
+  errors
+}: GraphqlResponse): {outcome: Outcome; problem?: string} => {
+  // No `data`, or an error without a `path`, means GitHub ran none of the
+  // mutations: a rate limit, or a request it rejected as invalid.
+  if (!data || errors?.some(error => !error.path)) {
+    return {
+      outcome: {success: false, error: 'Deleting GitHub deployment failed'},
+      problem: 'GitHub ran none of the deployment mutations'
+    }
+  }
+
+  if (errors?.some(error => error.path?.[0] === 'createDeploymentStatus')) {
+    return {
+      outcome: {
+        success: false,
+        error: 'Updating GitHub deployment status failed'
+      },
+      problem: 'Error updating GitHub deployment status'
+    }
+  }
+
+  // The status was set; a later mutation (deleting the deployment or its
+  // comment) failed. The row succeeds but records it, so the summary says.
+  if (errors) {
+    return {
+      outcome: {
+        success: true,
+        warning: `Deleting the GitHub deployment or its comment failed: ${formatGraphqlErrors(errors)}`
+      },
+      problem: 'Error deleting GitHub deployment or its comment'
+    }
+  }
+
+  // Every mutation ran and none reported an error.
+  assert.ok(data)
+  assert.equal(errors, undefined)
+  return {outcome: {success: true}}
+}
+
+/**
  * Deletes one deployment from Cloudflare and GitHub. Never fails: a failure
  * comes back as a `success: false` row, so the rest still get deleted. The
  * explicit type pins the `never` error channel the `Effect.catch` below gives.
@@ -138,53 +186,25 @@ export const batchDelete: (
 
     // Then mark the GitHub deployment inactive and delete it, with its
     // comment, in one request.
-    const {data, errors} = yield* batchDeleteGitHubRequest(deployment, {
+    const response = yield* batchDeleteGitHubRequest(deployment, {
       url,
       commentId,
       cloudflare
     })
+    const {outcome, problem} = batchDeleteOutcome(response)
+    // A failed row always has something to log about it.
+    assert.ok(outcome.success || problem !== undefined)
 
-    const warn = (what: string): void => {
-      warning(`${PREFIX} ${what}: ${formatGraphqlErrors(errors ?? [])}`)
+    if (outcome.success) {
+      info(`${PREFIX} GitHub Deployment Deleted: ${deployment.node_id}`)
     }
-
-    // No `data`, or an error without a `path`, means GitHub ran none of the
-    // mutations: a rate limit, or a request it rejected as invalid.
-    if (!data || errors?.some(error => !error.path)) {
-      warn('GitHub ran none of the deployment mutations')
-      return batchDeleteRow(
-        deployment,
-        {success: false, error: 'Deleting GitHub deployment failed'},
-        payload
+    if (problem !== undefined) {
+      warning(
+        `${PREFIX} ${problem}: ${formatGraphqlErrors(response.errors ?? [])}`
       )
     }
 
-    if (errors?.some(error => error.path?.[0] === 'createDeploymentStatus')) {
-      warn('Error updating GitHub deployment status')
-      return batchDeleteRow(
-        deployment,
-        {success: false, error: 'Updating GitHub deployment status failed'},
-        payload
-      )
-    }
-
-    info(`${PREFIX} GitHub Deployment Deleted: ${deployment.node_id}`)
-
-    // The status was set; a later mutation (deleting the deployment or its
-    // comment) failed. The row succeeds but records it, so the summary says.
-    if (errors) {
-      warn('Error deleting GitHub deployment or its comment')
-      return batchDeleteRow(
-        deployment,
-        {
-          success: true,
-          warning: `Deleting the GitHub deployment or its comment failed: ${formatGraphqlErrors(errors)}`
-        },
-        payload
-      )
-    }
-
-    return batchDeleteRow(deployment, {success: true}, payload)
+    return batchDeleteRow(deployment, outcome, payload)
   },
   (effect, deployment) =>
     Effect.catch(effect, failure => {

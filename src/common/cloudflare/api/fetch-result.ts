@@ -62,18 +62,19 @@ const httpError = (
     statusText: STATUS_CODES[response.status] ?? ''
   })
 
+/** An envelope reporting failure, with the status it came with. */
+const apiErrors = (
+  response: HttpClientResponse.HttpClientResponse,
+  {errors}: Envelope
+): ApiErrors =>
+  new ApiErrors({url: responseUrl(response), status: response.status, errors})
+
 /** Why a non-2xx response failed: its envelope's errors, or just its status. */
 const errorReason = (
   response: HttpClientResponse.HttpClientResponse,
   body: unknown
 ): ApiErrors | HttpError =>
-  isEnvelope(body)
-    ? new ApiErrors({
-        url: responseUrl(response),
-        status: response.status,
-        errors: body.errors
-      })
-    : httpError(response)
+  isEnvelope(body) ? apiErrors(response, body) : httpError(response)
 
 /**
  * The envelope of a 2xx response, or the reason it has none that reports
@@ -87,13 +88,7 @@ const envelope = ([body, response]: ClientResponse<unknown>): Result.Result<
     return fail(httpError(response))
   }
   if (!body.success) {
-    return fail(
-      new ApiErrors({
-        url: responseUrl(response),
-        status: response.status,
-        errors: body.errors
-      })
-    )
+    return fail(apiErrors(response, body))
   }
   return Result.succeed(body)
 }

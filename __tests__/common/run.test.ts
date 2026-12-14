@@ -1,0 +1,60 @@
+import {debug, setFailed} from '@actions/core'
+import * as Effect from 'effect/Effect'
+import * as Schema from 'effect/Schema'
+import {describe, expect, test, vi} from 'vitest'
+
+import {runAction} from '@/common/run.js'
+
+vi.mock(import('@actions/core'))
+
+// oxlint-disable-next-line unicorn/throw-new-error
+class RunError extends Schema.TaggedError<
+  RunError,
+  {readonly brand: unique symbol}
+>()('RunError', {
+  message: Schema.String
+}) {}
+
+describe(runAction, () => {
+  test('does not fail the step when the effect succeeds', async () => {
+    expect.assertions(1)
+
+    await runAction(Effect.void)
+
+    expect(setFailed).not.toHaveBeenCalled()
+  })
+
+  test('fails the step once with the message of a typed failure', async () => {
+    expect.assertions(2)
+
+    await runAction(Effect.fail(new RunError({message: 'boom'})))
+
+    expect(setFailed).toHaveBeenCalledExactlyOnceWith('boom')
+    // The full cause, with its stack, only in the debug log.
+    expect(debug).toHaveBeenCalledWith(expect.stringMatching(/boom\n\s+at /))
+  })
+
+  test('fails the step with the message of a defect', async () => {
+    expect.assertions(1)
+
+    await runAction(Effect.die(new Error('invariant broken')))
+
+    expect(setFailed).toHaveBeenCalledExactlyOnceWith('invariant broken')
+  })
+
+  test('does not report an interruption as a failure', async () => {
+    expect.assertions(1)
+
+    await runAction(Effect.interrupt)
+
+    expect(setFailed).not.toHaveBeenCalled()
+  })
+
+  test('never rejects', async () => {
+    expect.assertions(1)
+
+    await expect(
+      runAction(Effect.fail(new RunError({message: 'boom'})))
+    ).resolves.toBeUndefined()
+  })
+})

@@ -36,8 +36,8 @@ export type Variables = Record<string, unknown>
 
 type Options = {
   /**
-   * Should request throw error when graphql returns errors
-   * Default is true
+   * Whether a GraphQL `errors` array fails the request. Defaults to `true`;
+   * pass `false` to inspect `errors` yourself.
    */
   errorThrows?: boolean
 }
@@ -53,6 +53,11 @@ export const formatGraphqlErrors = (
   errors: ReadonlyArray<GitHubGraphQLError>
 ): string => JSON.stringify(errors)
 
+/**
+ * A failed GitHub request, GraphQL or REST: no response, a non-2xx status, an
+ * unexpected body, a GraphQL `errors` array, or a list with more pages than
+ * `PageCountMax`.
+ */
 // oxlint-disable-next-line unicorn/throw-new-error
 export class GitHubApiError extends Schema.TaggedError<
   GitHubApiError,
@@ -96,9 +101,9 @@ const fetchGraphql = async <TData, TVariables extends Variables>(
 
   /**
    * GraphQL reports query-level problems as a 200 with an `errors` array, so a
-   * non-2xx here is a transport, auth or rate-limit failure. It was previously
-   * unchecked: GitHub returns JSON for a 401, which parsed cleanly, carried no
-   * `errors` field, and silently yielded `data: undefined`.
+   * non-2xx here is a transport, auth or rate-limit failure. It has to be
+   * checked: GitHub returns JSON for a 401, which parses cleanly, carries no
+   * `errors` field and would otherwise read as `data: undefined`.
    */
   if (!response.ok) {
     throw new Error(
@@ -160,7 +165,7 @@ export class GitHubApi extends Context.Service<
           catch: GitHubApiError.from
         })
 
-        // `options || {errorThrows: true}` let `options: {}` silently disable it.
+        // Defaulted per field, so `options: {}` still fails on `errors`.
         const errorThrows = params.options?.errorThrows ?? true
         if (body.errors && errorThrows) {
           return yield* GitHubApiError.fromGraphqlErrors(body.errors)

@@ -28,7 +28,10 @@ interface GitHubContextShape {
   event: WorkflowEvent
   repo: Repo
   /**
-   * The branch or tag ref that triggered the workflow run.
+   * The short name of the branch (or tag) the run is about, e.g.
+   * `feature-branch-1`: wrangler's `--branch` unless the `branch` input
+   * overrides it, and what the delete action lists deployments by. See
+   * `getGitHubContextBranch` for where each event takes it from.
    */
   branch: string
   /**
@@ -49,7 +52,11 @@ interface GitHubContextShape {
   apiUrl: string
 
   /**
-   * refs/heads/feature-branch-1.
+   * The ref a GitHub Deployment is created on: a branch name, or the
+   * fully-formed ref when the payload carries one
+   * (`refs/heads/feature-branch-1` on `push`). Only `checkEnvironment` reads
+   * it, to resolve the ref's node id; use `branch` for everything else. See
+   * `getGitHubContextRef`.
    */
   ref: string
 }

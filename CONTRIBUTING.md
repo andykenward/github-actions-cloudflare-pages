@@ -31,6 +31,10 @@ pnpm refuses package versions published less than 7 days ago (`minimumReleaseAge
 | `pnpm run act:d`               | Run the delete workflow in Docker with [act], using the Cloudflare secrets from `.env` and your `gh` login |
 | `pnpm changeset`               | Describe your change for the changelog                                                                     |
 
+## Architecture
+
+[docs/architecture.md](docs/architecture.md) maps `src/` with diagrams: who calls what, the services each action builds, and the deploy and delete flows step by step. Start there before changing a flow.
+
 ## Pull requests
 
 - **Run `pnpm run all` before pushing.** CI doesn't run knip or check the generated event names and Cloudflare client for drift, so those are yours to catch.
@@ -38,6 +42,7 @@ pnpm refuses package versions published less than 7 days ago (`minimumReleaseAge
 - **Commit `dist/`.** The action runs the committed bundle, and CI fails if it differs from a fresh `pnpm run build`.
 - **Sign your commits.** Every branch requires [signed commits].
 - **Record user-facing changes.** Add a changeset with `pnpm changeset`, and update [README.md](README.md) or [delete/README.md](delete/README.md) when an input, output or behavior changes.
+- **Keep the architecture diagrams current.** A change to a flow, service or module in `src/` updates the matching diagram and the module index in [docs/architecture.md](docs/architecture.md).
 - **Follow TigerStyle.** Functions under 70 lines, a fixed bound on every loop, assertions on invariants, no swallowed errors — the adaptation is in [`.claude/rules/tiger-style.md`](.claude/rules/tiger-style.md); oxlint enforces what it can.
 - **Don't hand-edit generated files** under `__generated__/` — regenerate them. The API response fixtures in `__generated__/responses/` are the exception.
 
@@ -59,6 +64,7 @@ Instructions for coding agents live in [.claude/CLAUDE.md](.claude/CLAUDE.md), w
 
 ## Related docs
 
+- [Architecture](docs/architecture.md) — diagrams of how `src/` fits together: the module map, layers, and the deploy and delete flows
 - [Effect documentation](https://effect.website/docs)
 - [TypeScript ESM Node](https://www.typescriptlang.org/docs/handbook/esm-node.html)
 

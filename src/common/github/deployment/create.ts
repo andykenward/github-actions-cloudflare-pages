@@ -30,6 +30,11 @@ class GitHubDeploymentError extends Schema.TaggedError<
  */
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(PayloadV2))
 
+/**
+ * Creates the GitHub Deployment for `deployment` in `environment`, then marks
+ * it `SUCCESS`. Its payload records the Cloudflare deployment and the comment,
+ * which is how the delete action later finds both.
+ */
 export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
   function* ({
     deployment: {product, id, url, logUrl, cloudflare},

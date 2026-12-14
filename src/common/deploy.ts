@@ -22,8 +22,8 @@ const SUPPORTED_EVENT_NAMES = new Set<string>([
 ] as const satisfies ReadonlyArray<WebhookEventName>)
 
 /**
- * `message` is what `Error.message` resolves to, so `index.ts` only has to
- * surface it via `setFailed`.
+ * `message` is what `Error.message` resolves to, so `reportFailure`
+ * (`./errors.ts`) only has to surface it via `setFailed`.
  */
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeployError extends Schema.TaggedError<
@@ -61,8 +61,8 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
   /**
    * The environment check and the pull request lookup don't need the
    * deployment, so they run while wrangler does. Either failing interrupts the
-   * deploy, which kills wrangler — previously a missing environment failed the
-   * step only after a full upload, leaving an orphaned Cloudflare deployment.
+   * deploy, which kills wrangler — so a missing environment stops the upload
+   * instead of leaving an orphaned Cloudflare deployment behind.
    */
   const [{deployment, wranglerOutput}, environment, pullRequestId] =
     yield* Effect.all(

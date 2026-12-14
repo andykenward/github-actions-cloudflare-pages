@@ -28,6 +28,13 @@ const decodeV1 = Schema.decodeUnknownOption(
   Schema.Union([PayloadV1, Schema.fromJsonString(PayloadV1)])
 )
 
+/**
+ * The Cloudflare deployment, URL and comment a GitHub Deployment's `payload`
+ * records, as the current (V2) shape. A legacy V1 payload has no account or
+ * project, so those come from the action's inputs — failing with
+ * `ConfigError` when they aren't set. Any other payload fails with
+ * `PayloadError`.
+ */
 export const getPayload = Effect.fn('getPayload')(function* (
   payload: unknown
 ): Effect.fn.Return<
@@ -42,9 +49,7 @@ export const getPayload = Effect.fn('getPayload')(function* (
 
   const payloadV1 = decodeV1(payload)
   if (Option.isSome(payloadV1)) {
-    /**
-     * To support old payloads we need to get the Cloudflare Account Id and Cloudflare Project Name.
-     */
+    // V1 didn't embed the account and project; read them from the inputs.
     const {cloudflare} = yield* PayloadV1Inputs
     const {accountId, projectName} = yield* cloudflare
 

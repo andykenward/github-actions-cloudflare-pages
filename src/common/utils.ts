@@ -17,8 +17,16 @@ export const logVerbatim = (output: string): void => {
   info(`::${token}::`)
 }
 
+/**
+ * Throws as an expression, e.g. `value || raise('…')`. For plain synchronous
+ * code that an `Effect.try` wraps; inside an Effect, fail with a tagged error.
+ */
 export const raise = (message: string): never => {
   throw new Error(message)
 }
 
+/**
+ * `execFile` as a promise. Its own export so tests can replace it
+ * (`./__mocks__/utils.ts`) and never run wrangler.
+ */
 export const execFileAsync = promisify(execFile)
