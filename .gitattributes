@@ -21,3 +21,8 @@ repos/** -diff linguist-vendored=true linguist-generated=true
 /skills -export-ignore
 /skills/** -export-ignore
 /LICENSE -export-ignore
+# Workflows here call the composite actions as $/.github/actions/..., which
+# the runner downloads from this same archive.
+/.github -export-ignore
+/.github/actions -export-ignore
+/.github/actions/** -export-ignore

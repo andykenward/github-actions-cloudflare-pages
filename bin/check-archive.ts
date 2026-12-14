@@ -5,7 +5,8 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 /**
- * The repo has three actions (deploy, delete, workers); a fourth is fine, a
+ * The repo has three published actions (deploy, delete, workers) and one
+ * composite action its workflows call through $/; a few more are fine, a
  * hundred means the pathspec matched something it shouldn't.
  */
 const ACTION_COUNT_MAX = 10
@@ -55,7 +56,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   )
   const archived = new Set(listing.split('\n').filter(Boolean))
   const files = execSync(
-    "git ls-files -- ':(glob)action.yml' ':(glob)*/action.yml'",
+    "git ls-files -- ':(glob)action.yml' ':(glob)*/action.yml' ':(glob).github/actions/*/action.yml'",
     {encoding: 'utf8'}
   )
     .split('\n')
