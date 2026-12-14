@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import {warning} from '@actions/core'
+import {info, warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -72,6 +72,29 @@ class WorkersDeploymentError extends Schema.TaggedError<
 /** Whether Cloudflare accepts `name` as a Preview name. */
 export const isPreviewName = (name: string): boolean =>
   name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
+
+/** A run of characters a Preview name can't have. */
+const PREVIEW_NAME_INVALID = /[^\w+./=-]+/gu
+
+/** Characters a Preview name can't start or end with. */
+const PREVIEW_NAME_ENDS = /^[^\dA-Za-z]+|[^\dA-Za-z]+$/gu
+
+/**
+ * `branch` as a valid Preview name: each run of characters Cloudflare doesn't
+ * allow becomes `-`, and the ends are trimmed to a letter or digit. So
+ * `dependabot/npm_and_yarn/@types/node-22` gives
+ * `dependabot/npm_and_yarn/-types/node-22`. Empty when nothing is left.
+ */
+export const previewNameFromBranch = (branch: string): string => {
+  assert.ok(branch.length > 0, 'The branch has a name')
+  const name = branch
+    .replaceAll(PREVIEW_NAME_INVALID, '-')
+    .replaceAll(PREVIEW_NAME_ENDS, '')
+    .slice(0, PREVIEW_NAME_LENGTH_MAX)
+    .replaceAll(PREVIEW_NAME_ENDS, '')
+  assert.ok(name === '' || isPreviewName(name))
+  return name
+}
 
 /** The path of a route with no scheme: what follows its host, or `''`. */
 const routePath = (route: string): string => {
@@ -215,6 +238,29 @@ export const isWorkersWranglerVersion = (version: string): boolean => {
   return (have[index] ?? 0) > (need[index] ?? 0)
 }
 
+/**
+ * The Preview name for this run. A `branch` input is used as given, so a
+ * name that isn't valid fails; the workflow's own branch is made valid, so
+ * branches like Dependabot's still deploy.
+ */
+const createWorkersDeploymentPreviewName = (
+  branchInput: string | undefined,
+  contextBranch: string
+): Effect.Effect<string, WorkersDeploymentError> => {
+  const name = branchInput ?? previewNameFromBranch(contextBranch)
+  if (!isPreviewName(name)) {
+    return Effect.fail(
+      new WorkersDeploymentError({
+        message: `${PREFIX} '${branchInput ?? contextBranch}' is not a valid Preview name: at most ${PREVIEW_NAME_LENGTH_MAX} letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name.`
+      })
+    )
+  }
+  if (name !== (branchInput ?? contextBranch)) {
+    info(`${PREFIX} Preview name for branch '${contextBranch}': ${name}`)
+  }
+  return Effect.succeed(name)
+}
+
 /** Runs `wrangler preview` for `previewName` and checks what it reported. */
 const createWorkersDeploymentPreview = Effect.fn(
   'createWorkersDeploymentPreview'
@@ -222,11 +268,7 @@ const createWorkersDeploymentPreview = Effect.fn(
   previewName: string,
   options: WorkersWranglerOptions
 ): Effect.fn.Return<WorkersRun, WorkersDeploymentError> {
-  if (!isPreviewName(previewName)) {
-    return yield* new WorkersDeploymentError({
-      message: `${PREFIX} '${previewName}' is not a valid Preview name: at most ${PREVIEW_NAME_LENGTH_MAX} letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name.`
-    })
-  }
+  assert.ok(isPreviewName(previewName))
   const {stdout, entry} = yield* wranglerPreview({
     ...options,
     previewName
@@ -315,7 +357,13 @@ export const createWorkersDeployment = Effect.fn('createWorkersDeployment')(
 
     const run =
       environment === 'preview'
-        ? yield* createWorkersDeploymentPreview(branch, runOptions)
+        ? yield* createWorkersDeploymentPreview(
+            yield* createWorkersDeploymentPreviewName(
+              branchOverride,
+              contextBranch
+            ),
+            runOptions
+          )
         : yield* createWorkersDeploymentProduction(runOptions)
     const {deployment, stdout} = run
     logVerbatim(stdout)

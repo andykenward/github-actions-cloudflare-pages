@@ -7,6 +7,7 @@ import {
   createWorkersDeployment,
   isWorkersWranglerVersion,
   isPreviewName,
+  previewNameFromBranch,
   productionDeployment,
   targetUrl
 } from '@/common/cloudflare/workers/create.js'
@@ -89,6 +90,22 @@ describe(targetUrl, () => {
   })
 })
 
+describe(previewNameFromBranch, () => {
+  test.each([
+    ['feature/x', 'feature/x'],
+    [
+      'dependabot/npm_and_yarn/@cloudflare/workers-types-4.2',
+      'dependabot/npm_and_yarn/-cloudflare/workers-types-4.2'
+    ],
+    ['feature/x-', 'feature/x'],
+    ['_wip feature!', 'wip-feature'],
+    ['@@', ''],
+    ['a'.repeat(300) + '-b', 'a'.repeat(256)]
+  ])('makes %j into %j', (branch, name) => {
+    expect(previewNameFromBranch(branch)).toBe(name)
+  })
+})
+
 describe(isWorkersWranglerVersion, () => {
   test.each([
     ['4.136.0', true],
@@ -135,6 +152,23 @@ describe(productionDeployment, () => {
 describe('createWorkersDeployment', () => {
   afterEach(() => {
     vi.mocked(execFileAsync).mockReset()
+  })
+
+  it.effect('makes the workflow branch into a valid Preview name', () => {
+    vi.stubEnv('GITHUB_HEAD_REF', 'dependabot/npm_and_yarn/@types/node-22')
+
+    return Effect.gen(function* () {
+      expect.assertions(1)
+      mockWrangler(PREVIEW_OUTPUT)
+
+      yield* createWorkersDeployment({...OPTIONS, environment: 'preview'})
+
+      expect(wranglerArguments()).toStrictEqual([
+        'preview',
+        '--name=dependabot/npm_and_yarn/-types/node-22',
+        `--tag=${SHA}`
+      ])
+    }).pipe(Effect.provide(CommonLayer))
   })
 
   it.effect('deploys a Preview named after the branch', () =>

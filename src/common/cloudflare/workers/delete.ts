@@ -46,6 +46,10 @@ export type WorkersDeleteOutcome = 'delete-record' | 'keep-record'
  * is one this run deletes (`deleting`). Otherwise the Preview is kept: it
  * holds a deployment of another branch, environment or run, or one made by
  * hand, which deleting the Preview would take with it.
+ *
+ * Cloudflare has no conditional delete, so a deploy to the same Preview
+ * between the listing and the delete is deleted too. The listing is the last
+ * request before the delete, which keeps that window to one round trip.
  */
 const deleteWorkersPreview = Effect.fn('deleteWorkersPreview')(function* (
   {

@@ -76,7 +76,7 @@ jobs:
 | `preview`                | `wrangler preview --name=<branch> --tag=<sha>` | This deployment's own URL | The Preview's URL, for the branch |
 
 - Both commands return once the deployment is live, so there is no build to wait for.
-- A Preview is named after the branch, or the `branch` input. Each push to the branch adds a deployment to the same Preview, so its URL stays the same.
+- A Preview is named after the branch, or the `branch` input. Characters a Preview name can't have in the branch name, such as `@` in a Dependabot branch, become `-`, and the name is trimmed to start and end with a letter or digit. A `branch` input is used as given. Each push to the branch adds a deployment to the same Preview, so its URL stays the same.
 - A production `url` is the first route that is a single URL: a `workers.dev` URL, a custom domain, or a route such as `example.com/*`. With only wildcard routes, it is the Worker's page in the Cloudflare dashboard.
 - If the Worker doesn't exist yet, `wrangler preview` creates it. Check `cloudflare-worker-name`, or `name` in the Wrangler config, for typos.
 
@@ -146,7 +146,7 @@ Errors about inputs, the GitHub Environment, the pull request or the GitHub API 
 | Message                                                                                               | Cause and fix                                                                                                                                                   |
 | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Input required and not supplied: cloudflare-environment`                                             | Set `cloudflare-environment` to `production` or `preview`.                                                                                                      |
-| `Workers Deployment: '<name>' is not a valid Preview name: …`                                         | The branch name has characters a Preview name can't have, such as a space. Set `branch` to a valid name.                                                        |
+| `Workers Deployment: '<name>' is not a valid Preview name: …`                                         | The `branch` input has characters a Preview name can't have, such as a space, or the branch name has no letters or digits. Set `branch` to a valid name.        |
 | `Workers Deployment: wrangler-version <version> is too old. Use 4.136.0 or newer.`                    | Set `wrangler-version` to 4.136.0 or newer, or leave it out for the default.                                                                                    |
 | `Workers Deployment: wrangler preview reported no deployment. Use wrangler-version 4.136.0 or newer.` | `wrangler-version` is too old, or, for `deploy`, a gradual deployment was declined. Use a newer version.                                                        |
 | `Workers Deployment: wrangler deploy didn't report the Worker's name. Set cloudflare-worker-name.`    | Wrangler wrote no name for the Worker. Set `cloudflare-worker-name`.                                                                                            |

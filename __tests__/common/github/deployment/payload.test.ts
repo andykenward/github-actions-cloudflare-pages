@@ -10,6 +10,7 @@ import type {
 import {errorMessage} from '@/common/errors.js'
 import {
   getPayload,
+  isWorkersProduction,
   payloadProduct,
   workersDeploymentId
 } from '@/common/github/deployment/payload.js'
@@ -240,11 +241,37 @@ describe(payloadProduct, () => {
   })
 })
 
+describe(isWorkersProduction, () => {
+  test.each([
+    {payload: PAYLOAD_WORKERS, production: false},
+    {
+      payload: {
+        ...PAYLOAD_WORKERS,
+        cloudflare: {
+          id: 'cf-id',
+          accountId: 'cf-account-id',
+          workerName: 'cf-worker',
+          environment: 'production'
+        }
+      },
+      production: true
+    },
+    {payload: PAYLOAD_V2, production: false}
+  ])('is $production for $payload', ({payload, production}) => {
+    expect(isWorkersProduction(payload)).toBe(production)
+  })
+})
+
 describe(workersDeploymentId, () => {
   test.each([
     {payload: PAYLOAD_WORKERS, id: 'cf-id'},
     {payload: JSON.stringify(PAYLOAD_WORKERS), id: 'cf-id'},
     {payload: PAYLOAD_V2, id: undefined},
+    // Its row fails before Cloudflare is asked, so the run doesn't delete it.
+    {
+      payload: {cloudflare: {id: 'cf-id', workerName: 'cf-worker'}},
+      id: undefined
+    },
     {payload: 'not json', id: undefined}
   ])('reads $payload as $id', ({payload, id}) => {
     expect(workersDeploymentId(payload)).toBe(id)

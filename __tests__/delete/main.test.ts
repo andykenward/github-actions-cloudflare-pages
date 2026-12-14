@@ -11,7 +11,8 @@ import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
 import {
   DEPLOYMENT,
-  WORKERS_PREVIEW_DEPLOYMENT
+  WORKERS_PREVIEW_DEPLOYMENT,
+  WORKERS_PRODUCTION_DEPLOYMENT
 } from '@/fixtures/github-deployment.js'
 import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
 import {MOCK_PREVIEW_DEPLOYMENT_ID} from '@/tests/helpers/api.js'
@@ -244,6 +245,30 @@ describe('delete', () => {
         expect(deletedIds()).toStrictEqual(deleted)
       }).pipe(Effect.provide(listing(MIGRATING)), Effect.provide(DeleteLayer))
     })
+
+    it.effect('keeps the record of the live Workers production deploy', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        // The newest production deploy is live; the older one is not.
+        expect(deletedIds()).toStrictEqual(['PROD_1', 'W_1'])
+      }).pipe(
+        Effect.provide(
+          listing([
+            {...WORKERS_PRODUCTION_DEPLOYMENT, node_id: 'PROD_2'},
+            {...WORKERS_PRODUCTION_DEPLOYMENT, node_id: 'PROD_1'},
+            workersWithId('W_1')
+          ])
+        ),
+        Effect.provide(DeleteLayer)
+      )
+    )
 
     it.effect('names the product it keeps the latest of', () => {
       stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')

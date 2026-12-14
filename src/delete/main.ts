@@ -15,6 +15,7 @@ import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
 import {
+  isWorkersProduction,
   payloadProduct,
   workersDeploymentId
 } from '@/common/github/deployment/payload.js'
@@ -107,6 +108,10 @@ export const DeleteLayer = Layer.mergeAll(
  * product apart keeps a live deployment of both while a repository moves from
  * Pages to Workers: shared, a run of Workers deploys would push the live Pages
  * one out of the count.
+ *
+ * The newest Workers production deploy is never selected: it is the live
+ * version, and deleting its record would leave the environment with no active
+ * deployment. Nothing on Cloudflare is deleted for production either way.
  */
 const runSelect = (
   deployments: ReadonlyArray<GitHubDeployment>,
@@ -114,12 +119,17 @@ const runSelect = (
   product: CloudflareProduct | undefined
 ): ReadonlyArray<GitHubDeployment> => {
   const counts: Record<CloudflareProduct, number> = {pages: 0, workers: 0}
+  let liveProductionKept = false
   const selected = deployments.filter(deployment => {
     const deploymentProduct = payloadProduct(deployment.payload)
     if (product !== undefined && deploymentProduct !== product) {
       return false
     }
     counts[deploymentProduct] += 1
+    if (!liveProductionKept && isWorkersProduction(deployment.payload)) {
+      liveProductionKept = true
+      return false
+    }
     return counts[deploymentProduct] > keepLatest
   })
   assert.ok(selected.length <= deployments.length)
