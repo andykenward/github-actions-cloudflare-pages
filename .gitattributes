@@ -1,3 +1,11 @@
 dist/** -diff linguist-generated=true
 repos/** -diff linguist-vendored=true linguist-generated=true
 * text=auto eol=lf
+
+# Left out of GitHub's archives, which is what the Actions runner downloads to
+# run these actions: nothing here runs from them. Clones are unaffected.
+/repos export-ignore
+/schema export-ignore
+/__generated__ export-ignore
+/__tests__ export-ignore
+/__fixtures__ export-ignore

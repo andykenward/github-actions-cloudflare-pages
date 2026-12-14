@@ -49,7 +49,10 @@ paths:
 
 ## Bundling (`esbuild.config.js`)
 
-- A banner adds a `createRequire` shim; `wrangler` is external; minification is syntax + whitespace only (`keepNames`); sourcemaps are on.
+- A banner adds a `createRequire` shim; `wrangler` is external; minification is syntax, whitespace and identifiers, with `keepNames` so function and class names stay readable in errors.
+- Sourcemaps are on with `sourcesContent: false`: they point at `src/` and `node_modules` instead of embedding them (each map ~400 KB instead of ~6.5 MB). Node reads them only under `--enable-source-maps`, which maps stack frames to `src/` lines without the embedded sources.
+- `effect` is ~83% of each bundle (its runtime and `Schema`); our own code is ~40 KB.
+- The Actions runner runs an action from GitHub's archive of the repo (`TarballUrl` in actions/runner `ActionManager.cs`), not a clone. `.gitattributes` marks folders nothing runs from `export-ignore` so the archive leaves them out; a new large folder that actions don't need goes there too. Never export-ignore `dist/`, the `action.yml` files or `skills/`.
 - The `sideEffectFree` plugin marks `undici` / `tunnel` side-effect-free so the unused OIDC proxy path pulled in by `@actions/core` → `@actions/http-client` is tree-shaken (~570 KB, 70% of each bundle). CommonJS deps without a `sideEffects` field are otherwise kept whole — enable esbuild's `metafile` and inspect it before blaming the bundler.
 
 ## Hooks and editor
