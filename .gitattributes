@@ -2,10 +2,22 @@ dist/** -diff linguist-generated=true
 repos/** -diff linguist-vendored=true linguist-generated=true
 * text=auto eol=lf
 
-# Left out of GitHub's archives, which is what the Actions runner downloads to
-# run these actions: nothing here runs from them. Clones are unaffected.
-/repos export-ignore
-/schema export-ignore
-/__generated__ export-ignore
-/__tests__ export-ignore
-/__fixtures__ export-ignore
+# The Actions runner runs these actions from GitHub's archive of the repo, not
+# a clone, so the archive holds only what they run: everything is left out,
+# then the actions, their bundles, the skill and the licence are put back.
+# Clones are unaffected. bin/check-archive.ts (check-dist.yml) fails when an
+# action.yml or the file it runs is left out.
+* export-ignore
+/action.yml -export-ignore
+/delete -export-ignore
+/delete/action.yml -export-ignore
+/workers -export-ignore
+/workers/action.yml -export-ignore
+/dist -export-ignore
+/dist/** -export-ignore
+# Maps help only under --enable-source-maps; clones still have them.
+/dist/**/*.map export-ignore
+# In case `npx skills add` reads the archive.
+/skills -export-ignore
+/skills/** -export-ignore
+/LICENSE -export-ignore

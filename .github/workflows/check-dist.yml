@@ -59,6 +59,11 @@ jobs:
           fi
         id: diff
 
+      # The runner downloads GitHub's archive of the repo, which .gitattributes
+      # trims to what the actions run: fail if an action or its file is left out.
+      - name: Check the action archive
+        run: pnpm run check:archive
+
       # If index.js was different than expected, upload the expected version as an artifact
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ failure() && steps.diff.conclusion == 'failure' }}
