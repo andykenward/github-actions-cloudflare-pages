@@ -1,13 +1,15 @@
-import assert from 'node:assert'
+import assert from 'node:assert/strict'
 
-import type {FetchResult, PagesDeployment} from '@/common/cloudflare/types.js'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
+import * as Redacted from 'effect/Redacted'
+
+import {CloudflareApi, WITH_RESPONSE} from '@/common/cloudflare/api/client.js'
+import {deletePagesDeployment} from '@/common/cloudflare/pages/delete.js'
+import {CommonInputs} from '@/common/inputs.js'
 
 import 'dotenv/config'
-
-const API_ENDPOINT = 'https://api.cloudflare.com'
-const CLOUDFLARE_ACCOUNT_ID = process.env['CLOUDFLARE_ACCOUNT_ID']
-const CLOUDFLARE_PROJECT_NAME = process.env['CLOUDFLARE_PROJECT_NAME']
-const CLOUDFLARE_API_TOKEN = process.env['CLOUDFLARE_API_TOKEN']
 
 /**
  * Each pass lists one page and deletes what it can, so a project with more
@@ -15,77 +17,79 @@ const CLOUDFLARE_API_TOKEN = process.env['CLOUDFLARE_API_TOKEN']
  */
 const PASS_COUNT_MAX = 100
 
-if (!CLOUDFLARE_API_TOKEN) {
-  throw new Error('CLOUDFLARE_API_TOKEN environment variable not set')
+/** As many deletes at once as the delete action runs. */
+const DELETE_CONCURRENCY = 5
+
+const required = (name: string): string => {
+  const value = process.env[name]
+  assert.ok(value, `${name} environment variable not set`)
+  return value
 }
 
-const getUrl = () => {
-  const path = `deployments`
+const accountId = required('CLOUDFLARE_ACCOUNT_ID')
+const projectName = required('CLOUDFLARE_PROJECT_NAME')
 
-  const input: string = [
-    `/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CLOUDFLARE_PROJECT_NAME}`,
-    path
-  ]
-    .filter(Boolean)
-    .join('/')
+/**
+ * The action's Cloudflare client, given the token directly: `CommonInputs.layer`
+ * reads action inputs and prints `::add-mask::<token>`, which a terminal shows
+ * as plain text.
+ */
+const ScriptLayer = CloudflareApi.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      CommonInputs,
+      CommonInputs.of({
+        cloudflareApiToken: Redacted.make(required('CLOUDFLARE_API_TOKEN')),
+        gitHubApiToken: Redacted.make('')
+      })
+    )
+  )
+)
 
-  return new URL(input, API_ENDPOINT).toString()
-}
-
-const getHeaders = (): RequestInit['headers'] => ({
-  authorization: `bearer ${CLOUDFLARE_API_TOKEN}`,
-  'Content-Type': 'application/json'
+/** One page of the project's preview deployments, newest first. */
+const listPreviewDeployments = Effect.gen(function* () {
+  const cloudflare = yield* CloudflareApi
+  return yield* cloudflare.result(client =>
+    client.pagesDeploymentGetDeployments(accountId, projectName, {
+      params: {env: 'preview'},
+      ...WITH_RESPONSE
+    })
+  )
 })
 
-const run = async () => {
-  const URL = getUrl()
-
+/**
+ * Deletes every preview deployment of the project, bypassing GitHub. Each
+ * pass re-lists the first page, so it stops once a pass deletes nothing —
+ * otherwise it would re-fetch the same undeletable deployments forever.
+ */
+const run = Effect.gen(function* () {
   for (let pass = 0; pass < PASS_COUNT_MAX; pass++) {
-    const result = await fetch(URL, {
-      method: 'GET',
-      headers: getHeaders()
-    }).then(
-      response =>
-        response.json() as unknown as FetchResult<Array<PagesDeployment>>
-    )
-
-    if (!result.success) {
-      throw new Error(
-        `Listing deployments failed: ${JSON.stringify(result.errors)}`
-      )
-    }
-
-    const previewDeployments = result.result?.filter(
-      item => item.environment === 'preview'
-    )
-
-    if (!previewDeployments?.length) {
+    const deployments = yield* listPreviewDeployments
+    if (deployments.length === 0) {
       // oxlint-disable-next-line no-console
       console.log('---> No more deployments to delete')
       return
     }
 
-    let deletedCount = 0
+    // oxlint-disable-next-line unicorn/no-array-for-each
+    const deleted = yield* Effect.forEach(
+      deployments,
+      ({id}) =>
+        deletePagesDeployment(
+          {id, accountId, projectName},
+          {projectGoneIsDeleted: true}
+        ).pipe(
+          Effect.as(true),
+          Effect.catchTag('CloudflareApiError', error => {
+            // oxlint-disable-next-line no-console
+            console.error(`---> Deleting ${id} failed: ${error.message}`)
+            return Effect.succeed(false)
+          })
+        ),
+      {concurrency: DELETE_CONCURRENCY}
+    )
 
-    for (const item of previewDeployments) {
-      const result = await fetch(`${URL}/${item.id}?force=true`, {
-        method: 'DELETE',
-        headers: getHeaders()
-      }).then(response => response.json() as unknown as FetchResult<null>)
-
-      if (result.success) {
-        deletedCount++
-        // oxlint-disable-next-line no-console
-        console.log(`---> Deleted deployment: ${item.id}`)
-      } else {
-        // oxlint-disable-next-line no-console, unicorn/no-null
-        console.dir(result, {depth: null})
-      }
-    }
-
-    // Each pass re-lists the first page, so a pass that deletes nothing would
-    // otherwise re-fetch the same undeletable deployments forever.
-    if (deletedCount === 0) {
+    if (!deleted.includes(true)) {
       // oxlint-disable-next-line no-console
       console.log('---> No deployments could be deleted, stopping')
       return
@@ -93,6 +97,11 @@ const run = async () => {
   }
 
   assert.fail(`Still deleting after ${PASS_COUNT_MAX} passes; run again`)
-}
+})
 
-void run()
+const exit = await Effect.runPromiseExit(run.pipe(Effect.provide(ScriptLayer)))
+if (Exit.isFailure(exit)) {
+  // oxlint-disable-next-line no-console
+  console.error(exit.cause)
+  process.exitCode = 1
+}

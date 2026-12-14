@@ -37,7 +37,7 @@ const getDeployTargetVariables = (lookup: PullRequestLookup) => {
 }
 
 /** Where a deploy is recorded on GitHub, and the pull request it comments on. */
-export type DeployTarget = {
+type DeployTarget = {
   environment: Environment
   /** `undefined` when the event has no pull request to comment on. */
   pullRequestId: string | undefined
