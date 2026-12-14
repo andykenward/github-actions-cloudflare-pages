@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 
 import {CommonInputs, secret} from '@/common/inputs.js'
 
 import {GitHubContext} from '../context.js'
-import {GitHubApiError} from './client.js'
+import {GitHubApiError, requestFailedMessage, responseJson} from './client.js'
 
 /** GitHub's maximum `per_page`. */
 export const PAGE_SIZE = 100
@@ -55,12 +56,7 @@ const fetchPage = async (
     signal
   })
 
-  const body: unknown = await response.json().catch((error: unknown) => {
-    throw new Error(
-      `GitHub API returned a non-JSON response (${response.status})`,
-      {cause: error}
-    )
-  })
+  const body = await responseJson(response)
 
   /**
    * A REST error body carries the reason as `message` (e.g. `Resource not
@@ -69,12 +65,9 @@ const fetchPage = async (
    */
   if (!response.ok) {
     const message =
-      typeof body === 'object' &&
-      body !== null &&
-      'message' in body &&
-      typeof body.message === 'string'
+      Predicate.hasProperty(body, 'message') && Predicate.isString(body.message)
         ? body.message
-        : `GitHub API request failed: ${response.status} ${response.statusText}`
+        : requestFailedMessage(response)
 
     throw Object.assign(new Error(message), {status: response.status})
   }

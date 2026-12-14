@@ -160,8 +160,9 @@ const runWranglerOutput = (
     try: () => readFile(outputFile, 'utf8'),
     catch: WranglerError.from
   }).pipe(
-    Effect.catch(error =>
-      isNoEntry(error.cause) ? Effect.succeed('') : Effect.fail(error)
+    Effect.catchIf(
+      error => isNoEntry(error.cause),
+      () => Effect.succeed('')
     )
   )
 

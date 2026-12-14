@@ -2,7 +2,6 @@ import type {OpenAPISpec} from 'effect/http-api/OpenApi'
 import type * as Schema from 'effect/Schema'
 
 import {strict as assert} from 'node:assert'
-import {existsSync} from 'node:fs'
 import {mkdir, writeFile} from 'node:fs/promises'
 
 import * as OpenApiGenerator from '@effect/openapi-generator/OpenApiGenerator'
@@ -192,12 +191,10 @@ const childFrames = (node: Json): Array<Frame> => {
  */
 const collectRefs = (root: JsonObject, node: Json, used: Set<string>): void => {
   const stack: Array<Frame> = [{node}]
-  for (let visited = 0; stack.length > 0; visited++) {
+  let visited = 0
+  for (let frame = stack.pop(); frame !== undefined; frame = stack.pop()) {
     assert.ok(visited < NODE_COUNT_MAX, `More than ${NODE_COUNT_MAX} nodes`)
-    const frame = stack.pop()
-    if (frame === undefined) {
-      break
-    }
+    visited++
     if ('pointer' in frame) {
       if (!used.has(frame.pointer)) {
         used.add(frame.pointer)
@@ -310,9 +307,7 @@ const run = async (): Promise<void> => {
   const contents = `${banner}${withSchemaImport(await generate(subset))}\n`
 
   const DIRECTORY = '__generated__/cloudflare'
-  if (!existsSync(DIRECTORY)) {
-    await mkdir(DIRECTORY, {recursive: true})
-  }
+  await mkdir(DIRECTORY, {recursive: true})
   const FILENAME = 'api.ts'
 
   await writeFile(`${DIRECTORY}/${FILENAME}`, contents)

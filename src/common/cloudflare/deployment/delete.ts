@@ -57,25 +57,26 @@ export const deleteCloudflareDeployment = Effect.fn(
     info(`Cloudflare Deployment Deleted: ${id}`)
   },
   (effect, {id, projectName}, {projectGoneIsDeleted}) =>
-    Effect.catch(effect, failure => {
-      if (failure.reason._tag !== 'ApiErrors') {
+    Effect.catchReason(
+      effect,
+      'CloudflareApiError',
+      'ApiErrors',
+      (reason, failure) => {
+        if (reason.code === DEPLOYMENT_NOT_FOUND_CODE) {
+          warning(
+            `Cloudflare Deployment might have been deleted already: ${id}`
+          )
+          return Effect.void
+        }
+        // A project name read from an input (legacy payloads) may be a typo,
+        // which gives this same error, so only an embedded name is trusted.
+        if (projectGoneIsDeleted && reason.code === PROJECT_NOT_FOUND_CODE) {
+          warning(
+            `Cloudflare Pages project ${projectName} no longer exists, so neither does deployment ${id}`
+          )
+          return Effect.void
+        }
         return Effect.fail(failure)
       }
-      if (failure.reason.code === DEPLOYMENT_NOT_FOUND_CODE) {
-        warning(`Cloudflare Deployment might have been deleted already: ${id}`)
-        return Effect.void
-      }
-      // A project name read from an input (legacy payloads) may be a typo,
-      // which gives this same error, so only an embedded name is trusted.
-      if (
-        projectGoneIsDeleted &&
-        failure.reason.code === PROJECT_NOT_FOUND_CODE
-      ) {
-        warning(
-          `Cloudflare Pages project ${projectName} no longer exists, so neither does deployment ${id}`
-        )
-        return Effect.void
-      }
-      return Effect.fail(failure)
-    })
+    )
 )

@@ -77,6 +77,19 @@ const isGraphqlResponse = (body: unknown): body is GraphqlResponse =>
   !Array.isArray(body) &&
   (!Predicate.hasProperty(body, 'errors') || Array.isArray(body.errors))
 
+/** The message for a non-2xx response that says nothing more. */
+export const requestFailedMessage = (response: Response): string =>
+  `GitHub API request failed: ${response.status} ${response.statusText}`
+
+/** The response's JSON body; a body that isn't JSON rejects, naming the status. */
+export const responseJson = (response: Response): Promise<unknown> =>
+  response.json().catch((error: unknown) => {
+    throw new Error(
+      `GitHub API returned a non-JSON response (${response.status})`,
+      {cause: error}
+    )
+  })
+
 const fetchGraphql = async <TData, TVariables extends Variables>(
   endpoint: string,
   token: string,
@@ -101,17 +114,10 @@ const fetchGraphql = async <TData, TVariables extends Variables>(
    * `errors` field, and silently yielded `data: undefined`.
    */
   if (!response.ok) {
-    throw new Error(
-      `GitHub API request failed: ${response.status} ${response.statusText}`
-    )
+    throw new Error(requestFailedMessage(response))
   }
 
-  const body: unknown = await response.json().catch((error: unknown) => {
-    throw new Error(
-      `GitHub API returned a non-JSON response (${response.status})`,
-      {cause: error}
-    )
-  })
+  const body = await responseJson(response)
 
   if (!isGraphqlResponse(body)) {
     throw new Error('GitHub API returned an unexpected response shape')

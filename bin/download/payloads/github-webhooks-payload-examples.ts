@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import {existsSync, readFileSync} from 'node:fs'
+import {readFileSync} from 'node:fs'
 import {mkdir, writeFile} from 'node:fs/promises'
 
 import type {
@@ -86,30 +86,20 @@ const getWebhookExamples = async (folder: string) => {
  * Otherwise you will hit the GitHub API rate limit very quickly.
  */
 const run = async (folder: string) => {
-  await getWebhookExamples(folder).then(async json => {
-    if (!json) {
-      return
+  const files = await getWebhookExamples(folder)
+  const PATH_WRITE = `__generated__/payloads/api.github.com/${folder}`
+  await mkdir(PATH_WRITE, {recursive: true})
+
+  for (const data of files) {
+    // Already filtered; narrows the type.
+    if (data.object?.__typename !== 'Blob' || !data.object.text) {
+      continue
     }
-    for (const data of json) {
-      if (data?.object?.__typename !== 'Blob' || !data.object.text) {
-        return
-      }
-
-      const PATH_WRITE = `__generated__/payloads/api.github.com/${folder}`
-
-      if (!existsSync(PATH_WRITE)) {
-        await mkdir(PATH_WRITE, {recursive: true})
-      }
-
-      const filename = `${PATH_WRITE}/${data.name}`
-      // oxlint-disable-next-line no-console
-      console.log(filename)
-      /**
-       * Save each file to the file system
-       */
-      await writeFile(filename, Buffer.from(data.object.text, 'utf8'))
-    }
-  })
+    const filename = `${PATH_WRITE}/${data.name}`
+    // oxlint-disable-next-line no-console
+    console.log(filename)
+    await writeFile(filename, Buffer.from(data.object.text, 'utf8'))
+  }
 }
 
 void run('pull_request')

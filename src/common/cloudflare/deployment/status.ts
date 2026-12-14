@@ -175,12 +175,8 @@ export const statusCloudflareDeployment = Effect.fn(
   return yield* pollOnce(target).pipe(
     // A user can't act on a blip that the next poll recovers from, so it goes
     // to the debug log; one that exhausts the schedule still fails the step.
-    Effect.tapError(error =>
-      Effect.sync(() => {
-        if (Predicate.isTagged(error, 'CloudflareApiError')) {
-          debug(`${PREFIX} ${error.message}`)
-        }
-      })
+    Effect.tapErrorTag('CloudflareApiError', error =>
+      Effect.sync(() => debug(`${PREFIX} ${error.message}`))
     ),
     Effect.retry({
       while: isRetryable,

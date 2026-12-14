@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
+import type {CloudflareApiEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {Deployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
@@ -64,7 +65,7 @@ class CreateDeploymentError extends Schema.TaggedError<
   static readonly buildEnded = (
     status: BuildEndedStatus,
     deployment: PagesDeployment,
-    endpoint: {accountId: string; projectName: string}
+    endpoint: CloudflareApiEndpoint
   ): CreateDeploymentError => {
     const {skip_reason} = deployment
     const reason =
@@ -176,14 +177,14 @@ export const createCloudflareDeployment = Effect.fn(
     deploymentId
   })
 
-  const alias = getCloudflareDeploymentAlias(deployment)
-  setDeploymentOutputs({...deployment, alias}, stdout)
+  const record = pagesDeployment(deployment, accountId)
+  setDeploymentOutputs(record, stdout)
 
   yield* writeSummary(
     createCloudflareDeploymentSummary({
       deployment,
       status,
-      alias,
+      alias: record.alias,
       stdout,
       repo
     }),
@@ -202,8 +203,5 @@ export const createCloudflareDeployment = Effect.fn(
     })
   }
 
-  return {
-    deployment: pagesDeployment(deployment, accountId),
-    wranglerOutput: stdout
-  }
+  return {deployment: record, wranglerOutput: stdout}
 })

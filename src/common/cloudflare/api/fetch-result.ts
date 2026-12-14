@@ -93,17 +93,8 @@ const envelope = ([body, response]: ClientResponseBody): Result.Result<
   Envelope,
   CloudflareApiError
 > => {
-  if (!isEnvelope(body)) {
-    return fail(httpError(response))
-  }
-  if (!body.success) {
-    return fail(
-      new ApiErrors({
-        url: responseUrl(response),
-        status: response.status,
-        errors: body.errors
-      })
-    )
+  if (!isEnvelope(body) || !body.success) {
+    return fail(errorReason(response, body))
   }
   return Result.succeed(body)
 }

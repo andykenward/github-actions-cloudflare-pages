@@ -115,8 +115,8 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
     assert.ok(previewId.length > 0)
     const cloudflare = yield* CloudflareApi
 
-    const deleted = yield* Effect.result(
-      cloudflare.success(client =>
+    return yield* cloudflare
+      .success(client =>
         client.workersPreviewsDeploymentsDelete(
           accountId,
           workerName,
@@ -125,28 +125,38 @@ export const deleteWorkersDeployment = Effect.fn('deleteWorkersDeployment')(
           WITH_RESPONSE
         )
       )
-    )
-    if (deleted._tag === 'Success') {
-      info(`Cloudflare Workers preview deployment deleted: ${id}`)
-      return 'delete-record'
-    }
-    const {reason} = deleted.failure
-    if (reason._tag !== 'ApiErrors' || reason.code !== ACTIVE_DEPLOYMENT_CODE) {
-      return yield* Effect.fail(deleted.failure)
-    }
-    return yield* deleteWorkersPreview(deployment, deleting)
+      .pipe(
+        Effect.map((): WorkersDeleteOutcome => {
+          info(`Cloudflare Workers preview deployment deleted: ${id}`)
+          return 'delete-record'
+        }),
+        Effect.catchReason(
+          'CloudflareApiError',
+          'ApiErrors',
+          (reason, failure) =>
+            reason.code === ACTIVE_DEPLOYMENT_CODE
+              ? deleteWorkersPreview(deployment, deleting)
+              : Effect.fail(failure)
+        )
+      )
   },
   (effect, {id}) =>
-    Effect.catch(effect, failure => {
-      const code =
-        failure.reason._tag === 'ApiErrors' ? failure.reason.code : undefined
-      const gone = code === undefined ? undefined : NOT_FOUND_CODES.get(code)
-      if (gone === undefined) {
-        return Effect.fail(failure)
+    Effect.catchReason(
+      effect,
+      'CloudflareApiError',
+      'ApiErrors',
+      (reason, failure) => {
+        const gone =
+          reason.code === undefined
+            ? undefined
+            : NOT_FOUND_CODES.get(reason.code)
+        if (gone === undefined) {
+          return Effect.fail(failure)
+        }
+        warning(
+          `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${id}`
+        )
+        return Effect.succeed<WorkersDeleteOutcome>('delete-record')
       }
-      warning(
-        `Cloudflare Workers ${gone} no longer exists, so neither does deployment ${id}`
-      )
-      return Effect.succeed<WorkersDeleteOutcome>('delete-record')
-    })
+    )
 )

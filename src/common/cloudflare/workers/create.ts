@@ -305,15 +305,16 @@ const createWorkersDeploymentPreviewName = (
   branchInput: string | undefined,
   contextBranch: string
 ): Effect.Effect<string, WorkersDeploymentError> => {
+  const requested = branchInput ?? contextBranch
   const name = branchInput ?? previewNameFromBranch(contextBranch)
   if (!isPreviewName(name)) {
     return Effect.fail(
       new WorkersDeploymentError({
-        message: `${PREFIX} '${branchInput ?? contextBranch}' is not a valid Preview name: at most ${PREVIEW_NAME_LENGTH_MAX} letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name.`
+        message: `${PREFIX} '${requested}' is not a valid Preview name: at most ${PREVIEW_NAME_LENGTH_MAX} letters, digits and - _ / . + =, starting and ending with a letter or digit. Set the branch input to a valid name.`
       })
     )
   }
-  if (name !== (branchInput ?? contextBranch)) {
+  if (name !== requested) {
     info(`${PREFIX} Preview name for branch '${contextBranch}': ${name}`)
   }
   return Effect.succeed(name)

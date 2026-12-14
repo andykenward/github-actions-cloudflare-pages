@@ -28,15 +28,10 @@ export function replaceVersionReferences(
   sha: string,
   version: string
 ): string {
-  return content
-    .replaceAll(
-      /(andykenward\/github-actions-cloudflare-pages\/(?:delete|workers))@\S+(?:\s+#v[\d.]+)?/g,
-      `$1@${sha} #v${version}`
-    )
-    .replaceAll(
-      /(andykenward\/github-actions-cloudflare-pages)@\S+(?:\s+#v[\d.]+)?/g,
-      `$1@${sha} #v${version}`
-    )
+  return content.replaceAll(
+    /(andykenward\/github-actions-cloudflare-pages(?:\/(?:delete|workers))?)@\S+(?:\s+#v[\d.]+)?/g,
+    `$1@${sha} #v${version}`
+  )
 }
 
 const request = async <TResult, TVariables>(

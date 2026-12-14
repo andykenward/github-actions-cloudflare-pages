@@ -51,6 +51,10 @@ const decodeType = (type: 'preview' | 'deploy') =>
   Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Struct({type: Schema.Literal(type)}))
   )
+const DECODE_REPORTED = {
+  preview: decodeType('preview'),
+  deploy: decodeType('deploy')
+} as const
 
 /**
  * What both Workers commands are run with. `workerName` `undefined` leaves
@@ -80,7 +84,7 @@ const runWorkersWrangler = Effect.fn('runWorkersWrangler')(function* <A>(
   )
 
   const entry = entryFrom(output, decode)
-  const reported = entryFrom(output, decodeType(type)) !== undefined
+  const reported = entryFrom(output, DECODE_REPORTED[type]) !== undefined
   assert.ok(entry === undefined || reported)
   return {stdout, entry, reported}
 })

@@ -1,5 +1,4 @@
 import {strict as assert} from 'node:assert'
-import {existsSync} from 'node:fs'
 import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 
@@ -74,9 +73,7 @@ const run = async () => {
   const source = buildEventNames(await readWebhooks())
 
   const DIRECTORY = '__generated__/types/github'
-  if (!existsSync(DIRECTORY)) {
-    await mkdir(DIRECTORY, {recursive: true})
-  }
+  await mkdir(DIRECTORY, {recursive: true})
   const FILENAME = 'workflow-events.ts'
 
   await writeFile(`${DIRECTORY}/${FILENAME}`, source)
