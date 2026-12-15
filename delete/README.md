@@ -39,7 +39,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Delete Cloudflare Pages deployment
-        uses: andykenward/github-actions-cloudflare-pages/delete@4bc61ffbbbea435f8334f53d86e3f28a9103e934 #v3.7.0
+        uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -108,7 +108,7 @@ jobs:
       deployments: write
       pull-requests: write
     steps:
-      - uses: andykenward/github-actions-cloudflare-pages/delete@4bc61ffbbbea435f8334f53d86e3f28a9103e934 #v3.7.0
+      - uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
