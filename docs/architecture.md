@@ -269,7 +269,7 @@ flowchart TD
 
   event -- workflow_dispatch --> open["First open pull request<br/>headed by the branch"]
   open -- found --> use
-  open -- none --> fail
+  open -- "none: notice" --> none
 
   event -- workflow_run --> match["pull_requests entries matching<br/>head_branch and head_sha"]
   match -- "exactly one" --> lookup

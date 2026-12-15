@@ -1,4 +1,4 @@
-import {info} from '@actions/core'
+import {info, notice} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -566,10 +566,10 @@ describe('addComment', () => {
     )
 
     it.effect(
-      'should fail when workflow_dispatch has no matching pull request',
+      'posts no comment, with a notice, when workflow_dispatch has no matching pull request',
       () =>
         Effect.gen(function* () {
-          expect.assertions(1)
+          expect.assertions(2)
 
           mockApi.interceptGithub(
             {
@@ -591,10 +591,10 @@ describe('addComment', () => {
             }
           )
 
-          const error = yield* Effect.flip(comment(mockData, 'success'))
-
-          expect(error.message).toBe(
-            'No pull request node id found for workflow_dispatch event'
+          // No AddPullRequestComment interceptor: posting would fail the test.
+          expect(yield* comment(mockData, 'success')).toBeUndefined()
+          expect(notice).toHaveBeenCalledExactlyOnceWith(
+            "No open pull request is headed by branch 'feature-branch', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
           )
         }).pipe(Effect.provide(WORKFLOW_DISPATCH))
     )

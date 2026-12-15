@@ -117,7 +117,7 @@ If the project deploys a Worker (it has a `wrangler.jsonc`, `wrangler.json` or `
 - Keep `uses:` pinned to a full commit SHA with its `#vX.Y.Z` comment. To upgrade, find the latest release with `gh release view --repo andykenward/github-actions-cloudflare-pages --json tagName`, then its commit with `gh api repos/andykenward/github-actions-cloudflare-pages/commits/<tag> --jq .sha`.
 - Trigger only on `push`, `pull_request`, `workflow_dispatch` or `workflow_run` — any other event fails the step.
 - Never build `pr-number` or `branch` from `github.event.workflow_run.pull_requests[0]`: it is empty for pull requests from forks.
-- For `workflow_dispatch` and `workflow_run`, the step fails when no pull request matches. Set `pr-number`, or use `push` if a comment isn't wanted.
+- For `workflow_run`, the step fails when no pull request matches: set `pr-number`, or use `push` if a comment isn't wanted. A `workflow_dispatch` with no open pull request on its branch deploys without a comment.
 - Use only `github-environment` names that exist, and keep `timeout-minutes` at 15 or more.
 - Cloudflare decides production vs preview from the branch, not from `github-environment` — the project's production branch must be the one mapped to `production`.
 
@@ -139,7 +139,6 @@ A failed, canceled or skipped Cloudflare build fails the step with `Create Deplo
 | `GitHub Environment: Not created for <name>`                               | Create the environment (step 2), or fix the `github-environment` expression.                      |
 | `GitHub Action event name '<name>' not supported.`                         | Trigger on `push`, `pull_request`, `workflow_dispatch` or `workflow_run`.                         |
 | `No pull request found in workflow_run event matching head branch and sha` | A fork or branch with no pull request — pass `pr-number` (see the fork example).                  |
-| `No pull request node id found for workflow_dispatch event`                | Dispatch from a branch with an open pull request, or set `pr-number`.                             |
 | `… waiting for the deploy stage to complete`                               | Cloudflare didn't finish within 10 minutes — check the build in the Cloudflare dashboard.         |
 | `Wrangler: timed out after 30m`                                            | The upload ran for 30 minutes — check `directory` isn't far larger than intended.                 |
 | The job is cancelled at its time limit                                     | Raise `timeout-minutes` to at least 15.                                                           |

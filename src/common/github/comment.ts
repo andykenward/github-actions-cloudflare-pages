@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import {info} from '@actions/core'
+import {info, notice} from '@actions/core'
 import * as Arr from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -59,7 +59,12 @@ const pullRequestNodeId = Effect.fn('pullRequestNodeId')(function* (
   return nodeId
 })
 
-/** The first open pull request headed by the context branch. */
+/**
+ * The first open pull request headed by the context branch, or `undefined`
+ * when there is none. A dispatch often has no pull request (a production
+ * deploy from the default branch, say), and the comment is all it would be
+ * for, so the deploy goes on without one.
+ */
 const pullRequestToCommentWorkflowDispatch = Effect.fn(
   'pullRequestToCommentWorkflowDispatch'
 )(function* () {
@@ -77,9 +82,10 @@ const pullRequestToCommentWorkflowDispatch = Effect.fn(
 
   const nodeId = pullRequest.data?.repository?.pullRequests.nodes?.[0]?.id
   if (!nodeId) {
-    return yield* new CommentError({
-      message: 'No pull request node id found for workflow_dispatch event'
-    })
+    notice(
+      `No open pull request is headed by branch '${branch}', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one.`
+    )
+    return
   }
   return nodeId
 })
