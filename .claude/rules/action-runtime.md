@@ -81,3 +81,7 @@ Skip these unless `@effect/openapi-generator` changes.
 
 - **Other hooks** (4.0.0): `generate` provides its own `OpenApiTransformer` per format, so a custom one is never used; closing objects through `onEnter` (`additionalProperties: false`) turns every `allOf` response into `never`.
 - **The schema-decoding `httpclient` format** (2026-10-03): rejected. Its generated `Schema`s fail on Cloudflare's real project and deployment responses ("Missing key" — the schema marks fields required that aren't sent), the module is ~40KB minified against ~5KB, and a new enum value would fail a deploy.
+
+## Delete behaviour already decided
+
+- **Deleting Workers production deployments on Cloudflare** (2026-12-16, #1050): rejected. A production payload records a version id, so it needs a list of the Worker's deployments (`GET …/workers/scripts/{name}/deployments`, live first) and a DELETE per deployment. But the dashboard shows version history, versions can't be deleted (no endpoint; they go only with the Worker), old versions stay reachable at their preview URLs, and rollback works by version, so it changes nothing visible. Checked live, in case it comes back: the live deployment's DELETE returns 409 / `10338` (not the Previews' `10339`), a missing deployment 404 / `10336`, a missing Worker 404 / `10007`; both endpoints accept Workers Scripts: Edit.

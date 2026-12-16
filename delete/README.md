@@ -7,7 +7,7 @@ Delete deployments created by [`andykenward/github-actions-cloudflare-pages`](..
 
 **Features**
 
-- Delete the Cloudflare Pages deployment, or the Cloudflare Workers preview deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview is deleted — but only when the run is deleting every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. A Workers production deployment stays on Cloudflare, available for rollback; only its GitHub deployment is deleted.
+- Delete the Cloudflare Pages deployment, or the Cloudflare Workers preview deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview is deleted — but only when the run is deleting every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. A Workers production deployment stays on Cloudflare; only its GitHub deployment is deleted. Deleting it would change nothing you can see: the dashboard lists the Worker's versions, which Cloudflare has no way to delete, and you roll back to a version, not a deployment.
 - Mark the GitHub deployment status `INACTIVE` once the Cloudflare deployment is deleted, or is already gone — including a deleted Pages project, Worker or Preview.
 - Delete the GitHub deployment and its related comment.
 - Delete up to 5 deployments at a time.
