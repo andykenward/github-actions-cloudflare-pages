@@ -11,6 +11,7 @@ Full docs: [README](https://github.com/andykenward/github-actions-cloudflare-pag
 
 - The build command and its output directory → `directory`. If Pages Functions live in a subfolder (`functions/` not at the repo root), that folder → `working-directory`, and `directory` is relative to it.
 - The default branch → the production branch.
+- Whether the user needs this action at all. If they only want a preview URL comment on each pull request and production deploys on merge, with no GitHub Actions workflow, Cloudflare's own Git integration (Workers Builds, or Pages) does that — say so and ask. This action is for deploys as a workflow step, GitHub Deployment records, the URL as a step output, and cleanup. See [This action or Cloudflare's Git integration?](https://github.com/andykenward/github-actions-cloudflare-pages#this-action-or-cloudflares-git-integration).
 - Whether pull requests come from forks. Forks need the `workflow_run` variant (step 3).
 - The Cloudflare account ID and Pages project name — ask the user if they aren't in the repo.
 
@@ -110,7 +111,7 @@ If the project deploys a Worker (it has a `wrangler.jsonc`, `wrangler.json` or `
 - The token needs **Workers Scripts: Edit**.
 - `cloudflare-environment` (`production` or `preview`) decides the Cloudflare side, not the branch. Set it and `github-environment` from one expression.
 - A Preview is named after the branch, and names allow only letters, digits and `- _ / . + =`. For branches like Dependabot's `dependabot/npm_and_yarn/@types/node`, set `branch` or skip the deploy.
-- The same delete workflow cleans up Workers previews.
+- The same delete workflow cleans up Workers previews. Production deployments stay on Cloudflare; only their GitHub Deployments are deleted.
 
 ## Rules
 

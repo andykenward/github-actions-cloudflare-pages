@@ -1,18 +1,33 @@
 # andykenward/github-actions-cloudflare-pages/delete
 
-Delete deployments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action for the current branch or pull request. When a [pull request] is closed, it removes that PR's deployments from [Cloudflare Pages] or [Cloudflare Workers] and [GitHub Deployment], along with the related comments.
+Delete the deployments that [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action made for a branch or pull request: on Cloudflare, as [GitHub Deployments][GitHub Deployment], and their pull request comments. Run it when a [pull request] closes, or on `main` to keep only the latest few.
 
 > [!IMPORTANT]
 > This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Use this release, or a newer one, before adding `/workers`: an older one fails on Workers deployments.
 
-**Features**
+## What it deletes
 
-- Delete the Cloudflare Pages deployment, or the Cloudflare Workers preview deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview is deleted — but only when the run is deleting every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. A Workers production deployment stays on Cloudflare; only its GitHub deployment is deleted. Deleting it would change nothing you can see: the dashboard lists the Worker's versions, which Cloudflare has no way to delete, and you roll back to a version, not a deployment.
-- Mark the GitHub deployment status `INACTIVE` once the Cloudflare deployment is deleted, or is already gone — including a deleted Pages project, Worker or Preview.
-- Delete the GitHub deployment and its related comment.
-- Delete up to 5 deployments at a time.
-- Write a [job summary] of what was deleted.
-- Fail the step if any deployment could not be deleted. The rest are still deleted, and the job summary lists which failed and why.
+| Deployment         | On Cloudflare                                                                                                                                                                                                                                                              | On GitHub                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Pages              | The deployment.                                                                                                                                                                                                                                                            | The Deployment and its comment. |
+| Workers preview    | The deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview goes — but only when this run deletes every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. | The Deployment and its comment. |
+| Workers production | Nothing. Deleting it would change nothing you can see: the dashboard lists the Worker's versions, which Cloudflare has no way to delete, and you roll back to a version, not a deployment.                                                                                 | The Deployment and its comment. |
+
+```mermaid
+flowchart TD
+  list["List the GitHub Deployments<br/>for the branch"] --> keep["Skip the newest keep-latest<br/>of each product"]
+  keep --> each["For each, 5 at a time"]
+  each --> cloudflare["Delete it on Cloudflare<br/>(already gone counts as deleted)"]
+  cloudflare -- "deleted" --> github["Mark it INACTIVE, then delete<br/>the GitHub Deployment and comment"]
+  cloudflare -- "failed" --> failed["Row fails, the rest carry on"]
+  github --> summary["Job summary of every row"]
+  failed --> summary
+  summary --> result{"Any row failed?"}
+  result -- "yes" --> fail(["Step fails"])
+  result -- "no" --> pass(["Step passes"])
+```
+
+A run deletes at most 500 deployments, oldest first. With more, it warns and the next run continues.
 
 ## Quick start
 
@@ -44,6 +59,32 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+## Keep only the latest on `main`
+
+Production deploys on `main` are never deleted by a pull request closing. To keep just the newest few, run the action after each deploy with `keep-latest` — for example, as a second job in your deploy workflow:
+
+```yaml
+cleanup:
+  needs: deploy
+  if: github.ref == 'refs/heads/main'
+  runs-on: ubuntu-latest
+  timeout-minutes: 5
+  permissions:
+    actions: read # Only required for a private repo.
+    contents: read
+    deployments: write
+    pull-requests: write
+  steps:
+    - uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+      with:
+        cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        github-environment: production
+        keep-latest: 2
+```
+
+`keep-latest` counts Pages and Workers deployments separately, so a site running both keeps the newest 2 of each.
 
 ## Permissions
 
@@ -126,9 +167,6 @@ A ready-to-use template lives at [.github/workflow-templates/delete.yml](../.git
 Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for breaking changes.
 
 [pull request]: https://docs.github.com/en/pull-requests
-[Cloudflare Pages]: https://pages.cloudflare.com/
-[Cloudflare Workers]: https://developers.cloudflare.com/workers/
 [permissions]: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#permissions
 [`GITHUB_TOKEN`]: https://docs.github.com/en/actions/security-guides/automatic-token-authentication
 [GitHub Deployment]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment
-[job summary]: https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#adding-a-job-summary
