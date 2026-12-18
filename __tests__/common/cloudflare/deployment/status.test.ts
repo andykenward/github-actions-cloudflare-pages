@@ -294,6 +294,52 @@ describe('statusCloudflareDeployment', () => {
     )
   )
 
+  it.effect('names a later request whose 30 seconds end with the window', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // The second request starts after the 1 s interval, and its own 30 s
+      // end with the 31 s window: it has finished, so it is the error named.
+      const unavailable = CloudflareApiError.from(
+        new ApiErrors({
+          url: 'https://api.cloudflare.com/x',
+          status: 503,
+          errors: [],
+          retryAfter: ''
+        })
+      )
+      let requestCount = 0
+      const api = CloudflareApi.of({
+        result: () =>
+          Effect.suspend(() => {
+            requestCount++
+            return requestCount === 1 ? Effect.fail(unavailable) : Effect.never
+          }),
+        success: () => Effect.void
+      })
+      const fiber = yield* Effect.forkChild(
+        Effect.flip(statusCloudflareDeployment(API_ENDPOINT)).pipe(
+          Effect.provideService(CloudflareApi, api)
+        )
+      )
+      yield* TestClock.adjust(Duration.seconds(1))
+      yield* TestClock.adjust(Duration.seconds(30))
+
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        _tag: 'DeploymentPollTimeoutError',
+        message:
+          'Status Of Deployment: timed out after 31s waiting for the deploy stage to complete. Last error: no reply from Cloudflare within 30s'
+      })
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(PollTimeout, Duration.seconds(31)),
+          GitHubContext.layer
+        )
+      )
+    )
+  )
+
   it.effect("waits as long as a 429's Retry-After asks", () =>
     Effect.gen(function* () {
       expect.assertions(2)
