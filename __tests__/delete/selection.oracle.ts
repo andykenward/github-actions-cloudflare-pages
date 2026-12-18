@@ -90,6 +90,7 @@ import {differs, oracleProperty, pass} from '@tanstack/oracles'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
+import * as Layer from 'effect/Layer'
 import fc from 'fast-check'
 import {vi} from 'vitest'
 
@@ -112,6 +113,9 @@ type Foreign =
   | 'near-pages'
   | 'near-v1'
   | 'near-workers'
+  | 'empty-pages'
+  | 'empty-v1'
+  | 'empty-workers'
 type Kind =
   | 'pages'
   | 'pages-v1'
@@ -186,7 +190,10 @@ const FOREIGN: ReadonlyArray<Foreign> = [
   'foreign-blank',
   'near-pages',
   'near-v1',
-  'near-workers'
+  'near-workers',
+  'empty-pages',
+  'empty-v1',
+  'empty-workers'
 ]
 
 const entry = fc.record(
@@ -349,7 +356,10 @@ const PRODUCTS: Record<Kind, 'pages' | 'workers' | undefined> = {
   'foreign-blank': undefined,
   'near-pages': undefined,
   'near-v1': undefined,
-  'near-workers': undefined
+  'near-workers': undefined,
+  'empty-pages': undefined,
+  'empty-v1': undefined,
+  'empty-workers': undefined
 }
 
 /**
@@ -748,7 +758,10 @@ const asPages = (deployment: Deployment, counted: (kind: Kind) => boolean) =>
 const NEAR: Partial<Record<Kind, 'pages' | 'workers'>> = {
   'near-pages': 'pages',
   'near-v1': 'pages',
-  'near-workers': 'workers'
+  'near-workers': 'workers',
+  'empty-pages': 'pages',
+  'empty-v1': 'pages',
+  'empty-workers': 'workers'
 }
 
 /** Rules that count the kinds `counted` picks as Pages. */
@@ -960,6 +973,13 @@ const workersCloudflare = (deployment: Deployment) => ({
   workerName: 'worker'
 })
 
+/** One of `fields`, picked by the deployment's id. */
+const emptyField = (deployment: Deployment, fields: ReadonlyArray<string>) =>
+  fields[
+    [...deployment.id].reduce((sum, char) => sum + char.codePointAt(0)!, 0) %
+      fields.length
+  ]!
+
 const PAYLOADS: Record<Kind, (deployment: Deployment, url: string) => unknown> =
   {
     pages: (deployment, url) => ({
@@ -1002,6 +1022,30 @@ const PAYLOADS: Record<Kind, (deployment: Deployment, url: string) => unknown> =
     'near-workers': (deployment, url) => ({
       url,
       cloudflare: {...workersCloudflare(deployment), environment: 'staging'}
+    }),
+    // The action's shape with one id or name empty, which no deploy writes
+    // and no Cloudflare URL can name. Which field is empty varies by id.
+    'empty-pages': (deployment, url) => ({
+      url,
+      cloudflare: {
+        ...pagesCloudflare(deployment),
+        [emptyField(deployment, ['id', 'accountId', 'projectName'])]: ''
+      }
+    }),
+    'empty-v1': (_deployment, url) => ({url, cloudflareId: ''}),
+    'empty-workers': (deployment, url) => ({
+      url,
+      cloudflare: {
+        ...workersCloudflare(deployment),
+        environment: 'preview',
+        previewId: previewIdOf(previewOf(deployment)),
+        [emptyField(deployment, [
+          'id',
+          'accountId',
+          'workerName',
+          'previewId'
+        ])]: ''
+      }
     })
   }
 
@@ -1304,7 +1348,15 @@ const summaryRows = (html: string) => {
 const SUMMARY_COLUMN_COUNT = 6
 
 /** One run of the action. Returns its requests, log lines, summary and result. */
-const runOnce = async (history: History, world: World) => {
+/**
+ * One run of the action. `keepLatestBypass` replaces keep-latest after the
+ * input schema has read it, as a schema that stopped checking would.
+ */
+const runOnce = async (
+  history: History,
+  world: World,
+  keepLatestBypass?: number
+) => {
   writeFileSync(SUMMARY_PATH, '')
   const environment = runEnvironment(history)
   const saved = Object.fromEntries(
@@ -1317,11 +1369,28 @@ const runOnce = async (history: History, world: World) => {
     previewsDeleted: [] as Array<string>
   }
   const respond = standIn(world, record)
+  // Deletion requests in flight: each answer waits a macrotask, so the
+  // requests a run sends together overlap. The listing comes first, alone.
+  const flight = {now: 0, max: 0}
   // A throw in `respond` rejects, as a failed fetch does.
-  const fetchStub = (input: string | URL | Request, init?: RequestInit) =>
-    new Promise<Response>(resolve => {
-      resolve(respond(input, init))
+  const fetchStub = (input: string | URL | Request, init?: RequestInit) => {
+    const deleting =
+      new URL(input instanceof Request ? input.url : input).pathname !==
+      '/repos/owner/repo/deployments'
+    if (deleting) {
+      flight.now++
+      flight.max = Math.max(flight.max, flight.now)
+    }
+    return new Promise<void>(resolve => {
+      setImmediate(resolve)
     })
+      .then(() => respond(input, init))
+      .finally(() => {
+        if (deleting) {
+          flight.now--
+        }
+      })
+  }
   const realFetch = globalThis.fetch
   globalThis.fetch = fetchStub
   vi.mocked(core.info).mockClear()
@@ -1336,20 +1405,38 @@ const runOnce = async (history: History, world: World) => {
     if (main instanceof Error) {
       return {
         ...record,
+        inFlightMax: flight.max,
         step: main.message,
         summary: '',
         warnings: [],
         info: []
       }
     }
+    const {DeleteInputs} = await import('@/delete/inputs.js')
+    const bypass =
+      keepLatestBypass === undefined
+        ? Layer.empty
+        : Layer.effect(
+            DeleteInputs,
+            Effect.gen(function* () {
+              const inputs = yield* DeleteInputs
+              return DeleteInputs.of({...inputs, keepLatest: keepLatestBypass})
+            })
+          )
     // A `run` that throws before it is an Effect is a failed step too.
     const exit = await Promise.resolve()
       .then(() =>
-        Effect.runPromiseExit(main.run.pipe(Effect.provide(main.DeleteLayer)))
+        Effect.runPromiseExit(
+          main.run.pipe(
+            Effect.provide(bypass),
+            Effect.provide(main.DeleteLayer)
+          )
+        )
       )
       .catch((error: unknown) => Exit.die(error))
     return {
       ...record,
+      inFlightMax: flight.max,
       step: Exit.isSuccess(exit) ? 'passed' : failureMessage(exit.cause),
       summary: readFileSync(SUMMARY_PATH, 'utf8'),
       warnings: lines(vi.mocked(core.warning).mock.calls),
@@ -1456,6 +1543,10 @@ const driver = async (
       summary: run.summary.includes('No deployments to delete'),
       log: run.info.includes('delete - No deployments to delete')
     }))
+  )
+  observe(
+    'deletions in flight',
+    runs.map(run => run.inFlightMax)
   )
   observe(
     'remaining after re-runs',
@@ -2049,6 +2140,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2100,6 +2192,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2155,6 +2248,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2202,6 +2296,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2255,6 +2350,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2305,6 +2401,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2347,6 +2444,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2395,6 +2493,7 @@ oracleProperty({
   },
   owns: [
     'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
@@ -2429,6 +2528,155 @@ oracleProperty({
           "a branch's Preview holds deployments GitHub has no record of"
       },
       corrupt: trace => corruptRun(trace, 'previews deleted', 0, () => [])
+    }
+  ]
+})
+
+// --- An out-of-range keep-latest past the input schema -----------------------
+
+type Bypass = {listing: History; keepLatest: number}
+
+const LAW_BYPASS =
+  'a negative keep-latest that gets past the input schema deletes nothing'
+
+const bypassDriver = async (
+  {listing, keepLatest}: Bypass,
+  observe: (checkpoint: string, value: unknown) => void
+) => {
+  const world: World = {
+    states: githubStates(listing),
+    githubDeleted: new Set(),
+    cloudflareDeleted: new Set(),
+    shifted: true,
+    refused: new Map<string, Refusal>(),
+    previews: previewsAtStart(listing, githubStates(listing)),
+    history: listing
+  }
+  const run = await runOnce(listing, world, keepLatest)
+  observe('github deletions', sorted(run.github))
+  observe('cloudflare deletions', sorted(run.cloudflare))
+  observe('step passed', run.step === 'passed')
+}
+
+/** Whether keep-latest 0 would delete anything from the listing. */
+const bypassDue = ({listing}: Bypass) =>
+  model({...listing, keepLatest: 0, refusals: []}).runs[0]!.githubDeleted
+    .length > 0
+
+oracleProperty({
+  id: 'delete-selection/keep-latest-bypass',
+  law: {
+    statement:
+      'For every listing, a run given a negative keep-latest after the input schema has read it (as a schema that stopped checking would pass it on) fails before it deletes anything, on Cloudflare or GitHub.',
+    authority:
+      '.claude/rules/tiger-style.md, Assertions: "Assert the arguments at the top of a function", and "Bound numeric inputs above as well as below". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: add this law for the keep-latest assertion.',
+    limits:
+      'Only negative values: keep-latest above 10000 keeps every deployment, which deletes nothing either way. The schema itself is judged by __tests__/delete/inputs.test.ts.'
+  },
+  owns: ['src/delete/main.ts#run', 'src/delete/main.ts#runDeploymentsToDelete'],
+  histories: {
+    arbitrary: fc.record({
+      listing: arbitrary,
+      keepLatest: fc.integer({min: -3, max: -1})
+    }),
+    runs: 10,
+    fixedSeeds: [20_261_218],
+    bases: 1,
+    states: ['something due at keep-latest 0'],
+    constructed: [
+      {
+        name: 'three Pages deployments',
+        enters: ['something due at keep-latest 0'],
+        build: (base: Bypass): Bypass => ({
+          keepLatest: -1,
+          listing: {
+            ...base.listing,
+            recent: [pagesProduction, pagesProduction, pagesProduction],
+            older: {count: 0, pattern: base.listing.older.pattern},
+            landsBeforePage2: [],
+            environmentInput: 'none',
+            product: 'both',
+            refusals: []
+          }
+        })
+      }
+    ]
+  },
+  model: (bypass: Bypass) => ({
+    reach: bypassDue(bypass) ? ['something due at keep-latest 0'] : []
+  }),
+  reached: (_bypass, _trace, expected: {reach: Array<string>}) =>
+    expected.reach,
+  driver: bypassDriver,
+  timeout: 300_000,
+  check: (_bypass, trace) =>
+    differs(
+      'github deletions',
+      LAW_BYPASS,
+      value(trace, 'github deletions'),
+      []
+    ) ??
+    differs(
+      'cloudflare deletions',
+      LAW_BYPASS,
+      value(trace, 'cloudflare deletions'),
+      []
+    ) ??
+    differs('step passed', LAW_BYPASS, value(trace, 'step passed'), false) ??
+    pass,
+  calibrations: [
+    {
+      name: 'deletes past a negative keep-latest',
+      law: LAW_BYPASS,
+      history: {constructed: 'three Pages deployments'},
+      corrupt: trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'github deletions'
+            ? {...observation, value: ['R0']}
+            : observation
+        )
+    }
+  ]
+})
+
+// --- Deletions run 5 at a time ------------------------------------------------
+
+/** `DELETE_CONCURRENCY` in src/delete/main.ts, as the README states it. */
+const DELETIONS_IN_FLIGHT_MAX = 5
+
+const LAW_CONCURRENCY = 'deletions run 5 at a time'
+
+oracleProperty({
+  id: 'delete-selection/concurrency',
+  law: {
+    statement:
+      'For every listing, each run has at most 5 deletions in flight at once, and exactly min(n, 5) when it deletes n deployments.',
+    authority:
+      'delete/README.md, What it deletes (flowchart: "For each, 5 at a time"); .claude/rules/action-runtime.md, Delete step 2. Decision by Andy Kenward (GitHub andykenward), 2026-12-18: add a law for it.',
+    limits:
+      'A deletion is in flight from its first request to its last, and each sends one request at a time. The stand-in answers each request after one macrotask, so the 5 a run starts together overlap; real latency is not modelled.'
+  },
+  owns: ['src/delete/main.ts#run'],
+  histories,
+  model: history => model(history),
+  reached,
+  driver,
+  timeout: 300_000,
+  check: (_history, trace, expected) =>
+    differs(
+      'deletions in flight',
+      LAW_CONCURRENCY,
+      value(trace, 'deletions in flight'),
+      expected.runs.map(run =>
+        Math.min(run.rows.length, DELETIONS_IN_FLIGHT_MAX)
+      )
+    ) ?? pass,
+  calibrations: [
+    {
+      name: 'deletes one at a time',
+      law: LAW_CONCURRENCY,
+      history: {constructed: 'a deletion is refused'},
+      corrupt: trace => corruptRun(trace, 'deletions in flight', 0, () => 1)
     }
   ]
 })

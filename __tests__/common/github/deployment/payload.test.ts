@@ -335,6 +335,43 @@ describe(isMalformedPayload, () => {
       name: 'a V1 payload whose id is a number, as JSON',
       payload: JSON.stringify({url: PAYLOAD_V1.url, cloudflareId: 42}),
       expected: true
+    },
+    {
+      name: 'a V1 payload with an empty id',
+      payload: {...PAYLOAD_V1, cloudflareId: ''},
+      expected: true
+    },
+    {
+      name: 'a V2 payload with an empty id',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, id: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a V2 payload with an empty project',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, projectName: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a Workers payload with an empty Worker name',
+      payload: {
+        ...PAYLOAD_WORKERS_PREVIEW,
+        cloudflare: {...PAYLOAD_WORKERS_PREVIEW.cloudflare, workerName: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a Workers payload with an empty Preview id',
+      payload: {
+        ...PAYLOAD_WORKERS_PREVIEW,
+        cloudflare: {...PAYLOAD_WORKERS_PREVIEW.cloudflare, previewId: ''}
+      },
+      expected: true
     }
   ])('says $name is malformed: $expected', ({payload, expected}) => {
     expect.assertions(1)

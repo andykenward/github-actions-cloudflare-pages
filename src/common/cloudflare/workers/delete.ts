@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-
 import {info, warning} from '@actions/core'
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
@@ -83,7 +81,6 @@ const deleteWorkersDeploymentPreview = Effect.fn(
   const cloudflare = yield* CloudflareApi
   const deleting = yield* DeletingDeploymentIds
   const deleteWhole = yield* DeleteWholePreviews
-  assert.ok(id.length > 0)
   const listed = yield* cloudflare.result(client =>
     client.workersPreviewsDeploymentsList(accountId, workerName, previewId, {
       params: {per_page: PREVIEW_DEPLOYMENT_COUNT_MAX},

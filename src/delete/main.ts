@@ -195,7 +195,6 @@ const runLogSelection = (
     malformedIds: ReadonlyArray<string>
   }
 ): void => {
-  assert.ok(listedCount >= 0)
   assert.ok(skippedCount + malformedIds.length <= listedCount)
   if (listedCount > 0 && keepLatest) {
     info(
@@ -234,6 +233,24 @@ export const DeleteLayer = Layer.mergeAll(
  * List, select, delete, summarise, then fail if any deletion did. See the note
  * on `run` in `src/deploy/main.ts` on why this is an Effect value.
  */
+/**
+ * `batchDelete` reports per-deployment failures as rows rather than failing,
+ * so the rest still get deleted. `run` fails the step with this once the
+ * summary is written, so it still lists every row.
+ */
+const runFailure = (
+  rows: ReadonlyArray<BatchDeleteItem>
+): Effect.Effect<void, DeleteError> => {
+  const failedCount = rows.filter(row => !row.success).length
+  return failedCount > 0
+    ? Effect.fail(
+        new DeleteError({
+          message: `${PREFIX} ${failedCount} of ${rows.length} deployments failed to delete; see the job summary for details`
+        })
+      )
+    : Effect.void
+}
+
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
@@ -279,15 +296,5 @@ export const run = Effect.gen(function* () {
 
   yield* writeDeleteSummary(deletedSummary(rows))
 
-  /**
-   * `batchDelete` reports per-deployment failures as rows rather than
-   * failing, so the rest still get deleted. Fail the step once the summary is
-   * written, so it still lists every row.
-   */
-  const failedCount = rows.filter(row => !row.success).length
-  if (failedCount > 0) {
-    return yield* new DeleteError({
-      message: `${PREFIX} ${failedCount} of ${rows.length} deployments failed to delete; see the job summary for details`
-    })
-  }
+  yield* runFailure(rows)
 })
