@@ -32,7 +32,7 @@ paths:
 - Use `it.live` where code sleeps on the real clock — `it.effect` runs on a `TestClock`. The polling tests are `it.live` because undici replies in real time; to run the real 10-minute ceiling, stub `CloudflareApi` (no HTTP) under `it.effect`, `Effect.forkChild` the poll and `TestClock.adjust(Duration.minutes(10))` (`status.test.ts`; `TestClock` comes from `effect/testing`).
 - Provide what the test needs: `CommonLayer` (`src/common/layer.ts`), `DeployLayer` / `DeleteLayer`, one `X.layer`, or a stub `Layer.succeed(Service, Service.of({...}))` provided _inside_ the real layer (`Effect.provide(stub), Effect.provide(DeleteLayer)`) to take its place.
 - Assert failures with `const error = yield* Effect.flip(effect)`. Write `it.effect.each` cases as objects.
-- `effecttsgo/strict-effect-provide` and `multiple-effect-provide` are off for tests — each test is an entry point.
+- `effecttsgo/strict-effect-provide` and `multiple-effect-provide` are off in `__tests__/**` (tests and oracles) — each is an entry point.
 
 ## Mocks
 

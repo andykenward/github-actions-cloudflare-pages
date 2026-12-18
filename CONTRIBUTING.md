@@ -17,19 +17,20 @@ pnpm refuses package versions published less than 7 days ago (`minimumReleaseAge
 
 ## Commands
 
-| Command                        | What it does                                                                                               |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `pnpm run all`                 | Every check: version sync, knip, codegen, type-check, format, lint, test and build                         |
-| `pnpm run test` / `test:watch` | Run the tests once / in watch mode                                                                         |
-| `pnpm run test:coverage`       | Run the tests with V8 coverage of `src/`; the HTML report lands in `.cache/coverage/`                      |
-| `pnpm run lint`                | Lint, including the Effect diagnostics                                                                     |
-| `pnpm run format`              | Format with oxfmt                                                                                          |
-| `pnpm run build`               | Bundle the actions into `dist/`                                                                            |
-| `pnpm run codegen`             | Regenerate the GraphQL types after editing a `.graphql` file                                               |
-| `pnpm run codegen:cloudflare`  | Regenerate the Cloudflare Pages client from Cloudflare's OpenAPI schema                                    |
-| `pnpm run start`               | Run the built deploy action locally, with inputs from a `.env` file based on [.env.example](.env.example)  |
-| `pnpm run act:d`               | Run the delete workflow in Docker with [act], using the Cloudflare secrets from `.env` and your `gh` login |
-| `pnpm changeset`               | Describe your change for the changelog                                                                     |
+| Command                        | What it does                                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run all`                 | Every check: version sync, knip, codegen, type-check, format, lint, test and build                                        |
+| `pnpm run test` / `test:watch` | Run the tests once / in watch mode                                                                                        |
+| `pnpm run test:coverage`       | Run the tests with V8 coverage of `src/`; the HTML report lands in `.cache/coverage/`                                     |
+| `pnpm run test:oracle`         | Run the property-based oracles (`__tests__/**/*.oracle.ts`); a failure prints the `ORACLE_SEED=…` command that replays it |
+| `pnpm run lint`                | Lint, including the Effect diagnostics                                                                                    |
+| `pnpm run format`              | Format with oxfmt                                                                                                         |
+| `pnpm run build`               | Bundle the actions into `dist/`                                                                                           |
+| `pnpm run codegen`             | Regenerate the GraphQL types after editing a `.graphql` file                                                              |
+| `pnpm run codegen:cloudflare`  | Regenerate the Cloudflare Pages client from Cloudflare's OpenAPI schema                                                   |
+| `pnpm run start`               | Run the built deploy action locally, with inputs from a `.env` file based on [.env.example](.env.example)                 |
+| `pnpm run act:d`               | Run the delete workflow in Docker with [act], using the Cloudflare secrets from `.env` and your `gh` login                |
+| `pnpm changeset`               | Describe your change for the changelog                                                                                    |
 
 ## Architecture
 

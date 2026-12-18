@@ -287,7 +287,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["Skip the newest keep-latest<br/>of each product, Pages and Workers"]
+  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
   keep --> product["Keep only cloudflare-product's, if set"]
   product --> cap["Take the oldest 500<br/>warn if there were more"]
   cap --> any{"Any left?"}
@@ -328,7 +328,7 @@ Payload versions are in `src/common/github/deployment/types.ts`: Pages V2 embeds
 
 ### Workers delete
 
-`deleteWorkersDeployment` (`src/common/cloudflare/workers/delete.ts`). `run` provides `DeletingDeploymentIds`, the Workers deployment ids it selected, so a Preview shared with another branch (through the `branch` input) is never deleted from under it.
+`deleteWorkersDeployment` (`src/common/cloudflare/workers/delete.ts`). `run` provides `DeletingDeploymentIds`, the Workers deployment ids it selected, so a Preview shared with another branch (through the `branch` input) is never deleted from under it. At `keep-latest: 0` without `github-environment` it also sets `DeleteWholePreviews`, so a Preview goes whole whatever else it holds.
 
 ```mermaid
 flowchart TD
@@ -338,7 +338,8 @@ flowchart TD
   del -- deleted --> ok(["Deleted"])
   del -- "10339: the Preview's latest" --> list["List the Preview's deployments<br/>one page of 100"]
   list -- "all in DeletingDeploymentIds" --> whole["DELETE the whole Preview, force"]
-  list -- "any other, or 100 listed" --> keptPreview(["Preview kept, warn"])
+  list -- "others, keep-latest 0,<br/>no github-environment" --> whole
+  list -- "others, otherwise" --> keptPreview(["Preview kept, warn"])
   whole -- deleted --> ok
   del -- "10071, 10025 or 10007 not found" --> gone(["Already gone, warn"])
   list -- "10025 or 10007 not found" --> gone
@@ -387,7 +388,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/workers/main.ts`                                | `run`, `WorkersLayer`                                                                                         | workers         |
 | `src/workers/inputs.ts`                              | `WorkersInputs`                                                                                               | workers         |
 | `src/delete/index.ts`                                | Entry point: provides `DeleteLayer`, calls `runAction`                                                        | delete          |
-| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, per-product `keep-latest`, the summary table                                            | delete          |
+| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, `keep-latest` per product and environment, the summary table                            | delete          |
 | `src/delete/inputs.ts`                               | `DeleteInputs`                                                                                                | delete          |
 | `src/common/run.ts`                                  | `runAction`: run to an exit, report a failure                                                                 | all             |
 | `src/common/errors.ts`                               | `errorMessage`, `reportFailure`                                                                               | all             |
@@ -415,7 +416,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/cloudflare/deployment/delete.ts`         | `deleteCloudflareDeployment`, `PROJECT_NOT_FOUND_CODE`                                                        | delete          |
 | `src/common/cloudflare/workers/create.ts`            | `createWorkersDeployment`, the Workers deploy step                                                            | workers         |
 | `src/common/cloudflare/workers/wrangler.ts`          | `wranglerWorkers`: `wrangler deploy` or `wrangler preview`, and their output entries                          | workers         |
-| `src/common/cloudflare/workers/delete.ts`            | `deleteWorkersDeployment`                                                                                     | delete          |
+| `src/common/cloudflare/workers/delete.ts`            | `deleteWorkersDeployment`, `DeletingDeploymentIds`, `DeleteWholePreviews`                                     | delete          |
 | `src/common/github/context.ts`                       | `GitHubContext`                                                                                               | all             |
 | `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                        | all             |
 | `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                            | all             |
@@ -427,6 +428,6 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                                                                       | all             |
 | `src/common/github/deployment/types.ts`              | `Payload`, `PayloadV1`, `PayloadV2`, `PayloadWorkers`, `GitHubDeployment` schemas                             | all             |
 | `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                                                                        | delete          |
-| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`                                                                                | delete          |
+| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`, `isMalformedPayload`                                                          | delete          |
 
 GraphQL operations sit beside the module that sends them, as `.graphql` files (`src/common/github/comment.graphql`, `src/common/github/environment.graphql`, `src/common/github/deployment/create.graphql`, `src/common/github/deployment/delete.graphql`); `pnpm run codegen` turns them into typed documents.

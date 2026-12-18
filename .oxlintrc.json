@@ -400,17 +400,17 @@
         "vitest/valid-expect": "warn",
         "unicorn/numeric-separators-style": "off",
         "unicorn/no-null": "off",
-        "@typescript-eslint/unbound-method": "off",
-        // Each test is its own entry point: it provides the layers it needs,
-        // sometimes a stub ahead of the real layer to take its place.
-        "effecttsgo/strict-effect-provide": "off",
-        "effecttsgo/multiple-effect-provide": "off"
+        "@typescript-eslint/unbound-method": "off"
       },
       "plugins": ["vitest"]
     },
     {
       "files": ["__tests__/**"],
       "rules": {
+        // Each test and oracle is its own entry point: it provides the layers it
+        // needs, sometimes a stub ahead of the real layer to take its place.
+        "effecttsgo/strict-effect-provide": "off",
+        "effecttsgo/multiple-effect-provide": "off",
         "max-lines": "off",
         "max-lines-per-function": "off",
         "max-nested-callbacks": "off",

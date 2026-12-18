@@ -9,7 +9,11 @@ import type {
 } from '@/common/github/deployment/types.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {getPayload, payloadProduct} from '@/common/github/deployment/payload.js'
+import {
+  getPayload,
+  isMalformedPayload,
+  payloadProduct
+} from '@/common/github/deployment/payload.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -292,13 +296,86 @@ describe('payloadProduct', () => {
     {name: 'a Pages V2 payload', payload: PAYLOAD_V2, expected: 'pages'},
     {name: 'a Pages V1 payload', payload: PAYLOAD_V1, expected: 'pages'},
     {
-      name: 'an invalid payload',
+      name: 'a payload another tool wrote',
       payload: {invalidData: 'invalid'},
-      expected: 'pages'
-    }
+      expected: undefined
+    },
+    {name: 'a malformed JSON payload', payload: '{', expected: undefined}
   ])('counts $name as $expected', ({payload, expected}) => {
     expect.assertions(1)
 
     expect(payloadProduct(payload)).toBe(expected)
+  })
+})
+
+describe(isMalformedPayload, () => {
+  test.each([
+    {name: 'a Pages V2 payload', payload: PAYLOAD_V2, expected: false},
+    {
+      name: 'a Workers payload as JSON',
+      payload: JSON.stringify(PAYLOAD_WORKERS_PREVIEW),
+      expected: false
+    },
+    {name: "GitHub Pages' empty payload", payload: {}, expected: false},
+    {
+      name: "another tool's payload",
+      payload: {url: 'https://example.vercel.app'},
+      expected: false
+    },
+    {name: 'a plain-text payload', payload: 'deployed', expected: false},
+    {
+      name: 'a V2 payload missing its project',
+      payload: {
+        url: PAYLOAD_V2.url,
+        cloudflare: {id: 'id', accountId: 'account'}
+      },
+      expected: true
+    },
+    {
+      name: 'a V1 payload whose id is a number, as JSON',
+      payload: JSON.stringify({url: PAYLOAD_V1.url, cloudflareId: 42}),
+      expected: true
+    },
+    {
+      name: 'a V1 payload with an empty id',
+      payload: {...PAYLOAD_V1, cloudflareId: ''},
+      expected: true
+    },
+    {
+      name: 'a V2 payload with an empty id',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, id: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a V2 payload with an empty project',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, projectName: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a Workers payload with an empty Worker name',
+      payload: {
+        ...PAYLOAD_WORKERS_PREVIEW,
+        cloudflare: {...PAYLOAD_WORKERS_PREVIEW.cloudflare, workerName: ''}
+      },
+      expected: true
+    },
+    {
+      name: 'a Workers payload with an empty Preview id',
+      payload: {
+        ...PAYLOAD_WORKERS_PREVIEW,
+        cloudflare: {...PAYLOAD_WORKERS_PREVIEW.cloudflare, previewId: ''}
+      },
+      expected: true
+    }
+  ])('says $name is malformed: $expected', ({payload, expected}) => {
+    expect.assertions(1)
+
+    expect(isMalformedPayload(payload)).toBe(expected)
   })
 })
