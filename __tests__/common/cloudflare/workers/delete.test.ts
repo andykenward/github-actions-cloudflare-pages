@@ -9,6 +9,7 @@ import type {MockApi} from '@/tests/helpers/api.js'
 
 import {
   DeletingDeploymentIds,
+  DeleteWholePreviews,
   deleteWorkersDeployment
 } from '@/common/cloudflare/workers/delete.js'
 import {
@@ -34,6 +35,10 @@ vi.mock(import('@actions/core'))
 /** This run deletes `ids`. */
 const deleting = (ids: ReadonlyArray<string>) =>
   Layer.succeed(DeletingDeploymentIds, new Set(ids))
+
+/** At `keep-latest: 0`, this run deletes `ids`. */
+const deletingAll = (ids: ReadonlyArray<string>) =>
+  Layer.merge(deleting(ids), Layer.succeed(DeleteWholePreviews, true))
 
 /** A full page of Preview deployment ids. */
 const FULL_PAGE = Array.from(
@@ -93,13 +98,33 @@ describe('deleteWorkersDeployment', () => {
     }).pipe(Effect.provide(CloudflareApiTestLayer))
   )
 
-  it.effect(
-    "deletes the whole Preview for its latest, when the run deletes all of the Preview's deployments",
-    () =>
+  it.effect.each([
+    {
+      name: "the run deletes all of the Preview's deployments",
+      listed: [MOCK_WORKERS_DEPLOYMENT_ID, 'older-deployment-id'],
+      layer: deleting([MOCK_WORKERS_DEPLOYMENT_ID, 'older-deployment-id'])
+    },
+    {
+      name: 'the run deletes a full page of them, which is all a Preview holds',
+      listed: FULL_PAGE,
+      layer: deleting(FULL_PAGE)
+    },
+    {
+      name: 'keep-latest is 0, even with deployments the run does not delete',
+      listed: [
+        MOCK_WORKERS_DEPLOYMENT_ID,
+        'untracked-deployment-id',
+        'other-branch-deployment-id'
+      ],
+      layer: deletingAll([MOCK_WORKERS_DEPLOYMENT_ID])
+    }
+  ])(
+    'deletes the whole Preview for its latest, when $name',
+    ({listed, layer}) =>
       Effect.gen(function* () {
         expect.assertions(2)
 
-        interceptActive([MOCK_WORKERS_DEPLOYMENT_ID, 'older-deployment-id'])
+        interceptActive(listed)
         // The path carries `?force=true`, so an unforced delete would not match.
         mockApi.interceptCloudflare(
           `${MOCK_API_PATH_WORKERS_PREVIEW}?force=true`,
@@ -112,14 +137,7 @@ describe('deleteWorkersDeployment', () => {
         expect(info).toHaveBeenCalledWith(
           'Cloudflare Workers Preview deleted, with its deployments: preview-id'
         )
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            CloudflareApiTestLayer,
-            deleting([MOCK_WORKERS_DEPLOYMENT_ID, 'older-deployment-id'])
-          )
-        )
-      )
+      }).pipe(Effect.provide(Layer.merge(CloudflareApiTestLayer, layer)))
   )
 
   it.effect.each([
@@ -132,11 +150,6 @@ describe('deleteWorkersDeployment', () => {
       name: 'is checked outside the delete action',
       listed: [MOCK_WORKERS_DEPLOYMENT_ID],
       layer: Layer.empty
-    },
-    {
-      name: 'has a full page of deployments',
-      listed: FULL_PAGE,
-      layer: deleting(FULL_PAGE)
     }
   ])('keeps the Preview when it $name', ({listed, layer}) =>
     Effect.gen(function* () {

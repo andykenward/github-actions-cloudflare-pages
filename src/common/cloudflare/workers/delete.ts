@@ -31,23 +31,37 @@ const NOT_FOUND_CODES = new Map<number | undefined, string>([
 ])
 
 /**
- * The most deployments one request lists: Cloudflare's `per_page` maximum. A
- * Preview with this many or more isn't checked further, and is kept. Only
- * `id` is read from the list, whose shape comes from the OpenAPI schema: it
- * hasn't been checked against a live response.
+ * The most deployments one request lists: Cloudflare's `per_page` maximum,
+ * and the most a Preview holds (Cloudflare deletes the oldest past it, per
+ * its Previews docs), so a listing of this many is complete. More would mean
+ * the documented limit no longer holds, and the Preview is kept. Only `id` is
+ * read from the list, whose shape comes from the OpenAPI schema: it hasn't
+ * been checked against a live response.
  */
 const PREVIEW_DEPLOYMENT_COUNT_MAX = 100
 
 /**
- * The ids of the Workers deployments this run deletes. A Preview is deleted
- * with its deployments only when every one of them is here: the `branch`
- * input can point several branches at one Preview, and their deployments
- * aren't this run's to delete. Empty unless the delete action provides it,
- * so nothing else ever deletes a whole Preview.
+ * The ids of the Workers deployments this run deletes. Unless
+ * `DeleteWholePreviews` is set, a Preview is deleted with its deployments
+ * only when every one of them is here: the `branch` input can point several
+ * branches at one Preview, and their deployments aren't this run's to
+ * delete. Empty unless the delete action provides it, so nothing else ever
+ * deletes a whole Preview.
  */
 export const DeletingDeploymentIds = Context.Reference<ReadonlySet<string>>(
   'github-actions-cloudflare-pages/common/cloudflare/workers/delete/DeletingDeploymentIds',
   {defaultValue: () => new Set()}
+)
+
+/**
+ * Set by the delete action at `keep-latest: 0`, when every deployment of the
+ * branch goes: then a Preview it deploys to goes whole, with any deployment
+ * GitHub has no record of and any another branch made through the `branch`
+ * input.
+ */
+export const DeleteWholePreviews = Context.Reference<boolean>(
+  'github-actions-cloudflare-pages/common/cloudflare/workers/delete/DeleteWholePreviews',
+  {defaultValue: () => false}
 )
 
 type WorkersPreviewCloudflare = Extract<
@@ -57,7 +71,8 @@ type WorkersPreviewCloudflare = Extract<
 
 /**
  * Deletes the whole Preview, with every deployment in it, when this run
- * deletes all of them (`DeletingDeploymentIds`). Otherwise keeps it, with a
+ * deletes all of them (`DeletingDeploymentIds`), or at `keep-latest: 0`
+ * (`DeleteWholePreviews`). Otherwise keeps it, with a
  * warning: its latest deployment stays on Cloudflare, but the GitHub record
  * still goes. Only reached for a Preview's latest deployment, which
  * Cloudflare won't delete on its own.
@@ -67,6 +82,7 @@ const deleteWorkersDeploymentPreview = Effect.fn(
 )(function* ({id, accountId, workerName, previewId}: WorkersPreviewCloudflare) {
   const cloudflare = yield* CloudflareApi
   const deleting = yield* DeletingDeploymentIds
+  const deleteWhole = yield* DeleteWholePreviews
   assert.ok(id.length > 0)
   const listed = yield* cloudflare.result(client =>
     client.workersPreviewsDeploymentsList(accountId, workerName, previewId, {
@@ -77,7 +93,10 @@ const deleteWorkersDeploymentPreview = Effect.fn(
   const others = listed.filter(
     (deployment: WorkersPreviewDeployment) => !deleting.has(deployment.id)
   )
-  if (listed.length >= PREVIEW_DEPLOYMENT_COUNT_MAX || others.length > 0) {
+  if (
+    listed.length > PREVIEW_DEPLOYMENT_COUNT_MAX ||
+    (!deleteWhole && others.length > 0)
+  ) {
     warning(
       `Cloudflare Workers Preview ${previewId} kept: it has deployments this run doesn't delete, so its latest, ${id}, stays on Cloudflare`
     )
