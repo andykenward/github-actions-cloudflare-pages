@@ -18,24 +18,25 @@ GitHub Actions for Cloudflare: **deploy** runs `wrangler pages deploy` and **wor
 
 The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
-| Command                       | Purpose                                                                                                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build |
-| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                       |
-| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                              |
-| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                        |
-| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                 |
-| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                     |
-| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                               |
-| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                        |
-| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                      |
-| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                          |
-| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing           |
-| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                     |
+| Command                       | Purpose                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build       |
+| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                             |
+| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                                    |
+| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                              |
+| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                       |
+| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                           |
+| `pnpm run test:oracle`        | `@tanstack/oracles` property suites (`__tests__/**/*.oracle.ts`, `vitest.oracle.config.ts`); a failure prints its replay command |
+| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                                     |
+| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                              |
+| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                            |
+| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                                |
+| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing                 |
+| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                           |
 
 ## Before you finish
 
-- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, format (`prek.yml`), `gql` codegen drift and `dist/`, but not knip or the events and Cloudflare codegen.
+- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, oracles, format (`prek.yml`), `gql` codegen drift and `dist/`, but not knip or the events and Cloudflare codegen.
 - Added or changed `src/` code → check its uncovered lines with `pnpm run test:coverage --coverage.include=<file> --coverage.reporter=text` (see the testing rule).
 - User-visible change (input, output, behavior) → update `README.md` (deploy), `workers/README.md` (workers) or `delete/README.md` (delete).
 - Changed a flow, service, layer or module in `src/` → update the matching mermaid diagram and the module index in `docs/architecture.md` (see the docs rule).

@@ -19,7 +19,7 @@
   "exports": "./dist/deploy/index.js",
   "scripts": {
     "act:d": "act workflow_dispatch -j deploy-delete -e .github/act/workflow_dispatch.json --secret-file .env -s GITHUB_TOKEN=\"$(gh auth token)\"",
-    "all": "node bin/sync-versions.ts && pnpm run knip && pnpm run codegen && pnpm run codegen:events && pnpm run codegen:cloudflare && pnpm run tsc:check && pnpm run format && pnpm run lint && pnpm run test && pnpm run build",
+    "all": "node bin/sync-versions.ts && pnpm run knip && pnpm run codegen && pnpm run codegen:events && pnpm run codegen:cloudflare && pnpm run tsc:check && pnpm run format && pnpm run lint && pnpm run test && pnpm run test:oracle && pnpm run build",
     "build": "rm -rf ./dist/* && node ./esbuild.config.js",
     "changeset": "changeset",
     "check:archive": "node bin/check-archive.ts",
@@ -42,6 +42,7 @@
     "test": "vitest run",
     "test:ci": "vitest run --reporter=github-actions",
     "test:coverage": "vitest run --coverage",
+    "test:oracle": "vitest run --config vitest.oracle.config.ts",
     "test:watch": "vitest",
     "tsc:check": "tsc --noEmit --checkJs",
     "tsc:ls": "pnpm run tsc:check --listFilesOnly",
