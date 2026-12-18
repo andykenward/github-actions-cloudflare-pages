@@ -41,6 +41,12 @@ jobs:
         run: |
           pnpm run codegen
           git diff --exit-code __generated__/gql/
+      # The schema is pinned (CLOUDFLARE_API_SCHEMAS_SHA in bin/codegen/cloudflare.ts),
+      # so a regen is reproducible: fail if the committed client is stale.
+      - name: Regenerate the Cloudflare client
+        run: |
+          pnpm run codegen:cloudflare
+          git diff --exit-code __generated__/cloudflare/
       - name: Rebuild the dist/ directory
         run: pnpm run build
 
