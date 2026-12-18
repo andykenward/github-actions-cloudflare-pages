@@ -42,9 +42,11 @@ export const getCloudflareDeployment = Effect.fn('getCloudflareDeployment')(
 )
 
 /**
- * Find the latest deployment by commitHash — the fallback when wrangler
- * reports no deployment id. On a re-run for the same commit this can match the
- * previous deployment until Cloudflare lists the new one.
+ * Find the latest deployment of the commit on `branch` (the `--branch`
+ * value) — the fallback when wrangler reports no deployment id. The branch
+ * keeps a preview job from taking the production deployment of the same
+ * commit. On a re-run for the same commit this can match the previous
+ * deployment until Cloudflare lists the new one.
  *
  * Succeeds with `undefined` rather than failing when nothing matches:
  * immediately after wrangler returns, Cloudflare has usually not registered
@@ -53,7 +55,11 @@ export const getCloudflareDeployment = Effect.fn('getCloudflareDeployment')(
  */
 export const findCloudflareLatestDeployment = Effect.fn(
   'findCloudflareLatestDeployment'
-)(function* ({accountId, projectName}: CloudflareApiEndpoint) {
+)(function* ({
+  accountId,
+  projectName,
+  branch
+}: CloudflareApiEndpoint & {branch: string}) {
   const {sha: commitHash} = yield* GitHubContext
   const cloudflare = yield* CloudflareApi
 
@@ -62,7 +68,7 @@ export const findCloudflareLatestDeployment = Effect.fn(
   )
 
   return deployments.find(
-    deployment =>
-      deployment.deployment_trigger.metadata.commit_hash === commitHash
+    ({deployment_trigger: {metadata}}) =>
+      metadata.commit_hash === commitHash && metadata.branch === branch
   )
 })

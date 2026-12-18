@@ -29,7 +29,7 @@ paths:
   - A failed, canceled or skipped Cloudflare build fails the step, as does one still running after 10 minutes, or an upload still running after 30. The outputs and job summary are written first; no pull request comment or GitHub Deployment is created.
   - The delete action deletes at most 500 deployments per run (oldest first) and lists at most 100 pages of 100.
   - The README's Troubleshooting table quotes the actions' exact error messages. Changing a message in `src/` means updating that table, `workers/README.md`'s, `delete/README.md`'s, and the skill's.
-  - A deploy job's `timeout-minutes` must exceed the action's 10-minute polling ceiling plus upload time, or the runner kills the job before the action can report. Agents copy examples verbatim.
+  - A deploy job's `timeout-minutes` must exceed the steps before the action, the upload and the 10-minute polling ceiling, or the runner kills the job before the action can report. Agents copy examples verbatim.
   - The deployment payload embeds Cloudflare metadata so the delete action can find deployments (`src/common/github/deployment/types.ts`).
 - **`workflow_run` + fork PRs**: `github.event.workflow_run.pull_requests` is **empty for fork PRs** ([community #25220](https://github.com/orgs/community/discussions/25220)). Never derive `pr-number` or `branch` from `pull_requests[0]` in docs or examples — it silently resolves to empty for exactly the fork case those examples target. Save the number in the triggering `pull_request` workflow and hand it over as an artifact (`upload-artifact` → `download-artifact` with `run-id: ${{ github.event.workflow_run.id }}` + `github-token`). See "Custom branch name" in `README.md`.
 

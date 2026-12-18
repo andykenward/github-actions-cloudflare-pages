@@ -176,7 +176,7 @@ sequenceDiagram
     Action->>Wrangler: pages deploy (token in the child env only, 30 min limit)
     Wrangler->>Cloudflare: upload
     Wrangler-->>Action: stdout, deployment id in the output file
-    loop every 1s, up to 10 min and 1000 polls
+    loop every 1s or Retry-After, up to 10 min and 1000 requests, 30s each
       Action->>Cloudflare: get deployment
       Cloudflare-->>Action: latest stage
     end
@@ -232,15 +232,15 @@ A Worker with no name in the config or the `cloudflare-worker-name` input fails 
 
 ### Deployment polling
 
-`statusCloudflareDeployment` (`src/common/cloudflare/deployment/status.ts`) polls the deployment wrangler created — by the id from wrangler's output file, or, for a wrangler too old to write one, the newest deployment for the commit (`src/common/cloudflare/deployment/get.ts`).
+`statusCloudflareDeployment` (`src/common/cloudflare/deployment/status.ts`) polls the deployment wrangler created — by the id from wrangler's output file, or, for a wrangler too old to write one, the newest deployment for the commit and branch (`src/common/cloudflare/deployment/get.ts`).
 
 ```mermaid
 stateDiagram-v2
   [*] --> Polling
-  Polling --> Polling: stage pending, or a transient error. Wait 1s
+  Polling --> Polling: stage pending, or a transient error. Wait 1s, or Retry-After
   Polling --> Success: deploy stage is success
   Polling --> BuildEnded: any stage is failure, canceled or skipped
-  Polling --> TimedOut: 10 minutes or 1000 polls passed
+  Polling --> TimedOut: 10 minutes or 1000 requests passed
   Polling --> RequestFailed: any other CloudflareApiError
 
   Success --> [*]: outputs and summary, then the comment and GitHub Deployment
@@ -249,7 +249,7 @@ stateDiagram-v2
   RequestFailed --> [*]: CloudflareApiError
 ```
 
-A transient error is one the next poll may not repeat: no response at all, a 429, or a 5xx. Not yet finding the deployment counts as pending.
+A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. The timeout message names the last transient error.
 
 ### Pull request to comment on
 

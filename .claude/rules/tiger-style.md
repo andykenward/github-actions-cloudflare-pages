@@ -19,7 +19,7 @@ paths:
 ## Bounds
 
 - Every loop has a fixed upper bound: `for (let index = 0; index < X_COUNT_MAX; index++)` or `Effect.forEach` over an array whose length something else already bounded. No `while (true)`, no `while (next)` following a server's cursor without a cap.
-- Every schedule is bounded both ways: `Schedule.upTo({duration, times})` — a zero interval (tests) or a stalled clock defeats a duration alone. With `retry`/`repeat` the effect runs `times + 1` times: the first evaluation precedes the first schedule step.
+- Every schedule is bounded both ways: `Schedule.upTo({duration, times})` — a zero interval (tests) or a stalled clock defeats a duration alone. An outer `Effect.timeout` around the `retry` can be the duration (`statusCloudflareDeployment`). With `retry`/`repeat` the effect runs `times + 1` times: the first evaluation precedes the first schedule step.
 - Every child process and fetch runs under an `Effect.timeout` whose `TimeoutError` is mapped (`Effect.catchTag`) to the module's tagged error, as `statusCloudflareDeployment` does in `src/common/cloudflare/deployment/status.ts`.
 - Name a bound `X_COUNT_MAX` / `X_MINUTES` as a plain `const`, or a `Context.Reference` named `XMax` when tests need to shrink it (like `PollInterval` in `src/common/cloudflare/deployment/status.ts`). Comment how the number was chosen.
 - Exceeding a bound on **external** data (pages GitHub keeps sending, a Cloudflare error chain) fails with the module's `Schema.TaggedError`, message naming the bound. Exceeding an **internal** bound is a bug: `assert.fail`.

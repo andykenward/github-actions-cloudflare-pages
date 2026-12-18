@@ -67,7 +67,9 @@ export class ApiErrors extends Schema.TaggedError<
 >()('ApiErrors', {
   url: Schema.String,
   status: Schema.Number,
-  errors: Schema.Array(FetchError)
+  errors: Schema.Array(FetchError),
+  /** The response's `Retry-After` header, as sent; empty when it sent none. */
+  retryAfter: Schema.String
 }) {
   get code(): number | undefined {
     return this.errors[0]?.code
@@ -82,7 +84,9 @@ export class HttpError extends Schema.TaggedError<
 >()('HttpError', {
   url: Schema.String,
   status: Schema.Number,
-  statusText: Schema.String
+  statusText: Schema.String,
+  /** The response's `Retry-After` header, as sent; empty when it sent none. */
+  retryAfter: Schema.String
 }) {}
 
 /** A 2xx envelope without the `result` the caller needs. */

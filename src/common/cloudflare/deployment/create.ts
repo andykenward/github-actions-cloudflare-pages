@@ -183,6 +183,7 @@ export const createCloudflareDeployment = Effect.fn(
   const {deployment, status} = yield* statusCloudflareDeployment({
     accountId,
     projectName,
+    branch,
     deploymentId
   })
 
