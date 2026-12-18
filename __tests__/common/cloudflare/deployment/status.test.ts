@@ -275,7 +275,7 @@ describe('statusCloudflareDeployment', () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({
         _tag: 'DeploymentPollTimeoutError',
         message:
-          'Status Of Deployment: timed out after 10m waiting for the deploy stage to complete. Last error: Status Of Deployment: no reply from Cloudflare within 30s'
+          'Status Of Deployment: timed out after 10m waiting for the deploy stage to complete. Last error: no reply from Cloudflare within 30s'
       })
     }).pipe(
       Effect.provide(Layer.succeed(PollCountMax, 1)),

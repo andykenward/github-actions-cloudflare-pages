@@ -251,7 +251,7 @@ stateDiagram-v2
   RequestFailed --> [*]: CloudflareApiError
 ```
 
-A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. Any retried failure's `Retry-After` can lengthen the wait. The timeout message names the last transient error.
+A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. Any retried failure's `Retry-After` can lengthen the wait. The timeout message names the last transient error. A reply due at the 10-minute mark is too late; a request that reaches its own 30s at that mark has finished, and is named.
 
 ### Pull request to comment on
 

@@ -119,7 +119,7 @@ const requestTimedOut = (): CloudflareApiError =>
   CloudflareApiError.from(
     new RequestError({
       cause: new Error(
-        `${PREFIX} no reply from Cloudflare within ${Duration.format(REQUEST_TIMEOUT)}`
+        `no reply from Cloudflare within ${Duration.format(REQUEST_TIMEOUT)}`
       )
     })
   )
@@ -239,12 +239,60 @@ const retryAfterMillis = (
 ): number => {
   const header =
     Option.isSome(failure) && 'retryAfter' in failure.value.reason
-      ? failure.value.reason.retryAfter.trim()
+      ? failure.value.reason.retryAfter
       : ''
   return DELTA_SECONDS_PATTERN.test(header)
     ? Number(header) * MILLIS_PER_SECOND
     : Date.parse(header) - now
 }
+
+/**
+ * The wait before the next request: the interval, or longer when the last
+ * failure's `Retry-After` (a 429's, or a 5xx's) asks. It also records when
+ * that request will start.
+ */
+const statusCloudflareDeploymentWait =
+  (
+    lastFailure: Ref.Ref<Option.Option<CloudflareApiError>>,
+    requestStart: Ref.Ref<number>
+  ) =>
+  ({duration}: {duration: Duration.Input}) =>
+    Effect.all([Ref.get(lastFailure), Clock.currentTimeMillis]).pipe(
+      Effect.map(([failure, now]) => ({
+        now,
+        wait: Duration.max(
+          Duration.fromInputUnsafe(duration),
+          Duration.millis(retryAfterMillis(failure, now))
+        )
+      })),
+      Effect.tap(({now, wait}) =>
+        Ref.set(requestStart, now + Duration.toMillis(wait))
+      ),
+      Effect.map(({wait}) => wait)
+    )
+
+/**
+ * The failure a ceiling names. When the time runs out at the instant the
+ * request in progress reaches its own 30 s, that request has finished
+ * (decided by the maintainer): it is logged and named like any request that
+ * got no reply. Otherwise which of the two timers fires first would depend on
+ * which was started first.
+ */
+const statusCloudflareDeploymentLastFailure = Effect.fn(
+  'statusCloudflareDeploymentLastFailure'
+)(function* (
+  lastFailure: Ref.Ref<Option.Option<CloudflareApiError>>,
+  requestStart: Ref.Ref<number>
+) {
+  const start = yield* Ref.get(requestStart)
+  const now = yield* Clock.currentTimeMillis
+  if (now - start >= Duration.toMillis(REQUEST_TIMEOUT)) {
+    const error = requestTimedOut()
+    debug(`${PREFIX} ${error.message}`)
+    return Option.fromNullishOr(error)
+  }
+  return yield* Ref.get(lastFailure)
+})
 
 /**
  * Polls the deployment until it reaches a terminal stage — by id when wrangler
@@ -263,6 +311,10 @@ export const statusCloudflareDeployment = Effect.fn(
   // The last finished request's failure: its `Retry-After` sets the next
   // wait, and a ceiling ending the poll names it.
   const lastFailure = yield* Ref.make(Option.none<CloudflareApiError>())
+  // When the latest request started, or the next will: the first starts
+  // now, and `statusCloudflareDeploymentWait` sets the rest as each failure
+  // is scheduled.
+  const requestStart = yield* Ref.make(yield* Clock.currentTimeMillis)
   const retryable = isRetryable(target.deploymentId !== undefined)
 
   return yield* pollOnce(target).pipe(
@@ -282,17 +334,8 @@ export const statusCloudflareDeployment = Effect.fn(
       // `Effect.timeout` below: `upTo`'s duration would count from the first
       // failure, so it could never end the poll before that does.
       schedule: Schedule.spaced(pollInterval).pipe(
-        // A retried failure's `Retry-After` (a 429's, or a 5xx's) can only
-        // lengthen the wait.
-        Schedule.modifyDelay(({duration}) =>
-          Effect.all([Ref.get(lastFailure), Clock.currentTimeMillis]).pipe(
-            Effect.map(([failure, now]) =>
-              Duration.max(
-                Duration.fromInputUnsafe(duration),
-                Duration.millis(retryAfterMillis(failure, now))
-              )
-            )
-          )
+        Schedule.modifyDelay(
+          statusCloudflareDeploymentWait(lastFailure, requestStart)
         ),
         Schedule.upTo({times: pollCountMax - 1})
       )
@@ -306,7 +349,7 @@ export const statusCloudflareDeployment = Effect.fn(
     Effect.catchIf(
       error => Predicate.isTagged(error, 'TimeoutError') || retryable(error),
       () =>
-        Ref.get(lastFailure).pipe(
+        statusCloudflareDeploymentLastFailure(lastFailure, requestStart).pipe(
           Effect.flatMap(failure =>
             Effect.fail(
               new DeploymentPollTimeoutError({
