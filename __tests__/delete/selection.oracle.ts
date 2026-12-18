@@ -220,7 +220,7 @@ const previewExtras = fc.record({
   // Up to the 100 a Preview holds, with this branch's newest deployment.
   untracked: fc.oneof(
     {arbitrary: fc.integer({min: 0, max: 3}), weight: 6},
-    {arbitrary: fc.integer({min: 94, max: 95}), weight: 1}
+    {arbitrary: fc.integer({min: 94, max: 99}), weight: 1}
   ),
   elsewhere: fc.integer({min: 0, max: 2}),
   deletedBranch: fc.integer({min: 0, max: 2}),
@@ -781,6 +781,10 @@ const previewReach = (
     [
       "a Preview deleted with another branch's deployments",
       history.keepLatest === 0 && deleted.some(({elsewhere}) => elsewhere)
+    ],
+    [
+      'a Preview deleted whole, keep-latest above 0',
+      history.keepLatest > 0 && deleted.length > 0
     ],
     [
       'a Preview kept, keep-latest above 0',
@@ -1536,7 +1540,8 @@ const histories = {
     'a Preview deleted with deployments GitHub has no record of',
     'a Preview at its 100-deployment limit deleted whole',
     "a Preview deleted with another branch's deployments",
-    'a Preview kept, keep-latest above 0'
+    'a Preview kept, keep-latest above 0',
+    'a Preview deleted whole, keep-latest above 0'
   ],
   constructed: [
     {
@@ -1724,6 +1729,47 @@ const histories = {
       })
     },
     {
+      name: 'keep-latest keeps the newest preview in another Preview',
+      enters: ['a Preview deleted whole, keep-latest above 0'],
+      build: (base: History): History => ({
+        ...base,
+        recent: [
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'b'
+          },
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'a'
+          }
+        ],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 1,
+        product: 'both',
+        environmentInput: 'none',
+        refusals: [],
+        previews: {
+          a: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          },
+          b: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          }
+        }
+      })
+    },
+    {
       name: 'ten malformed payloads',
       enters: ['ten malformed payloads listed'],
       build: (base: History): History => ({
@@ -1805,30 +1851,8 @@ const histories = {
       build: (base: History): History => ({
         ...base,
         recent: [
-          {
-            kind: 'workers-preview',
-            environment: 'preview',
-            asJson: false,
-            preview: 'a'
-          },
-          {
-            kind: 'workers-preview',
-            environment: 'preview',
-            asJson: false,
-            preview: 'a'
-          },
-          {
-            kind: 'workers-preview',
-            environment: 'preview',
-            asJson: false,
-            preview: 'a'
-          },
-          {
-            kind: 'workers-preview',
-            environment: 'preview',
-            asJson: false,
-            preview: 'a'
-          },
+          // One of this branch's, so the Cloudflare listing its latest deletion
+          // triggers is exactly the 100 the Preview holds.
           {
             kind: 'workers-preview',
             environment: 'preview',
@@ -1844,7 +1868,7 @@ const histories = {
         refusals: [],
         previews: {
           a: {
-            untracked: 95,
+            untracked: 99,
             elsewhere: 0,
             deletedBranch: 0,
             elsewhereNewer: false
