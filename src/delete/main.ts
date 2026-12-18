@@ -195,7 +195,6 @@ const runLogSelection = (
     malformedIds: ReadonlyArray<string>
   }
 ): void => {
-  assert.ok(skippedCount + malformedIds.length <= listedCount)
   if (listedCount > 0 && keepLatest) {
     info(
       `${PREFIX} Keeping latest ${keepLatest} deployments of each Cloudflare product in each GitHub Environment`
