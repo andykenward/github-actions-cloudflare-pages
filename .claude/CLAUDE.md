@@ -36,7 +36,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
 ## Before you finish
 
-- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, oracles, format (`prek.yml`), `gql` codegen drift and `dist/`, but not knip or the events and Cloudflare codegen.
+- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, oracles, format (`prek.yml`), `gql` and Cloudflare codegen drift and `dist/`, but not knip or the events codegen.
 - Added or changed `src/` code → check its uncovered lines with `pnpm run test:coverage --coverage.include=<file> --coverage.reporter=text` (see the testing rule).
 - User-visible change (input, output, behavior) → update `README.md` (deploy), `workers/README.md` (workers) or `delete/README.md` (delete).
 - Changed a flow, service, layer or module in `src/` → update the matching mermaid diagram and the module index in `docs/architecture.md` (see the docs rule).
