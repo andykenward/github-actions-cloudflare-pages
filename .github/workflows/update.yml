@@ -118,3 +118,48 @@ jobs:
           title: 'chore: update GitHub GraphQL schema (${{ steps.download.outputs.date }})'
           body: |
             This is an automated PR to update the GitHub GraphQL schema.
+  cloudflare-schema:
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-pnpm
+      # cloudflare/api-schemas has no tags or releases, so the pin is a commit:
+      # move it to the newest one that changed openapi.json. A schema the
+      # generator can't read fails here, before any pull request.
+      - name: Pin the newest Cloudflare OpenAPI schema
+        id: pin
+        run: |
+          sha=$(gh api 'repos/cloudflare/api-schemas/commits?path=openapi.json&per_page=1' --jq '.[0].sha')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "unexpected sha: $sha"; exit 1; }
+          sed -i -E "s/^(const CLOUDFLARE_API_SCHEMAS_SHA = ')[0-9a-f]{40}'/\1$sha'/" bin/codegen/cloudflare.ts
+          grep -q "^const CLOUDFLARE_API_SCHEMAS_SHA = '$sha'" bin/codegen/cloudflare.ts
+          pnpm run codegen:cloudflare
+          pnpm run build
+          echo "short=${sha:0:10}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/create-github-app-token@v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Create Pull Request
+        id: cpr
+        uses: peter-evans/create-pull-request@v8.1.3
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          commit-message: 'chore: update Cloudflare OpenAPI schema'
+          sign-commits: true
+          branch: 'chore/update-cloudflare-schema'
+          delete-branch: true
+          title: 'chore: update Cloudflare OpenAPI schema (${{ steps.pin.outputs.short }})'
+          body: |
+            This is an automated PR moving the pinned Cloudflare OpenAPI schema (`CLOUDFLARE_API_SCHEMAS_SHA`) to cloudflare/api-schemas@${{ steps.pin.outputs.short }}, with the regenerated client and `dist/`.
