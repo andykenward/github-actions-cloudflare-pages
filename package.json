@@ -43,7 +43,7 @@
     "test:ci": "vitest run --reporter=github-actions",
     "test:coverage": "vitest run --coverage",
     "test:oracle": "vitest run --config vitest.oracle.config.ts",
-    "test:oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --source src/delete/main.ts,src/common/github/deployment/payload.ts,src/common/cloudflare/workers/delete.ts",
+    "test:oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --source src/delete/main.ts,src/common/github/deployment/payload.ts,src/common/github/deployment/types.ts,src/common/cloudflare/workers/delete.ts",
     "test:watch": "vitest",
     "tsc:check": "tsc --noEmit --checkJs",
     "tsc:ls": "pnpm run tsc:check --listFilesOnly",

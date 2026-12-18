@@ -14,7 +14,11 @@ import {
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
 import {DEPLOYMENT, WORKERS_PREVIEW} from '@/fixtures/github-deployment.js'
-import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {
+  INPUT_KEY_CLOUDFLARE_PRODUCT,
+  INPUT_KEY_GITHUB_ENVIRONMENT,
+  INPUT_KEY_KEEP_LATEST
+} from '@/input-keys'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -294,12 +298,14 @@ describe('delete', () => {
     )
 
     it.effect.each([
-      {keepLatest: '0', expected: [true, true]},
-      {keepLatest: '1', expected: [false]}
+      {keepLatest: '0', environment: '', expected: [true, true]},
+      {keepLatest: '0', environment: 'preview', expected: [false, false]},
+      {keepLatest: '1', environment: '', expected: [false]}
     ])(
-      'tells every deletion whether Previews go whole, at keep-latest $keepLatest',
-      ({keepLatest, expected}) => {
+      'tells every deletion whether Previews go whole, at keep-latest $keepLatest and github-environment "$environment"',
+      ({keepLatest, environment, expected}) => {
         stubInputEnv(INPUT_KEY_KEEP_LATEST, keepLatest)
+        stubInputEnv(INPUT_KEY_GITHUB_ENVIRONMENT, environment)
         return Effect.gen(function* () {
           expect.assertions(1)
 

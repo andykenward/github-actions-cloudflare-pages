@@ -328,7 +328,7 @@ Payload versions are in `src/common/github/deployment/types.ts`: Pages V2 embeds
 
 ### Workers delete
 
-`deleteWorkersDeployment` (`src/common/cloudflare/workers/delete.ts`). `run` provides `DeletingDeploymentIds`, the Workers deployment ids it selected, so a Preview shared with another branch (through the `branch` input) is never deleted from under it. At `keep-latest: 0` it also sets `DeleteWholePreviews`, so a Preview goes whole whatever else it holds.
+`deleteWorkersDeployment` (`src/common/cloudflare/workers/delete.ts`). `run` provides `DeletingDeploymentIds`, the Workers deployment ids it selected, so a Preview shared with another branch (through the `branch` input) is never deleted from under it. At `keep-latest: 0` without `github-environment` it also sets `DeleteWholePreviews`, so a Preview goes whole whatever else it holds.
 
 ```mermaid
 flowchart TD
@@ -338,8 +338,8 @@ flowchart TD
   del -- deleted --> ok(["Deleted"])
   del -- "10339: the Preview's latest" --> list["List the Preview's deployments<br/>one page of 100"]
   list -- "all in DeletingDeploymentIds" --> whole["DELETE the whole Preview, force"]
-  list -- "others, keep-latest 0" --> whole
-  list -- "others, keep-latest above 0,<br/>or over 100 listed" --> keptPreview(["Preview kept, warn"])
+  list -- "others, keep-latest 0,<br/>no github-environment" --> whole
+  list -- "others, otherwise" --> keptPreview(["Preview kept, warn"])
   whole -- deleted --> ok
   del -- "10071, 10025 or 10007 not found" --> gone(["Already gone, warn"])
   list -- "10025 or 10007 not found" --> gone

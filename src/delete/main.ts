@@ -229,10 +229,6 @@ export const DeleteLayer = Layer.mergeAll(
 )
 
 /**
- * List, select, delete, summarise, then fail if any deletion did. See the note
- * on `run` in `src/deploy/main.ts` on why this is an Effect value.
- */
-/**
  * `batchDelete` reports per-deployment failures as rows rather than failing,
  * so the rest still get deleted. `run` fails the step with this once the
  * summary is written, so it still lists every row.
@@ -250,6 +246,10 @@ const runFailure = (
     : Effect.void
 }
 
+/**
+ * List, select, delete, summarise, then fail if any deletion did. See the note
+ * on `run` in `src/deploy/main.ts` on why this is an Effect value.
+ */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
@@ -282,7 +282,12 @@ export const run = Effect.gen(function* () {
     deployment => batchDelete(deployment),
     {concurrency: DELETE_CONCURRENCY}
   ).pipe(
-    Effect.provideService(DeleteWholePreviews, keepLatest === 0),
+    // Only a run that deletes every deployment of the branch, in every
+    // environment, may take a Preview with what else is in it.
+    Effect.provideService(
+      DeleteWholePreviews,
+      keepLatest === 0 && gitHubEnvironment === undefined
+    ),
     Effect.provideService(
       DeletingDeploymentIds,
       new Set(

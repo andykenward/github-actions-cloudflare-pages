@@ -191,7 +191,8 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
         previewName === undefined ? 'deploy' : 'preview'
       )
     }
-    const workerName = entry.worker_name ?? workerNameInput
+    // An empty name is no name: it would go into Cloudflare API paths.
+    const workerName = entry.worker_name || workerNameInput
     if (workerName === undefined) {
       return yield* new WorkersDeploymentError({
         message: `${PREFIX} wrangler didn't report the Worker's name. Set cloudflare-worker-name.`

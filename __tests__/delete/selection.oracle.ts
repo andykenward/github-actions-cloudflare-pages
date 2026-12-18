@@ -32,7 +32,8 @@
  *
  * The laws, each checked on every run of a history: the first, and the re-runs
  * that follow until one deletes nothing. The kept window: for every listing,
- * the action never deletes a deployment in its group's window, one of a product
+ * the action never deletes, on GitHub or on Cloudflare (a Workers Preview
+ * deleted whole takes what is in it), a deployment in its group's window, one of a product
  * `cloudflare-product` leaves out, or one whose payload it didn't write
  * ("Number of the newest deployments of each Cloudflare product (Pages,
  * Workers) to keep", delete/README.md, Inputs). The rest go: every other
@@ -45,36 +46,44 @@
  * a run then deletes nothing. It says what it skipped: another tool's
  * deployments are counted in one log line, each once however often it is
  * listed; a payload of the action's shape that doesn't decode is named in a
- * warning instead. It says what it keeps: with anything listed and
- * `keep-latest` above 0, one line states the window. And a refused deletion
- * fails the step, after the other deletions and a job summary row for each, ❌
- * with its error for the refused one (decision by Andy Kenward, GitHub
- * andykenward, 2026-12-18, as are the per-environment window, the skip, the
- * single deletion, both log lines and the malformed-payload warning; the
- * failure is also the README's flowchart). The edges: exactly 500 due is no
+ * warning instead, the first 10 by name. It says what it keeps: with anything
+ * listed and `keep-latest` above 0, one line states the window. A Workers
+ * Preview goes whole only when this run deletes all of it, or at
+ * `keep-latest` 0 with no `github-environment`, and each one that goes is
+ * named in the log. A refused deletion fails the step, after the other
+ * deletions and a job summary row for each, ❌ with its error for the refused
+ * one; a PR comment that can't be deleted leaves its row ✅, with the reason.
+ * Deletions run 5 at a time. (Decision by Andy Kenward, GitHub andykenward,
+ * 2026-12-18, as are the per-environment window, the skip, the single
+ * deletion, the log lines, the malformed-payload warning and its cap; the
+ * failure is also the README's flowchart.) The edges: exactly 500 due is no
  * warning; 501 is. The rest law's exact deletions imply the window law; the
  * window law stays apart so a failure names the deployment that had to stay.
  *
  * How the oracle knows. A history is what GitHub holds for the branch (a few
  * recent deployments, an older run of a repeating pattern up to 620 long,
  * deploys that land before page 2 is read), the three inputs, and up to two
- * deletions the stand-in refuses in the first run, on Cloudflare or GitHub.
- * Payloads come in every form the action reads: Pages V2 and legacy V1, Workers
- * production and preview, each as an object or as its JSON string. Payloads it
- * didn't write come in several forms too: empty (GitHub Pages), another tool's
- * keys, `null`, plain text, an empty string, and near misses of the action's
- * own shapes. The model groups each deployment by the product and environment
- * the history gave it, never by its payload, and simulates each run on what
- * GitHub still holds: the first run sees each deployment once, in the order
+ * deletions the stand-in refuses in the first run, on Cloudflare, on GitHub,
+ * or only the PR comment. Payloads come in every form the action reads: Pages
+ * V2 and legacy V1, Workers production and preview, each as an object or as
+ * its JSON string, with or without a PR comment. Payloads it didn't write
+ * come in several forms too: empty (GitHub Pages), another tool's keys,
+ * `null`, plain text, an empty string, and near misses of the action's own
+ * shapes, an empty id or name among them. The model groups each deployment
+ * by the product and environment the history gave it, never by its payload,
+ * and simulates each run on what GitHub still holds: the first run sees each deployment once, in the order
  * GitHub held them before the listing began, because a deploy that lands
  * mid-listing only repeats deployments on later pages, never hides one; a
  * re-run sees what is left, landed deploys included. The driver runs the real
  * `run` and `DeleteLayer` against a stand-in GitHub and Cloudflare that
  * remember deletions: deleting something twice gets the not-found answer each
- * API gives. It records, per run, every deactivate-and-delete mutation, every
- * Cloudflare deletion, the step's result or failure message, the summary's
- * rows, the warnings and both log lines, reading the log through a stand-in
- * `@actions/core` `info` and `warning`.
+ * API gives. They accept only requests with the token, the `INACTIVE` status
+ * for the deployment, its comment when the payload records one, and `force`
+ * on a Pages deletion. The driver records, per run, every deactivate-and-delete
+ * mutation, every Cloudflare deletion request and every Cloudflare deployment
+ * gone, a whole Preview's included, the deletions in flight, the step's result
+ * or failure message, the summary's rows, the warnings and the log lines,
+ * reading the log through a stand-in `@actions/core` `info` and `warning`.
  *
  * Limits. "Newest" is GitHub's listing order: the code doesn't sort, and the
  * oracle serves newest-first listings only. Each law's `limits` says what
@@ -144,6 +153,8 @@ type Entry = {
   environment: Environment
   asJson: boolean
   preview?: PreviewName
+  /** The payload records a PR comment, which the deletion deletes too. */
+  comment?: boolean
 }
 
 /**
@@ -160,8 +171,11 @@ type PreviewExtras = {
   elsewhereNewer: boolean
 }
 
-/** Where a deletion is refused. */
-type Refusal = 'cloudflare' | 'github'
+/**
+ * Where a deletion is refused: on Cloudflare, on GitHub's status update, or
+ * only the PR comment's deletion, after the status and the deletion went.
+ */
+type Refusal = 'cloudflare' | 'github' | 'comment'
 
 type History = {
   /** The newest deployments on the branch, newest first. */
@@ -218,7 +232,8 @@ const entry = fc.record(
       'staging'
     ),
     asJson: fc.boolean(),
-    preview: fc.constantFrom<PreviewName>('a', 'b')
+    preview: fc.constantFrom<PreviewName>('a', 'b'),
+    comment: fc.boolean()
   },
   {requiredKeys: ['kind', 'environment', 'asJson']}
 )
@@ -263,7 +278,7 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
   refusals: fc.array(
     fc.record({
       position: fc.nat({max: 699}),
-      at: fc.constantFrom<Refusal>('cloudflare', 'github')
+      at: fc.constantFrom<Refusal>('cloudflare', 'github', 'comment')
     }),
     {maxLength: 2}
   ),
@@ -310,6 +325,8 @@ const listedIn = (
 type ExpectedRun = {
   /** Ids it must not delete: its listing less what is due. */
   protected: Array<string>
+  /** The Cloudflare deployments of those, which must stay on Cloudflare too. */
+  protectedCloudflare: Array<string>
   /** Each GitHub deployment it deletes, once, sorted. */
   githubDeleted: Array<string>
   /** Each Cloudflare deployment it deletes, once, sorted. */
@@ -328,6 +345,8 @@ type ExpectedRun = {
   rows: Array<Array<string>>
   /** The Workers Previews it deletes whole, sorted. */
   previewsDeleted: Array<string>
+  /** Rows deleted whose PR comment's deletion was refused, sorted. */
+  commentFailed: Array<string>
   /** The warning for each Preview it keeps, sorted. */
   previewKept: Array<string>
 }
@@ -439,24 +458,36 @@ const isForeign = (deployment: Deployment) =>
 
 /**
  * Where a deletion is refused, if it is: a Cloudflare refusal needs a
- * Cloudflare request, which a Workers production version never gets.
+ * Cloudflare request, which a Workers production version never gets, and a
+ * comment refusal needs a comment.
  */
 const refusedAt = (
   refused: ReadonlyMap<string, Refusal>,
   deployment: Deployment
 ): Refusal | undefined => {
   const at = refused.get(deployment.id)
-  return at === 'cloudflare' && cloudflareId(deployment) === undefined
-    ? undefined
-    : at
+  const reached =
+    at === 'cloudflare'
+      ? cloudflareId(deployment) !== undefined
+      : at !== 'comment' || deployment.comment === true
+  return reached ? at : undefined
 }
+
+/**
+ * Whether a refusal fails the row: the status update, or Cloudflare. A refused
+ * comment deletion comes after the deployment is gone, so the row succeeds.
+ */
+const fails = (at: Refusal | undefined) =>
+  at === 'cloudflare' || at === 'github'
 
 const expectRun = (
   history: History,
   {listing, due, refused, previews}: SimulatedRun
 ): ExpectedRun => {
   const deleted = due.slice(-DELETE_COUNT_MAX)
-  const failed = deleted.filter(deployment => refusedAt(refused, deployment))
+  const failed = deleted.filter(deployment =>
+    fails(refusedAt(refused, deployment))
+  )
   // Refused on Cloudflare, a deletion never reaches GitHub.
   const toGitHub = deleted.filter(
     deployment => refusedAt(refused, deployment) !== 'cloudflare'
@@ -469,6 +500,11 @@ const expectRun = (
   return {
     protected: sorted(
       listing.filter(({id}) => !dueIds.has(id)).map(({id}) => id)
+    ),
+    protectedCloudflare: sorted(
+      listing.flatMap(deployment =>
+        dueIds.has(deployment.id) ? [] : (cloudflareId(deployment) ?? [])
+      )
     ),
     githubDeleted: sorted(toGitHub.map(({id}) => id)),
     cloudflareDeleted: sorted(
@@ -511,12 +547,17 @@ const expectRun = (
     rows: deleted
       .map(deployment => [
         deployment.id,
-        refusedAt(refused, deployment) === undefined ? '✅' : '❌',
+        fails(refusedAt(refused, deployment)) ? '❌' : '✅',
         deployment.environment,
         urlOf(deployment)
       ])
       .toSorted((left, right) => left[0]!.localeCompare(right[0]!)),
     previewsDeleted: sorted(previews.previewsDeleted),
+    commentFailed: sorted(
+      deleted
+        .filter(deployment => refusedAt(refused, deployment) === 'comment')
+        .map(({id}) => id)
+    ),
     previewKept: sorted(previews.previewKept)
   }
 }
@@ -590,6 +631,8 @@ type PreviewRun = {
     holdingCount: number
     untracked: boolean
     elsewhere: boolean
+    /** Something of this branch's that the run doesn't delete is in it. */
+    ours: boolean
   }>
 }
 
@@ -597,8 +640,8 @@ type PreviewRun = {
  * One run's effect on the Previews. Deleting a Preview's latest deployment is
  * refused (`10339`); the action then deletes the whole Preview when every
  * other deployment in it is one this run deletes, or always with keep-latest
- * 0. Otherwise it keeps the Preview,
- * with a warning naming its latest.
+ * 0 and no github-environment. Otherwise it keeps the Preview, with a warning
+ * naming its latest.
  */
 const previewRun = (
   history: History,
@@ -630,19 +673,25 @@ const previewRun = (
       continue
     }
     const others = preview.holdings.filter(id => !deleting.has(id))
-    const elsewhere = new Set(
-      extraIds(name, 'E', history.previews[name].elsewhere)
-    )
-    const blocking = history.keepLatest === 0 ? [] : others
+    const extras = history.previews[name]
+    const elsewhere = new Set(extraIds(name, 'E', extras.elsewhere))
+    const untracked = new Set([
+      ...extraIds(name, 'D', extras.deletedBranch),
+      ...extraIds(name, 'U', extras.untracked)
+    ])
+    // Only a run told to delete every deployment of the branch, in every
+    // environment, may take what else is in the Preview.
+    const blocking =
+      history.keepLatest === 0 && history.environmentInput === 'none'
+        ? []
+        : others
     const event = {
       holdingCount: preview.holdings.length,
-      untracked: others.some(id => !elsewhere.has(id)),
-      elsewhere: others.some(id => elsewhere.has(id))
+      untracked: others.some(id => untracked.has(id)),
+      elsewhere: others.some(id => elsewhere.has(id)),
+      ours: others.some(id => !untracked.has(id) && !elsewhere.has(id))
     }
-    if (
-      preview.holdings.length > PREVIEW_DEPLOYMENT_COUNT_MAX ||
-      blocking.length > 0
-    ) {
+    if (blocking.length > 0) {
       run.previewKept.push(
         `Cloudflare Workers Preview ${previewIdOf(name)} kept: it has deployments this run doesn't delete, so its latest, ${latest}, stays on Cloudflare`
       )
@@ -705,7 +754,7 @@ const simulate = (history: History) => {
       ...deleted,
       ...due
         .slice(-DELETE_COUNT_MAX)
-        .filter(deployment => refusedAt(refused, deployment) === undefined)
+        .filter(deployment => !fails(refusedAt(refused, deployment)))
         .map(({id}) => id)
     ])
     if (index > 0 && due.length === 0) {
@@ -802,6 +851,23 @@ const previewReach = (
     [
       'a Preview kept, keep-latest above 0',
       history.keepLatest > 0 && kept.length > 0
+    ],
+    [
+      'a Preview at its 100-deployment limit deleted whole, keep-latest above 0',
+      history.keepLatest > 0 &&
+        deleted.some(
+          ({holdingCount}) => holdingCount === PREVIEW_DEPLOYMENT_COUNT_MAX
+        )
+    ],
+    [
+      "a Preview kept for this branch's deployment",
+      kept.some(({ours}) => ours)
+    ],
+    [
+      'a Preview kept at keep-latest 0, github-environment set',
+      history.keepLatest === 0 &&
+        history.environmentInput !== 'none' &&
+        kept.length > 0
     ]
   ]
 }
@@ -868,6 +934,25 @@ const reachOf = (
       'another tool listed twice',
       served.some(
         deployment => isForeign(deployment) && twice.has(deployment.id)
+      )
+    ],
+    [
+      'a malformed payload listed twice',
+      served.some(
+        deployment => isMalformed(deployment) && twice.has(deployment.id)
+      )
+    ],
+    [
+      'an empty id in a Workers production payload',
+      first.listing.some(
+        ({kind, environment}) =>
+          kind === 'empty-workers' && environment.toLowerCase() === 'production'
+      )
+    ],
+    [
+      'a PR comment deletion refused',
+      firstDeletes.some(
+        deployment => refusedAt(first.refused, deployment) === 'comment'
       )
     ],
     ['over the cap', first.due.length > DELETE_COUNT_MAX + 1],
@@ -1033,24 +1118,41 @@ const PAYLOADS: Record<Kind, (deployment: Deployment, url: string) => unknown> =
       }
     }),
     'empty-v1': (_deployment, url) => ({url, cloudflareId: ''}),
+    // A production shape in a production environment, else a preview one.
     'empty-workers': (deployment, url) => ({
       url,
-      cloudflare: {
-        ...workersCloudflare(deployment),
-        environment: 'preview',
-        previewId: previewIdOf(previewOf(deployment)),
-        [emptyField(deployment, [
-          'id',
-          'accountId',
-          'workerName',
-          'previewId'
-        ])]: ''
-      }
+      cloudflare:
+        deployment.environment.toLowerCase() === 'production'
+          ? {
+              ...workersCloudflare(deployment),
+              environment: 'production',
+              [emptyField(deployment, ['id', 'accountId', 'workerName'])]: ''
+            }
+          : {
+              ...workersCloudflare(deployment),
+              environment: 'preview',
+              previewId: previewIdOf(previewOf(deployment)),
+              [emptyField(deployment, [
+                'id',
+                'accountId',
+                'workerName',
+                'previewId'
+              ])]: ''
+            }
     })
   }
 
-const payloadObject = (deployment: Deployment): unknown =>
-  PAYLOADS[deployment.kind](deployment, urlOf(deployment))
+/** The PR comment a deployment of the action's records, if any. */
+const commentIdOf = (deployment: Deployment): string | undefined =>
+  deployment.comment === true && PRODUCTS[deployment.kind] !== undefined
+    ? `C${deployment.id}`
+    : undefined
+
+const payloadObject = (deployment: Deployment): unknown => {
+  const body = PAYLOADS[deployment.kind](deployment, urlOf(deployment))
+  const commentId = commentIdOf(deployment)
+  return commentId === undefined ? body : {...(body as object), commentId}
+}
 
 const json = (body: unknown, status = 200, headers = {}) =>
   Response.json(body, {status, headers})
@@ -1132,6 +1234,8 @@ const standIn = (
     github: Array<string>
     cloudflare: Array<string>
     previewsDeleted: Array<string>
+    /** Each Cloudflare deployment gone in this run, a whole Preview's included. */
+    destroyed: Array<string>
   }
 ) => {
   // Deleted deployments drop out of what GitHub lists.
@@ -1168,18 +1272,28 @@ const standIn = (
       typeof init?.body === 'string' ? init.body : '{}'
     ) as {
       query?: string
-      variables?: {deployment?: {id?: string}}
+      variables?: {
+        deployment?: {id?: string}
+        status?: {deploymentId?: string; state?: string}
+        comment?: {id?: string}
+      }
     }
     const id = body.variables?.deployment?.id
+    const deployment = world.states.after.find(held => held.id === id)
+    const commentId = deployment && commentIdOf(deployment)
     if (
-      id === undefined ||
+      deployment === undefined ||
       !body.query?.includes('createDeploymentStatus') ||
-      !body.query.includes('deleteDeployment')
+      !body.query.includes('deleteDeployment') ||
+      body.variables?.status?.deploymentId !== deployment.id ||
+      body.variables.status.state !== 'INACTIVE' ||
+      body.query.includes('deleteIssueComment') !== (commentId !== undefined) ||
+      body.variables.comment?.id !== commentId
     ) {
       throw new Error('unexpected GraphQL request')
     }
-    record.github.push(id)
-    if (world.refused.get(id) === 'github') {
+    record.github.push(deployment.id)
+    if (world.refused.get(deployment.id) === 'github') {
       return json({
         data: {},
         errors: [
@@ -1191,7 +1305,7 @@ const standIn = (
         ]
       })
     }
-    if (world.githubDeleted.has(id)) {
+    if (world.githubDeleted.has(deployment.id)) {
       return json({
         // GitHub also sends each failed field as null; the action reads only `errors`.
         data: {},
@@ -1199,17 +1313,33 @@ const standIn = (
           {
             type: 'NOT_FOUND',
             path: ['createDeploymentStatus'],
-            message: `Could not resolve to a node with the global id of '${id}'.`
+            message: `Could not resolve to a node with the global id of '${deployment.id}'.`
           }
         ]
       })
     }
-    world.githubDeleted.add(id)
+    world.githubDeleted.add(deployment.id)
+    if (world.refused.get(deployment.id) === 'comment' && commentId) {
+      return json({
+        data: {
+          createDeploymentStatus: {clientMutationId: WIRE_NULL},
+          deleteDeployment: {clientMutationId: WIRE_NULL},
+          deleteIssueComment: WIRE_NULL
+        },
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            path: ['deleteIssueComment'],
+            message: `Could not resolve to a node with the global id of '${commentId}'.`
+          }
+        ]
+      })
+    }
     return json({
       data: {
-        createDeploymentStatus: {deploymentStatus: {id: 'status'}},
-        deleteDeployment: {},
-        deleteIssueComment: {}
+        createDeploymentStatus: {clientMutationId: WIRE_NULL},
+        deleteDeployment: {clientMutationId: WIRE_NULL},
+        ...(commentId && {deleteIssueComment: {clientMutationId: WIRE_NULL}})
       }
     })
   }
@@ -1225,7 +1355,9 @@ const standIn = (
       return cloudflareError(404, 8_000_009, 'not found')
     }
     world.cloudflareDeleted.add(id)
-    return json({success: true, errors: [], messages: []})
+    record.destroyed.push(id)
+    // As the live API answers a DELETE: 200, with a null result.
+    return json({result: WIRE_NULL, success: true, errors: [], messages: []})
   }
   const previewDeployment = (preview: PreviewHolding, id: string) => {
     record.cloudflare.push(id)
@@ -1246,11 +1378,16 @@ const standIn = (
       )
     }
     preview.holdings = preview.holdings.filter(held => held !== id)
-    return json({success: true, errors: [], messages: []})
+    record.destroyed.push(id)
+    return json({result: WIRE_NULL, success: true, errors: [], messages: []})
   }
   const cloudflare = (url: URL, method: string) => {
     const pagesId = PAGES_PATH.exec(url.pathname)?.[1]
-    if (pagesId !== undefined && method === 'DELETE') {
+    if (
+      pagesId !== undefined &&
+      method === 'DELETE' &&
+      url.searchParams.get('force') === 'true'
+    ) {
       return pages(pagesId)
     }
     const [, name, deployments, id] = PREVIEW_PATH.exec(url.pathname) ?? []
@@ -1283,6 +1420,7 @@ const standIn = (
       !preview.deleted
     ) {
       record.previewsDeleted.push(previewIdOf(name as PreviewName))
+      record.destroyed.push(...preview.holdings)
       preview.holdings = []
       preview.deleted = true
       return json({result: WIRE_NULL, success: true, errors: [], messages: []})
@@ -1293,13 +1431,22 @@ const standIn = (
     const url = new URL(input instanceof Request ? input.url : String(input))
     const method =
       init?.method ?? (input instanceof Request ? input.method : 'GET')
-    if (url.pathname === '/repos/owner/repo/deployments') {
+    const authorization = new Headers(
+      input instanceof Request ? input.headers : init?.headers
+    )
+      .get('authorization')
+      ?.toLowerCase()
+    const github = authorization === 'bearer github-token'
+    if (url.pathname === '/repos/owner/repo/deployments' && github) {
       return listing(url)
     }
-    if (url.href === 'https://api.github.com/graphql') {
+    if (url.href === 'https://api.github.com/graphql' && github) {
       return graphql(init)
     }
-    if (url.hostname === 'api.cloudflare.com') {
+    if (
+      url.hostname === 'api.cloudflare.com' &&
+      authorization === 'bearer cloudflare-token'
+    ) {
       return cloudflare(url, method)
     }
     throw new Error(`unexpected ${method} ${url.href}`)
@@ -1316,8 +1463,8 @@ const failureMessage = (cause: Cause.Cause<unknown>) => {
 }
 
 /**
- * The job summary's rows, as `[id, ✅ or ❌, environment, url]`, sorted, and
- * whether each failed row says why.
+ * The job summary's rows, as `[id, ✅ or ❌, environment, url]`, sorted,
+ * whether each failed row says why, and which succeeded rows give a reason.
  */
 const summaryRows = (html: string) => {
   const rows = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
@@ -1340,7 +1487,14 @@ const summaryRows = (html: string) => {
       .toSorted((left, right) => left[0]!.localeCompare(right[0]!)),
     failedUnexplained: rows.filter(
       cells => cells[1] === '❌' && cells[SUMMARY_COLUMN_COUNT - 1] === ''
-    ).length
+    ).length,
+    /** The ✅ rows whose Error cell gives a reason, sorted. */
+    warned: rows
+      .filter(
+        cells => cells[1] === '✅' && cells[SUMMARY_COLUMN_COUNT - 1] !== ''
+      )
+      .map(([id]) => id!)
+      .toSorted()
   }
 }
 
@@ -1366,7 +1520,8 @@ const runOnce = async (
   const record = {
     github: [] as Array<string>,
     cloudflare: [] as Array<string>,
-    previewsDeleted: [] as Array<string>
+    previewsDeleted: [] as Array<string>,
+    destroyed: [] as Array<string>
   }
   const respond = standIn(world, record)
   // Deletion requests in flight: each answer waits a macrotask, so the
@@ -1506,8 +1661,22 @@ const driver = async (
     )
   )
   observe(
+    'cloudflare destroyed',
+    runs.map(run => sorted(run.destroyed))
+  )
+  observe(
     'previews deleted',
     runs.map(run => sorted(run.previewsDeleted))
+  )
+  observe(
+    'preview deleted log',
+    runs.map(run =>
+      sorted(
+        run.info.filter(line =>
+          line.startsWith('Cloudflare Workers Preview deleted')
+        )
+      )
+    )
   )
   observe(
     'preview kept',
@@ -1593,6 +1762,9 @@ const LAW_PREVIEW =
   'a Workers Preview goes whole only when nothing in it must stay'
 const LAW_FAILED =
   'a refused deletion fails the step, after the summary lists every row'
+const LAW_PARTIAL =
+  "a PR comment that can't be deleted leaves the row a success, with the reason"
+const LAW_PREVIEW_LOG = 'it says which Workers Previews it deleted whole'
 
 const pagesProduction = {
   kind: 'pages',
@@ -1632,7 +1804,13 @@ const histories = {
     'a Preview at its 100-deployment limit deleted whole',
     "a Preview deleted with another branch's deployments",
     'a Preview kept, keep-latest above 0',
-    'a Preview deleted whole, keep-latest above 0'
+    'a Preview deleted whole, keep-latest above 0',
+    'a Preview at its 100-deployment limit deleted whole, keep-latest above 0',
+    "a Preview kept for this branch's deployment",
+    'a Preview kept at keep-latest 0, github-environment set',
+    'a malformed payload listed twice',
+    'an empty id in a Workers production payload',
+    'a PR comment deletion refused'
   ],
   constructed: [
     {
@@ -2121,6 +2299,218 @@ const histories = {
         keepLatest: 0,
         environmentInput: 'none'
       })
+    },
+    {
+      name: 'a deploy lands while malformed payloads are paged',
+      enters: ['a malformed payload listed twice'],
+      build: (base: History): History => ({
+        ...base,
+        recent: [],
+        older: {
+          count: 120,
+          pattern: [
+            {kind: 'near-pages', environment: 'production', asJson: false}
+          ]
+        },
+        landsBeforePage2: [pagesProduction],
+        keepLatest: 0,
+        environmentInput: 'none'
+      })
+    },
+    {
+      name: 'an empty id in every payload shape',
+      enters: ['an empty id in a Workers production payload'],
+      build: (base: History): History => ({
+        ...base,
+        recent: [
+          {kind: 'empty-pages', environment: 'production', asJson: false},
+          {kind: 'empty-v1', environment: 'production', asJson: true},
+          // R2, R3 and R4: the field emptied follows the id, so each of the
+          // three a production payload names is empty in one.
+          {kind: 'empty-workers', environment: 'production', asJson: false},
+          {kind: 'empty-workers', environment: 'production', asJson: true},
+          {kind: 'empty-workers', environment: 'Production', asJson: false},
+          {kind: 'empty-workers', environment: 'preview', asJson: true},
+          pagesProduction
+        ],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 0,
+        product: 'both',
+        environmentInput: 'none'
+      })
+    },
+    {
+      name: "a window's deployment shares a Preview with one due",
+      enters: ["a Preview kept for this branch's deployment"],
+      build: (base: History): History => ({
+        ...base,
+        // R1 is due and Preview a's latest; R2, in Preview a too, is the
+        // newest of staging, so keep-latest 1 keeps it.
+        recent: [
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'b'
+          },
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'a'
+          },
+          {
+            kind: 'workers-preview',
+            environment: 'staging',
+            asJson: false,
+            preview: 'a'
+          }
+        ],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 1,
+        product: 'both',
+        environmentInput: 'none',
+        refusals: [],
+        previews: {
+          a: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          },
+          b: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          }
+        }
+      })
+    },
+    {
+      name: 'github-environment set at keep-latest 0',
+      enters: ['a Preview kept at keep-latest 0, github-environment set'],
+      build: (base: History): History => ({
+        ...base,
+        // R0 is listed and due; R1, in staging, is not listed.
+        recent: [
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'a'
+          },
+          {
+            kind: 'workers-preview',
+            environment: 'staging',
+            asJson: false,
+            preview: 'a'
+          }
+        ],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 0,
+        product: 'both',
+        environmentInput: 'preview',
+        refusals: [],
+        previews: {
+          a: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          },
+          b: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          }
+        }
+      })
+    },
+    {
+      name: 'a full Preview of due deployments at keep-latest 1',
+      enters: [
+        'a Preview at its 100-deployment limit deleted whole, keep-latest above 0'
+      ],
+      build: (base: History): History => ({
+        ...base,
+        // Four Pages deletions go first, so Preview a's latest is listed
+        // while its other 99 deployments are all still in it.
+        recent: [
+          pagesProduction,
+          pagesProduction,
+          pagesProduction,
+          pagesProduction,
+          pagesProduction,
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: false,
+            preview: 'b'
+          }
+        ],
+        older: {
+          count: 100,
+          pattern: [
+            {
+              kind: 'workers-preview',
+              environment: 'preview',
+              asJson: false,
+              preview: 'a'
+            }
+          ]
+        },
+        landsBeforePage2: [],
+        keepLatest: 1,
+        product: 'both',
+        environmentInput: 'none',
+        refusals: [],
+        previews: {
+          a: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          },
+          b: {
+            untracked: 0,
+            elsewhere: 0,
+            deletedBranch: 0,
+            elsewhereNewer: false
+          }
+        }
+      })
+    },
+    {
+      name: "a deployment's PR comment can't be deleted",
+      enters: ['a PR comment deletion refused'],
+      build: (base: History): History => ({
+        ...base,
+        recent: [
+          {...pagesProduction, comment: true},
+          {...pagesProduction, comment: true},
+          {
+            kind: 'workers-preview',
+            environment: 'preview',
+            asJson: true,
+            comment: true
+          }
+        ],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 0,
+        product: 'both',
+        environmentInput: 'none',
+        // R1 on its comment only; R2, a Workers preview, too.
+        refusals: [
+          {position: 1, at: 'comment'},
+          {position: 2, at: 'comment'}
+        ]
+      })
     }
   ]
 }
@@ -2132,7 +2522,7 @@ oracleProperty({
   id: 'delete-selection/kept-window',
   law: {
     statement:
-      "For every listing and every keep-latest N, every run of the delete action never deletes one of the N newest distinct deployments of its product and GitHub Environment, a deployment of a product cloudflare-product leaves out, or a deployment whose payload it didn't write.",
+      "For every listing and every keep-latest N, every run of the delete action never deletes, on GitHub or on Cloudflare, one of the N newest distinct deployments of its product and GitHub Environment, a deployment of a product cloudflare-product leaves out, or a deployment whose payload it didn't write.",
     authority:
       'delete/README.md, Inputs: keep-latest is the "Number of the newest deployments of each Cloudflare product (Pages, Workers) to keep"; cloudflare-product limits deletion to that product; "This action can only delete deployments … created by" the deploy action. Decision by Andy Kenward (GitHub andykenward), 2026-12-18: count per product and GitHub Environment, and skip deployments another tool made; environment names compare case-insensitively.',
     limits:
@@ -2157,6 +2547,13 @@ oracleProperty({
       const kept = new Set(expected.runs[index]?.protected)
       return ids.filter(id => kept.has(id))
     })
+    const destroyed = value(trace, 'cloudflare destroyed') as Array<
+      Array<string>
+    >
+    const destroyedKept = destroyed.map((ids, index) => {
+      const kept = new Set(expected.runs[index]?.protectedCloudflare)
+      return ids.filter(id => kept.has(id))
+    })
     return (
       differs(
         'github deletions',
@@ -2164,7 +2561,15 @@ oracleProperty({
         deletedKept,
         deleted.map(() => []),
         'deleted a deployment it must keep'
-      ) ?? pass
+      ) ??
+      differs(
+        'cloudflare destroyed',
+        LAW_WINDOW,
+        destroyedKept,
+        destroyed.map(() => []),
+        'deleted on Cloudflare a deployment it must keep'
+      ) ??
+      pass
     )
   },
   calibrations: [
@@ -2175,6 +2580,17 @@ oracleProperty({
       corrupt: trace =>
         corruptRun(trace, 'github deletions', 0, (ids: Array<string>) =>
           sorted([...ids, 'R1'])
+        )
+    },
+    {
+      name: "deletes a window's deployment with its Preview",
+      law: LAW_WINDOW,
+      history: {
+        constructed: "a window's deployment shares a Preview with one due"
+      },
+      corrupt: trace =>
+        corruptRun(trace, 'cloudflare destroyed', 0, (ids: Array<string>) =>
+          sorted([...ids, 'wk-R2'])
         )
     }
   ]
@@ -2242,9 +2658,9 @@ oracleProperty({
     statement:
       'For every listing in which each Cloudflare and GitHub request succeeds, every run passes, including when another tool\'s deployments are listed; when no deployment is due, the job summary and the log say "No deployments to delete".',
     authority:
-      'delete/README.md, What it deletes (flowchart: "Any row failed?" → "Step passes"). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: skip deployments another tool made.',
+      'delete/README.md, What it deletes (flowchart: "Any row failed?" → "Step passes"). __tests__/delete/main.test.ts: "No deployments to delete" in the job summary and the log. Decision by Andy Kenward (GitHub andykenward), 2026-12-18: skip deployments another tool made.',
     limits:
-      'Runs with a refused deletion are judged by the failed-deletion law.'
+      'Runs with a refused deletion are judged by the failed-deletion law. A refused PR comment deletion fails no row, so those runs pass too (the partial-failure law).'
   },
   owns: [
     'src/delete/main.ts#run',
@@ -2289,7 +2705,7 @@ oracleProperty({
   id: 'delete-selection/converges',
   law: {
     statement:
-      'For every listing, re-running the action on what is left ends with exactly the keep-latest newest deployments of each selected product in each GitHub Environment, plus every deployment of an unselected product, another tool, or an environment github-environment leaves out; a run then deletes nothing.',
+      'For every listing, re-running the action on what is left ends with exactly the keep-latest newest deployments of each selected product in each GitHub Environment, plus every deployment of an unselected product, another tool, a malformed payload, or an environment github-environment leaves out; a run then deletes nothing.',
     authority:
       'delete/README.md: "the next run continues"; Troubleshooting: "Re-run until it stops". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: count per product and GitHub Environment, names compared case-insensitively.',
     limits: `At most ${RERUN_COUNT_MAX} re-runs, enough for the 632 deployments the histories hold at most.`
@@ -2345,7 +2761,7 @@ oracleProperty({
     statement:
       "For every listing, when a run's listing holds deployments another tool made, it logs 'delete - Skipping <n> deployments the deploy actions didn't make', with n the number of distinct such deployments listed; when it holds deployments whose payload has the deploy actions' shape (a cloudflare or cloudflareId key) but doesn't decode, it warns 'delete - Skipping <m> deployments whose payload looks like the deploy actions' but isn't valid: <ids>', naming the first 10 in listing order; with none of either, no such line.",
     authority:
-      "Decision by Andy Kenward (GitHub andykenward), 2026-12-18: keep the log of skipped deployments, so a user sees why a listed deployment wasn't deleted; skip a malformed payload of the action's shape with a warning.",
+      "Decision by Andy Kenward (GitHub andykenward), 2026-12-18: keep the log of skipped deployments, so a user sees why a listed deployment wasn't deleted; skip a malformed payload of the action's shape with a warning, naming at most 10, the first 10 in listing order (newest first), then ', …'.",
     limits: 'The line goes to the log, not the job summary.'
   },
   owns: [
@@ -2354,7 +2770,8 @@ oracleProperty({
     'src/delete/main.ts#runDeploymentsToDelete',
     'src/delete/main.ts#runLogSelection',
     'src/common/github/deployment/payload.ts#payloadProduct',
-    'src/common/github/deployment/payload.ts#isMalformedPayload'
+    'src/common/github/deployment/payload.ts#isMalformedPayload',
+    'src/delete/main.ts#MALFORMED_ID_COUNT_MAX'
   ],
   histories,
   model: history => model(history),
@@ -2467,7 +2884,9 @@ oracleProperty({
     differs(
       'summary rows',
       LAW_FAILED,
-      value(trace, 'summary rows'),
+      (
+        value(trace, 'summary rows') as Array<ReturnType<typeof summaryRows>>
+      ).map(({rows, failedUnexplained}) => ({rows, failedUnexplained})),
       expected.runs.map(run => ({rows: run.rows, failedUnexplained: 0}))
     ) ??
     pass,
@@ -2485,9 +2904,9 @@ oracleProperty({
   id: 'delete-selection/workers-preview',
   law: {
     statement:
-      "For every listing, when a run deletes a Workers Preview's latest deployment, which Cloudflare won't delete alone, the run deletes the whole Preview if every other deployment in it is one this run deletes, or always with keep-latest 0; otherwise it keeps the Preview, warning 'Cloudflare Workers Preview <id> kept: it has deployments this run doesn't delete, so its latest, <id>, stays on Cloudflare'. A Preview holds at most 100 deployments, so a listing of 100 is all of them.",
+      "For every listing, when a run deletes a Workers Preview's latest deployment, which Cloudflare won't delete alone, the run deletes the whole Preview if every other deployment in it is one this run deletes, or always with keep-latest 0 and no github-environment; otherwise it keeps the Preview, warning 'Cloudflare Workers Preview <id> kept: it has deployments this run doesn't delete, so its latest, <id>, stays on Cloudflare'. A Preview holds at most 100 deployments, so a listing of 100 is all of them.",
     authority:
-      'delete/README.md, What it deletes (Workers preview row). Cloudflare Workers docs, Previews, Limits: "Deployments per Preview | 100", "the oldest deployment in that Preview is deleted". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: with keep-latest 0 a branch\'s Previews go whole, even one another branch also deploys to; a listing of exactly 100 is complete.',
+      'delete/README.md, What it deletes (Workers preview row). Cloudflare Workers docs, Previews, Limits: "Deployments per Preview | 100", "the oldest deployment in that Preview is deleted". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: with keep-latest 0 a branch\'s Previews go whole, even one another branch also deploys to, but not when github-environment is set, since the run then leaves the branch\'s other environments alone; a listing of exactly 100 is complete.',
     limits:
       "Cloudflare's refusal of a Preview's latest deployment (409, 10339), its Preview-not-found answer (404, 10025) and the listing's shape are from the live checks recorded in src/common/cloudflare/workers/delete.ts, not the API reference, which documents neither. Other branches' records are workers preview deployments in the same Worker; a Worker deleted outright (10007) is not generated."
   },
@@ -2532,6 +2951,109 @@ oracleProperty({
   ]
 })
 
+oracleProperty({
+  id: 'delete-selection/partial-failure',
+  law: {
+    statement:
+      "For every listing, when a run deletes a deployment on Cloudflare and GitHub but GitHub refuses to delete its PR comment, the deployment's row is a ✅ whose Error cell gives the reason, and the run fails only if another row did.",
+    authority:
+      '.claude/rules/action-runtime.md, Delete step 2: "a status error fails the row, later errors only warn and put the reason in the row\'s warning (shown in the summary\'s Error column)". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: adopt this law.',
+    limits:
+      "The stand-in refuses the comment with GitHub's NOT_FOUND, in the first run only; a refused deleteDeployment after a successful status is not generated. The Error cell is checked to be non-empty, not for its text."
+  },
+  owns: [
+    'src/delete/main.ts#run',
+    'src/delete/main.ts#runFailure',
+    'src/delete/main.ts#runDeploymentsToDelete',
+    'src/delete/main.ts#runLogSelection',
+    'src/common/github/deployment/payload.ts#payloadProduct',
+    'src/common/github/deployment/payload.ts#isMalformedPayload'
+  ],
+  histories,
+  model: history => model(history),
+  reached,
+  driver,
+  timeout: 300_000,
+  check: (_history, trace, expected) =>
+    differs(
+      'summary rows',
+      LAW_PARTIAL,
+      (
+        value(trace, 'summary rows') as Array<ReturnType<typeof summaryRows>>
+      ).map(({warned}) => warned),
+      expected.runs.map(run => run.commentFailed)
+    ) ??
+    differs(
+      'step',
+      LAW_PARTIAL,
+      (value(trace, 'step') as Array<string>).filter(
+        (_step, index) => expected.runs[index]?.commentFailed.length !== 0
+      ),
+      expected.runs
+        .filter(run => run.commentFailed.length > 0)
+        .map(run => run.step)
+    ) ??
+    pass,
+  calibrations: [
+    {
+      name: "fails the step for a comment it couldn't delete",
+      law: LAW_PARTIAL,
+      history: {constructed: "a deployment's PR comment can't be deleted"},
+      corrupt: trace =>
+        corruptRun(
+          trace,
+          'step',
+          0,
+          () =>
+            'delete - 2 of 3 deployments failed to delete; see the job summary for details'
+        )
+    }
+  ]
+})
+
+oracleProperty({
+  id: 'delete-selection/preview-log',
+  law: {
+    statement:
+      "For every listing, each run logs 'Cloudflare Workers Preview deleted, with its deployments: <id>' once for each Workers Preview it deletes whole, and no such line for any other.",
+    authority:
+      'Decision by Andy Kenward (GitHub andykenward), 2026-12-18: the line is promised, so a user sees which Previews went with their deployments.',
+    limits: 'The line goes to the log, not the job summary.'
+  },
+  owns: [
+    'src/delete/main.ts#run',
+    'src/common/cloudflare/workers/delete.ts#deleteWorkersDeploymentPreview'
+  ],
+  histories,
+  model: history => model(history),
+  reached,
+  driver,
+  timeout: 300_000,
+  check: (_history, trace, expected) =>
+    differs(
+      'preview deleted log',
+      LAW_PREVIEW_LOG,
+      value(trace, 'preview deleted log'),
+      expected.runs.map(run =>
+        run.previewsDeleted.map(
+          id =>
+            `Cloudflare Workers Preview deleted, with its deployments: ${id}`
+        )
+      )
+    ) ?? pass,
+  calibrations: [
+    {
+      name: 'says nothing of a Preview it deleted',
+      law: LAW_PREVIEW_LOG,
+      history: {
+        constructed:
+          "a branch's Preview holds deployments GitHub has no record of"
+      },
+      corrupt: trace => corruptRun(trace, 'preview deleted log', 0, () => [])
+    }
+  ]
+})
+
 // --- An out-of-range keep-latest past the input schema -----------------------
 
 type Bypass = {listing: History; keepLatest: number}
@@ -2571,7 +3093,7 @@ oracleProperty({
     authority:
       '.claude/rules/tiger-style.md, Assertions: "Assert the arguments at the top of a function", and "Bound numeric inputs above as well as below". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: add this law for the keep-latest assertion.',
     limits:
-      'Only negative values: keep-latest above 10000 keeps every deployment, which deletes nothing either way. The schema itself is judged by __tests__/delete/inputs.test.ts.'
+      'Only negative integers: keep-latest above 10000 keeps every deployment, which deletes nothing either way, and a fraction (1.5) is left out because the input schema (Schema.Natural) rejects it and the assertion checks only the sign. The schema itself is judged by __tests__/delete/inputs.test.ts.'
   },
   owns: ['src/delete/main.ts#run', 'src/delete/main.ts#runDeploymentsToDelete'],
   histories: {

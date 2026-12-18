@@ -31,8 +31,7 @@ const NOT_FOUND_CODES = new Map<number | undefined, string>([
 /**
  * The most deployments one request lists: Cloudflare's `per_page` maximum,
  * and the most a Preview holds (Cloudflare deletes the oldest past it, per
- * its Previews docs), so a listing of this many is complete. More would mean
- * the documented limit no longer holds, and the Preview is kept. Only `id` is
+ * its Previews docs), so a listing of this many is complete. Only `id` is
  * read from the list, whose shape comes from the OpenAPI schema: it hasn't
  * been checked against a live response.
  */
@@ -52,10 +51,10 @@ export const DeletingDeploymentIds = Context.Reference<ReadonlySet<string>>(
 )
 
 /**
- * Set by the delete action at `keep-latest: 0`, when every deployment of the
- * branch goes: then a Preview it deploys to goes whole, with any deployment
- * GitHub has no record of and any another branch made through the `branch`
- * input.
+ * Set by the delete action at `keep-latest: 0` without `github-environment`,
+ * when every deployment of the branch goes: then a Preview it deploys to goes
+ * whole, with any deployment GitHub has no record of and any another branch
+ * made through the `branch` input.
  */
 export const DeleteWholePreviews = Context.Reference<boolean>(
   'github-actions-cloudflare-pages/common/cloudflare/workers/delete/DeleteWholePreviews',
@@ -90,10 +89,7 @@ const deleteWorkersDeploymentPreview = Effect.fn(
   const others = listed.filter(
     (deployment: WorkersPreviewDeployment) => !deleting.has(deployment.id)
   )
-  if (
-    listed.length > PREVIEW_DEPLOYMENT_COUNT_MAX ||
-    (!deleteWhole && others.length > 0)
-  ) {
+  if (!deleteWhole && others.length > 0) {
     warning(
       `Cloudflare Workers Preview ${previewId} kept: it has deployments this run doesn't delete, so its latest, ${id}, stays on Cloudflare`
     )
