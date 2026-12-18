@@ -77,7 +77,17 @@ type StatusResult = {
 class DeploymentPendingError extends Schema.TaggedError<
   DeploymentPendingError,
   {readonly brand: unique symbol}
->()('DeploymentPendingError', {reason: Schema.String}) {}
+>()('DeploymentPendingError', {}) {}
+
+/**
+ * Cloudflare answered a request by id with another deployment. Not retried:
+ * the outputs, comment and GitHub Deployment would describe the wrong one.
+ */
+// oxlint-disable-next-line unicorn/throw-new-error
+class DeploymentMismatchError extends Schema.TaggedError<
+  DeploymentMismatchError,
+  {readonly brand: unique symbol}
+>()('DeploymentMismatchError', {message: Schema.String}) {}
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeploymentPollTimeoutError extends Schema.TaggedError<
@@ -116,15 +126,27 @@ const requestTimedOut = (): CloudflareApiError =>
 
 /** What a reply's latest stage means: the poll's result, or still running. */
 const pollOnceResult = (
-  deployment: PagesDeployment | undefined
-): Effect.Effect<StatusResult, DeploymentPendingError> => {
+  deployment: PagesDeployment | undefined,
+  deploymentId: string | undefined
+): Effect.Effect<
+  StatusResult,
+  DeploymentPendingError | DeploymentMismatchError
+> => {
   if (deployment === undefined) {
-    return Effect.fail(new DeploymentPendingError({reason: 'not-registered'}))
+    return Effect.fail(new DeploymentPendingError())
   }
   const {latest_stage} = deployment
   const {name, status} = latest_stage
 
   debug(`${PREFIX} ${JSON.stringify(latest_stage)}`)
+
+  if (deploymentId !== undefined && deployment.id !== deploymentId) {
+    return Effect.fail(
+      new DeploymentMismatchError({
+        message: `${PREFIX} Cloudflare answered with deployment ${deployment.id}, not ${deploymentId}.`
+      })
+    )
+  }
 
   // Any stage failing, canceled or skipped ends the deploy; only the `deploy`
   // stage succeeding completes it. Anything else — an earlier stage done, or
@@ -136,9 +158,7 @@ const pollOnceResult = (
   if (status === 'success' && name === 'deploy') {
     return Effect.succeed({deployment, status})
   }
-  return Effect.fail(
-    new DeploymentPendingError({reason: `stage '${name}' is ${status}`})
-  )
+  return Effect.fail(new DeploymentPendingError())
 }
 
 const pollOnce = Effect.fn('pollOnce')(function* ({
@@ -146,7 +166,7 @@ const pollOnce = Effect.fn('pollOnce')(function* ({
   ...endpoint
 }: DeploymentTarget): Effect.fn.Return<
   StatusResult,
-  DeploymentPendingError | CloudflareApiError,
+  DeploymentPendingError | DeploymentMismatchError | CloudflareApiError,
   CloudflareApi | GitHubContext
 > {
   return yield* (
@@ -156,7 +176,7 @@ const pollOnce = Effect.fn('pollOnce')(function* ({
   ).pipe(
     Effect.timeout(REQUEST_TIMEOUT),
     Effect.catchTag('TimeoutError', () => Effect.fail(requestTimedOut())),
-    Effect.flatMap(deployment => pollOnceResult(deployment))
+    Effect.flatMap(deployment => pollOnceResult(deployment, deploymentId))
   )
 })
 
@@ -197,9 +217,12 @@ const isTransientError = (
  */
 const isRetryable =
   (byId: boolean) =>
-  (error: DeploymentPendingError | CloudflareApiError): boolean =>
+  (
+    error: DeploymentPendingError | DeploymentMismatchError | CloudflareApiError
+  ): boolean =>
     Predicate.isTagged(error, 'DeploymentPendingError') ||
-    isTransientError(error, byId)
+    (Predicate.isTagged(error, 'CloudflareApiError') &&
+      isTransientError(error, byId))
 
 const MILLIS_PER_SECOND = 1000
 const DELTA_SECONDS_PATTERN = /^\d+$/u
@@ -259,7 +282,8 @@ export const statusCloudflareDeployment = Effect.fn(
       // `Effect.timeout` below: `upTo`'s duration would count from the first
       // failure, so it could never end the poll before that does.
       schedule: Schedule.spaced(pollInterval).pipe(
-        // A rate limit's `Retry-After` can only lengthen the wait.
+        // A retried failure's `Retry-After` (a 429's, or a 5xx's) can only
+        // lengthen the wait.
         Schedule.modifyDelay(({duration}) =>
           Effect.all([Ref.get(lastFailure), Clock.currentTimeMillis]).pipe(
             Effect.map(([failure, now]) =>

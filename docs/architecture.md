@@ -240,16 +240,18 @@ stateDiagram-v2
   Polling --> Polling: stage pending, or a transient error. Wait 1s, or Retry-After
   Polling --> Success: deploy stage is success
   Polling --> BuildEnded: any stage is failure, canceled or skipped
-  Polling --> TimedOut: 10 minutes or 1000 requests passed
+  Polling --> TimedOut: 10 minutes or 1000 requests passed, a reply at 10 minutes too
+  Polling --> Mismatch: by id, a reply for another deployment
   Polling --> RequestFailed: any other CloudflareApiError
 
   Success --> [*]: outputs and summary, then the comment and GitHub Deployment
   BuildEnded --> [*]: outputs and summary, then CreateDeploymentError
   TimedOut --> [*]: DeploymentPollTimeoutError
+  Mismatch --> [*]: DeploymentMismatchError
   RequestFailed --> [*]: CloudflareApiError
 ```
 
-A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. The timeout message names the last transient error.
+A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. Any retried failure's `Retry-After` can lengthen the wait. The timeout message names the last transient error.
 
 ### Pull request to comment on
 

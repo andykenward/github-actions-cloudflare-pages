@@ -569,6 +569,29 @@ describe('statusCloudflareDeployment with a deployment id', () => {
       Effect.provide(TestLayer)
     )
   )
+
+  it.live('fails at once when Cloudflare answers with another id', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const response = deploymentResponse('success')
+      mockApi.interceptCloudflare(MOCK_API_PATH_DEPLOYMENT, {
+        ...response,
+        result: {...response.result, id: 'another-deployment'}
+      })
+
+      const error = yield* Effect.flip(
+        statusCloudflareDeployment({
+          ...API_ENDPOINT,
+          deploymentId: MOCK_DEPLOYMENT_ID
+        })
+      )
+
+      expect(error.message).toBe(
+        `Status Of Deployment: Cloudflare answered with deployment another-deployment, not ${MOCK_DEPLOYMENT_ID}.`
+      )
+    }).pipe(Effect.provide(TestLayer))
+  )
 })
 
 /** Cloudflare's answer, with HTTP 404, for a deployment id it doesn't know. */

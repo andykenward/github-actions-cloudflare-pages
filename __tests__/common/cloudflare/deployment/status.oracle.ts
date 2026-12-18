@@ -12,6 +12,7 @@
  * // a 503, a 429, a network failure, no reply in 30 s                       // → polls again
  * // a 404 with code 8000009, when polling by id                             // → polls again
  * // a 401, another 404, a 200 with success: false                           // → fails at once, with that failure's message
+ * // a reply by id with another deployment's id                              // → fails at once: "Cloudflare answered with deployment …"
  * // PollCountMax requests, or PollTimeout, used up                          // → "timed out after 10m … Last error: …"
  * ```
  *
@@ -25,7 +26,7 @@
  * pending (a stage still running, or the deployment not listed yet), a
  * passing failure, a stage that ends the poll, or a failure that ends it.
  * The wait: the next request starts the poll interval after the last reply,
- * or later when a 429 says `Retry-After`. The ceilings: at most
+ * or later when a retried failure says `Retry-After`. The ceilings: at most
  * `PollCountMax` requests and `PollTimeout` of time, whichever runs out first.
  *
  * The laws: for every sequence of replies, the poll ends on the first
@@ -40,16 +41,19 @@
  * ("The deployment ID you have specified does not exist"): Cloudflare
  * answers that at times for a deployment created a moment before, and the
  * next request finds it. The same code with another status, and a listing
- * that answers it, still fail at once. It makes at most `PollCountMax`
+ * that answers it, still fail at once. Polling by id, a reply that carries
+ * another deployment fails at once, naming both ids. It makes at most `PollCountMax`
  * requests in at most `PollTimeout`, and then fails with "timed out after
- * …", naming the last error when the last finished request failed. A
- * request starts the wait after the previous reply: the interval, or what a
- * 429's `Retry-After` asks when that is longer, and no later. So the time
- * ceiling ends the poll between requests only when the next one was due at
- * or after it: a `Retry-After: 7` read as a date (1 July 2001) would sleep
- * past the window and fail a deploy that a request 7 s later finds live.
- * Without a deployment id it takes the newest listed
- * deployment with the run's commit and branch. A `PollCountMax` below 1 or
+ * …", naming the last error when the last finished request failed; a reply
+ * due at `PollTimeout` itself is too late. A request starts the wait after
+ * the previous reply: the interval, or what a retried failure's
+ * `Retry-After` asks when that is longer, and no later. So the time ceiling
+ * ends the poll between requests only when the next one was due at or after
+ * it. A `Retry-After: 7` read as a date is 1 July 2001, already past, and
+ * would poll after the interval instead of 7 s. Without a deployment id it
+ * takes the first listed deployment with the run's commit and branch. With
+ * no overrides the poll runs on production's defaults: 1 s, 10 minutes and
+ * 1000 requests. A `PollCountMax` below 1 or
  * a `PollTimeout` of 0 fails as a defect before any request. Every finished
  * request writes one line to the debug log: its deployment's latest stage as
  * JSON when the reply carries one, or its message when it fails with a
@@ -59,14 +63,16 @@
  * each request's duration and the wait after it. The check walks
  * what production did: every request before the last must have had a reply
  * that keeps polling, the last one's reply (or a ceiling) must explain how
- * the poll ended, and every gap between requests must be the wait. Time is a `TestClock` the driver moves from one scheduled event to
- * the next, so a 10-minute window costs no real time. The stub stands in for
+ * the poll ended, and every gap between requests must be the wait. Time is
+ * a `TestClock` that starts in 2026 and that the driver moves from one
+ * scheduled event to the next, with `Date.now()` following it, so a
+ * 10-minute window costs no real time. The stub stands in for
  * `fetch` under the real generated Cloudflare client.
  *
  * Limits: replies are the shapes Cloudflare documents, not recorded ones,
  * except the 8000009 body, which is Cloudflare's own. `Retry-After` on a
- * Pages 429 is taken from Cloudflare's API rate-limit docs (whole seconds,
- * on a 429 only), not seen live. A wrong deployment id also answers 8000009,
+ * Pages 429 is taken from Cloudflare's API rate-limit docs (whole seconds),
+ * not seen live. Cloudflare is taken to list deployments newest first. A wrong deployment id also answers 8000009,
  * so it fails only when a ceiling runs out. Cloudflare's own spelling of the
  * branch in `deployment_trigger.metadata.branch` is taken to be the
  * `--branch` value.
@@ -91,12 +97,6 @@ import {TestClock} from 'effect/testing'
 import fc from 'fast-check'
 import {vi} from 'vitest'
 
-import {
-  PollCountMax,
-  PollInterval,
-  PollTimeout,
-  statusCloudflareDeployment
-} from '@/common/cloudflare/deployment/status.js'
 import {CommonLayer} from '@/common/layer.js'
 
 // `debug` writes `::debug::` lines to stdout, which the test runner reads.
@@ -159,7 +159,7 @@ type Kind =
   | 'rate-limited'
   | 'not-envelope'
   | 'missing'
-type RetryAfter = 'none' | 'seconds' | 'date' | 'garbage'
+type RetryAfter = 'none' | 'seconds' | 'date' | 'past' | 'garbage'
 
 type Listed = {
   thisCommit: boolean
@@ -175,6 +175,8 @@ type Reply = {
   stageStatus: StageStatus
   retryAfter: RetryAfter
   retrySeconds: number
+  /** Polling by id: whether the deployment in the reply is the one asked for. */
+  sameId: boolean
   listed: Array<Listed>
 }
 /**
@@ -183,6 +185,8 @@ type Reply = {
  */
 type History = {
   mode: 'id' | 'list'
+  /** No overrides: the poll runs on production's defaults, which the bounds then equal. */
+  defaults: boolean
   intervalMs: number
   timeoutMs: number
   countMax: number
@@ -195,9 +199,9 @@ const ENVELOPE_STATUSES = [
 /** What an `html` reply drawn with status 200 sends instead: no page is a 200. */
 const HTML_STATUS_FOR_200 = 400
 const INTERVALS = [0, 1000, 2500] as const
-// Not a multiple of the intervals and delays, so a ceiling rarely ties
-// with a request.
-const TIMEOUTS = [4321, 10_007, 61_003, 600_000] as const
+// 1137 is when a reply 137 ms long to a second request at 1000 ms arrives:
+// a tie, which the timeout wins.
+const TIMEOUTS = [1137, 4321, 10_007, 61_003, 600_000] as const
 const RETRY_SECONDS = [1, 7, 45, 700] as const
 
 const listedArbitrary = fc.record({
@@ -234,13 +238,38 @@ const replyArbitrary = fc.record({
   ),
   name: fc.constantFrom(...STAGE_NAMES),
   stageStatus: fc.constantFrom(...STAGE_STATUSES),
-  retryAfter: fc.constantFrom<RetryAfter>('none', 'seconds', 'date', 'garbage'),
+  retryAfter: fc.constantFrom<RetryAfter>(
+    'none',
+    'seconds',
+    'date',
+    'past',
+    'garbage'
+  ),
   retrySeconds: fc.constantFrom(...RETRY_SECONDS),
+  sameId: fc.oneof(
+    {arbitrary: fc.constant(true), weight: 9},
+    {arbitrary: fc.constant(false), weight: 1}
+  ),
   listed: fc.array(listedArbitrary, {maxLength: 3})
 })
 
-const arbitrary: fc.Arbitrary<History> = fc.record({
+/** Production's defaults: 1 s, 10 minutes, 1000 requests (README, How it works). */
+const DEFAULTS = {intervalMs: 1000, timeoutMs: 600_000, countMax: 1000}
+
+const repliesArbitrary = fc.array(replyArbitrary, {minLength: 1, maxLength: 8})
+
+const defaultsArbitrary: fc.Arbitrary<History> = fc.record({
   mode: fc.constantFrom<'id' | 'list'>('id', 'list'),
+  defaults: fc.constant(true),
+  intervalMs: fc.constant(DEFAULTS.intervalMs),
+  timeoutMs: fc.constant(DEFAULTS.timeoutMs),
+  countMax: fc.constant(DEFAULTS.countMax),
+  replies: repliesArbitrary
+})
+
+const customArbitrary: fc.Arbitrary<History> = fc.record({
+  mode: fc.constantFrom<'id' | 'list'>('id', 'list'),
+  defaults: fc.constant(false),
   intervalMs: fc.constantFrom(...INTERVALS),
   timeoutMs: fc.oneof(
     {arbitrary: fc.constantFrom(...TIMEOUTS), weight: 15},
@@ -250,8 +279,13 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
     {arbitrary: fc.integer({min: 1, max: 12}), weight: 15},
     {arbitrary: fc.constantFrom(0, -1), weight: 1}
   ),
-  replies: fc.array(replyArbitrary, {minLength: 1, maxLength: 8})
+  replies: repliesArbitrary
 })
+
+const arbitrary: fc.Arbitrary<History> = fc.oneof(
+  {arbitrary: customArbitrary, weight: 15},
+  {arbitrary: defaultsArbitrary, weight: 1}
+)
 
 // --- Model -------------------------------------------------------------------
 
@@ -266,7 +300,7 @@ type Verdict =
   | {kind: 'pending'}
   | {kind: 'transient'; text: string}
   | {kind: 'ended'; id: string; status: StageStatus}
-  | {kind: 'own'; text: string}
+  | {kind: 'own'; text: string; line?: string}
 
 const replyAt = (history: History, index: number) => {
   const at = Math.min(index, history.replies.length - 1)
@@ -284,10 +318,21 @@ const ends = (name: StageName, status: StageStatus) =>
 const transientStatus = (status: number) => status === 429 || status >= 500
 
 const listedId = (at: number, index: number) => `L${at}-${index}`
+/** The id of the deployment a wrong reply carries. */
+const OTHER_ID = 'oracle-other-deployment'
+/** Decision by Andy Kenward: a reply with another deployment fails the poll. */
+const WRONG_TEXT = `Status Of Deployment: Cloudflare answered with deployment ${OTHER_ID}, not oracle-deployment.`
 
 /** What the deployment's reply means; law 5 picks the listed one. */
 const stageVerdict = (history: History, at: number, reply: Reply): Verdict => {
   if (history.mode === 'id') {
+    if (!reply.sameId) {
+      return {
+        kind: 'own',
+        text: WRONG_TEXT,
+        line: stageLine(history, at)
+      }
+    }
     return ends(reply.name, reply.stageStatus)
       ? {kind: 'ended', id: DEPLOYMENT_ID, status: reply.stageStatus}
       : {kind: 'pending'}
@@ -374,10 +419,9 @@ const failureVerdict = (
 const htmlStatus = (reply: Reply) =>
   reply.status === 200 ? HTML_STATUS_FOR_200 : reply.status
 
-/** A 429, which sends `retryAfter` when it has one: an envelope or a page. */
-const asksToWait = (reply: Reply) =>
-  reply.kind === 'rate-limited' ||
-  (reply.kind === 'html' && htmlStatus(reply) === 429)
+/** A reply with HTTP headers, which may carry `Retry-After`. */
+const sendsHeaders = (reply: Reply) =>
+  reply.kind !== 'network' && answered(reply)
 
 /** A request with no reply in 30 s is a passing failure (law 2). */
 const verdictOf = (history: History, index: number): Verdict => {
@@ -397,19 +441,28 @@ const durationOf = (history: History, index: number) =>
   Math.min(DELAYS[replyAt(history, index).reply.delay], REQUEST_TIMEOUT_MS)
 
 /**
+ * Decision by Andy Kenward: a failure the poll retries is waited out as its
+ * `Retry-After` asks, whatever its status.
+ */
+const asksToWait = (history: History, index: number) =>
+  verdictOf(history, index).kind === 'transient' &&
+  sendsHeaders(replyAt(history, index).reply)
+
+/**
  * Law 4: the wait after request `index` replied at `end`. An HTTP
  * date has whole seconds, so it can ask for less than `retrySeconds`.
  */
 const waitOf = (history: History, index: number, end: number) => {
   const {reply} = replyAt(history, index)
-  if (!asksToWait(reply) || DELAYS[reply.delay] >= REQUEST_TIMEOUT_MS) {
+  if (!asksToWait(history, index)) {
     return history.intervalMs
   }
   const asked = {
     none: 0,
     garbage: 0,
     seconds: reply.retrySeconds * 1000,
-    date: Math.floor((end + reply.retrySeconds * 1000) / 1000) * 1000 - end
+    date: Math.floor((end + reply.retrySeconds * 1000) / 1000) * 1000 - end,
+    past: Math.floor((end - reply.retrySeconds * 1000) / 1000) * 1000 - end
   }[reply.retryAfter]
   return Math.max(history.intervalMs, asked)
 }
@@ -420,20 +473,36 @@ const nominal = (history: History) => {
   let lastCompleted: Verdict | undefined
   for (let index = 0; index < history.countMax; index++) {
     if (time >= history.timeoutMs) {
-      return {end: 'window' as const, requests: index, lastCompleted}
+      return {
+        end: 'window' as const,
+        requests: index,
+        lastCompleted,
+        tie: false
+      }
     }
     const replied = time + durationOf(history, index)
-    if (replied > history.timeoutMs) {
-      return {end: 'mid-request' as const, requests: index + 1, lastCompleted}
+    // Decision by Andy Kenward: a reply at the deadline is too late.
+    if (replied >= history.timeoutMs) {
+      return {
+        end: 'mid-request' as const,
+        requests: index + 1,
+        lastCompleted,
+        tie: replied === history.timeoutMs
+      }
     }
     const verdict = verdictOf(history, index)
     lastCompleted = verdict
     if (verdict.kind === 'ended' || verdict.kind === 'own') {
-      return {end: verdict.kind, requests: index + 1, lastCompleted}
+      return {end: verdict.kind, requests: index + 1, lastCompleted, tie: false}
     }
     time = replied + waitOf(history, index, replied)
   }
-  return {end: 'count' as const, requests: history.countMax, lastCompleted}
+  return {
+    end: 'count' as const,
+    requests: history.countMax,
+    lastCompleted,
+    tie: false
+  }
 }
 
 type Expected = {reach: Array<string>}
@@ -483,20 +552,31 @@ const model = (history: History): Expected => {
       'a reply after 30 s retried',
     replies.some(reply => reply.delay === 'long') && 'a reply just under 30 s',
     replies.some(
-      reply =>
-        asksToWait(reply) &&
-        reply.delay !== 'silent' &&
-        reply.delay !== 'over' &&
+      (reply, index) =>
+        asksToWait(history, index) &&
         reply.retryAfter === 'seconds' &&
         reply.retrySeconds * 1000 > history.intervalMs
     ) && 'Retry-After longer than the interval',
     replies.some(
-      reply =>
-        asksToWait(reply) &&
-        reply.retryAfter === 'date' &&
-        reply.delay !== 'silent' &&
-        reply.delay !== 'over'
+      (reply, index) =>
+        asksToWait(history, index) &&
+        reply.retryAfter === 'seconds' &&
+        reply.retrySeconds * 1000 > history.intervalMs &&
+        reply.status >= 500 &&
+        reply.kind !== 'rate-limited'
+    ) && 'Retry-After on a 5xx',
+    replies.some(
+      (reply, index) =>
+        asksToWait(history, index) && reply.retryAfter === 'date'
     ) && 'Retry-After as a date',
+    replies.some(
+      (reply, index) =>
+        asksToWait(history, index) && reply.retryAfter === 'past'
+    ) && 'Retry-After as a past date',
+    run.end === 'mid-request' && run.tie && 'a reply at the deadline',
+    history.defaults && 'the defaults',
+    verdicts.some(verdict => verdict.kind === 'own' && verdict.line) &&
+      'another deployment',
     replies.some(
       reply =>
         reply.kind === 'html' &&
@@ -643,7 +723,10 @@ const MISSING_BODY = {
 const json = (body: unknown, status: number, headers = {}) =>
   Response.json(body, {status, headers})
 
-/** The header a `rate-limited` reply sends, at the virtual time `now`. */
+/**
+ * The `Retry-After` an HTTP reply sends, at the virtual time `now`. Every
+ * reply may send one; production honours it only on a failure it retries.
+ */
 const retryAfterHeader = (reply: Reply, now: number) => {
   switch (reply.retryAfter) {
     case 'seconds': {
@@ -652,6 +735,11 @@ const retryAfterHeader = (reply: Reply, now: number) => {
     case 'date': {
       return {
         'retry-after': new Date(now + reply.retrySeconds * 1000).toUTCString()
+      }
+    }
+    case 'past': {
+      return {
+        'retry-after': new Date(now - reply.retrySeconds * 1000).toUTCString()
       }
     }
     case 'garbage': {
@@ -666,12 +754,13 @@ const retryAfterHeader = (reply: Reply, now: number) => {
 /** Cloudflare's answer to request `index`, sent at `now`. */
 const responseFor = (history: History, index: number, now: number) => {
   const {at, reply} = replyAt(history, index)
+  const headers = retryAfterHeader(reply, now)
   switch (reply.kind) {
     case 'stage': {
       const result =
         history.mode === 'id'
           ? deploymentBody({
-              id: DEPLOYMENT_ID,
+              id: reply.sameId ? DEPLOYMENT_ID : OTHER_ID,
               name: reply.name,
               status: reply.stageStatus,
               commit: SHA,
@@ -686,37 +775,41 @@ const responseFor = (history: History, index: number, now: number) => {
                 branch: listed.thisBranch ? BRANCH : 'main'
               })
             )
-      return json({success: true, errors: [], messages: [], result}, 200)
+      return json(
+        {success: true, errors: [], messages: [], result},
+        200,
+        headers
+      )
     }
     case 'envelope': {
-      return json(failureBody(at), reply.status)
+      return json(failureBody(at), reply.status, headers)
     }
     case 'rate-limited': {
-      return json(failureBody(at), 429, retryAfterHeader(reply, now))
+      return json(failureBody(at), 429, headers)
     }
     case 'html': {
       return new Response('<html>oracle</html>', {
         status: htmlStatus(reply),
         headers: {
           'content-type': 'text/html',
-          ...(asksToWait(reply) ? retryAfterHeader(reply, now) : {})
+          ...headers
         }
       })
     }
     case 'not-envelope': {
-      return json({oracle: at}, reply.status)
+      return json({oracle: at}, reply.status, headers)
     }
     case 'missing': {
-      return json(MISSING_BODY, reply.status)
+      return json(MISSING_BODY, reply.status, headers)
     }
     case 'not-json': {
       return new Response('oracle', {
         status: 200,
-        headers: {'content-type': 'application/json'}
+        headers: {'content-type': 'application/json', ...headers}
       })
     }
     case 'no-result': {
-      return json(NO_RESULT_BODY, 200)
+      return json(NO_RESULT_BODY, 200, headers)
     }
     default: {
       return assert.fail(`no response for ${reply.kind}`)
@@ -737,7 +830,17 @@ const settle = async () => {
   }
 }
 
-const STEP_COUNT_MAX = 400
+/**
+ * A history on the defaults can poll 600 times, a few steps each; the bound
+ * only stops a driver that stops advancing.
+ */
+const STEP_COUNT_MAX = 4000
+
+/**
+ * Where the virtual clock starts: a whole second in 2026, so an HTTP date
+ * in the past is in the past, as it is for production.
+ */
+const EPOCH = Date.UTC(2026, 11, 18)
 
 /** Every debug line the poll wrote, stage and failure lines alike. */
 const pollLogged = () => vi.mocked(debug).mock.calls.map(([message]) => message)
@@ -755,22 +858,51 @@ const outcomeOf = (exit: ExitType<unknown, unknown>): Outcome => {
   }
   const failure = Cause.findErrorOption(exit.cause)
   if (failure._tag === 'Some') {
-    const error = failure.value as {_tag?: string; message?: string}
-    return {ok: false, tag: String(error._tag), message: String(error.message)}
+    // A failure need not be an object: a broken production can fail with
+    // undefined, and the laws then see a tag that no reply could produce.
+    const error = failure.value as {_tag?: string; message?: string} | undefined
+    return {
+      ok: false,
+      tag: String(error?._tag),
+      message: String(error?.message)
+    }
   }
   return {ok: false, tag: 'defect', message: Cause.pretty(exit.cause)}
 }
+
+/**
+ * The poller, loaded per run rather than imported: a module that fails to
+ * load is then an outcome the laws judge, as it is for the action.
+ */
+const loadPoller = () =>
+  import('@/common/cloudflare/deployment/status.js').then(
+    poller => ({loaded: true as const, poller}),
+    (error: unknown) => ({loaded: false as const, error})
+  )
 
 const driver = async (
   history: History,
   observe: (checkpoint: string, value: unknown) => void
 ) => {
+  const load = await loadPoller()
+  if (!load.loaded) {
+    observe('requests', [])
+    observe('outcome', {ok: false, tag: 'defect', message: String(load.error)})
+    observe('finish', 0)
+    observe('debug', [])
+    return
+  }
+  const {PollCountMax, PollInterval, PollTimeout, statusCloudflareDeployment} =
+    load.poller
   stubEnvironment()
   vi.mocked(debug).mockClear()
   const requests: Array<Sent> = []
   const due: Array<{at: number; deliver: () => void}> = []
   let clock: TestClock.TestClock | undefined
-  const now = () => clock?.currentTimeMillisUnsafe() ?? 0
+  // Times are recorded from the start of the poll, as the model gives them.
+  const now = () => (clock?.currentTimeMillisUnsafe() ?? EPOCH) - EPOCH
+  // `Date.now()` follows the virtual clock too, so production may read either.
+  vi.setSystemTime(EPOCH)
 
   const fetchStub = (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input))
@@ -797,7 +929,7 @@ const driver = async (
             if (reply.kind === 'network') {
               reject(new TypeError(`oracle network failure ${at}`))
             } else {
-              resolve(responseFor(history, index, request.end))
+              resolve(responseFor(history, index, EPOCH + request.end))
             }
           }
         })
@@ -805,12 +937,14 @@ const driver = async (
     })
   }
 
-  const layer = Layer.mergeAll(
-    CommonLayer,
-    Layer.succeed(PollInterval, Duration.millis(history.intervalMs)),
-    Layer.succeed(PollTimeout, Duration.millis(history.timeoutMs)),
-    Layer.succeed(PollCountMax, history.countMax)
-  )
+  const layer = history.defaults
+    ? CommonLayer
+    : Layer.mergeAll(
+        CommonLayer,
+        Layer.succeed(PollInterval, Duration.millis(history.intervalMs)),
+        Layer.succeed(PollTimeout, Duration.millis(history.timeoutMs)),
+        Layer.succeed(PollCountMax, history.countMax)
+      )
   const target = {
     accountId: ACCOUNT,
     projectName: PROJECT,
@@ -819,6 +953,7 @@ const driver = async (
   }
   const program = Effect.gen(function* () {
     clock = yield* TestClock.testClockWith(Effect.succeed)
+    yield* clock.setTime(EPOCH)
     return yield* statusCloudflareDeployment(target)
   }).pipe(
     Effect.provideService(FetchHttpClient.Fetch, fetchStub),
@@ -847,15 +982,17 @@ const driver = async (
     }
     const next = Math.min(
       ...due.map(item => item.at),
-      ...clock.stateUnsafe().sleeps.map(([deadline]) => deadline)
+      ...clock.stateUnsafe().sleeps.map(([deadline]) => deadline - EPOCH)
     )
     if (!Number.isFinite(next)) {
       break
     }
     finish = next
-    await Effect.runPromise(clock.setTime(next))
+    vi.setSystemTime(EPOCH + next)
+    await Effect.runPromise(clock.setTime(EPOCH + next))
   }
   await settle()
+  vi.useRealTimers()
   if (exit === undefined) {
     observe('outcome', {
       ok: false,
@@ -884,6 +1021,7 @@ const LAW_CEILINGS = 'the ceilings'
 const LAW_WAIT = 'the wait between polls'
 const LAW_TARGET = 'which deployment it polls'
 const LAW_LOGGED = 'every finished request is logged'
+const LAW_SAME = 'the deployment asked for'
 
 type Trace = ReadonlyArray<{checkpoint: string; value: unknown}>
 const value = (trace: Trace, checkpoint: string) =>
@@ -901,10 +1039,12 @@ const walk = (history: History, trace: Trace) => {
   const verdicts = requests.map((_item, index) => verdictOf(history, index))
   const last = requests.at(-1)
   const lastIndex = requests.length - 1
+  // The time ceiling cut the last request when its reply was due at or after
+  // PollTimeout: a reply at the deadline is too late.
   const cut =
     last !== undefined &&
     (last.end === undefined ||
-      last.start + durationOf(history, lastIndex) > last.end)
+      last.start + durationOf(history, lastIndex) >= history.timeoutMs)
   return {requests, outcome, finish, verdicts, last, lastIndex, cut}
 }
 
@@ -970,7 +1110,7 @@ const checkRetried = (history: History, trace: Trace) => {
           fails: true,
           timedOut: false,
           names:
-            own !== undefined && outcome.message.includes(own.names)
+            own !== undefined && outcome.message === own.names
               ? own.names
               : outcome.message
         }
@@ -1114,22 +1254,19 @@ const checkLogged = (history: History, trace: Trace) => {
   const {verdicts, cut} = walk(history, trace)
   const lines = (value(trace, 'debug') ?? []) as Array<string>
   const expected = (cut ? verdicts.slice(0, -1) : verdicts)
-    .map((verdict, index) =>
-      verdict.kind === 'transient' || verdict.kind === 'own'
-        ? verdict.text
+    .map((verdict, index) => {
+      if (verdict.kind === 'own' && verdict.line !== undefined) {
+        return verdict.line
+      }
+      return verdict.kind === 'transient' || verdict.kind === 'own'
+        ? `Status Of Deployment: ${verdict.text}`
         : stageLine(history, index)
-    )
+    })
     .filter(line => line !== undefined)
   return differs(
     'debug',
     LAW_LOGGED,
-    lines.map((line, index) =>
-      expected[index] !== undefined &&
-      line.startsWith('Status Of Deployment: ') &&
-      line.includes(expected[index])
-        ? expected[index]
-        : line
-    ),
+    lines,
     expected,
     'the debug lines of the poll'
   )
@@ -1179,6 +1316,39 @@ const checkWait = (history: History, trace: Trace) => {
   )
 }
 
+/**
+ * Law 7: polling by id, a reply with another deployment ends the poll at
+ * once with a message naming both ids.
+ */
+const checkSameDeployment = (history: History, trace: Trace) => {
+  if (bypassed(history)) {
+    return
+  }
+  const {outcome, verdicts, lastIndex, cut} = walk(history, trace)
+  const wrong = verdicts.findIndex(
+    verdict => verdict.kind === 'own' && verdict.line !== undefined
+  )
+  if (wrong === -1 || (cut && wrong === lastIndex)) {
+    return
+  }
+  return (
+    differs(
+      'requests',
+      LAW_SAME,
+      lastIndex,
+      wrong,
+      `polled again after request ${wrong} carried another deployment`
+    ) ??
+    differs(
+      'outcome',
+      LAW_SAME,
+      outcome,
+      {ok: false, tag: 'DeploymentMismatchError', message: WRONG_TEXT},
+      `the failure of request ${wrong}`
+    )
+  )
+}
+
 /** Law 5: every request asks for the target, by id or by listing. */
 const checkTarget = (history: History, trace: Trace) => {
   if (bypassed(history)) {
@@ -1205,6 +1375,7 @@ const reply = (overrides: Partial<Reply>): Reply => ({
   stageStatus: 'success',
   retryAfter: 'none',
   retrySeconds: 1,
+  sameId: true,
   listed: [],
   ...overrides
 })
@@ -1212,6 +1383,7 @@ const pending = reply({name: 'build', stageStatus: 'active'})
 const live = reply({})
 const base = (overrides: Partial<History>): History => ({
   mode: 'id',
+  defaults: false,
   intervalMs: 1000,
   timeoutMs: 61_003,
   countMax: 12,
@@ -1220,6 +1392,60 @@ const base = (overrides: Partial<History>): History => ({
 })
 
 const constructed = [
+  {
+    name: 'a 503 asks for 45 seconds',
+    states: ['Retry-After on a 5xx', 'a failure retried'],
+    build: (): History =>
+      base({
+        replies: [
+          reply({
+            kind: 'envelope',
+            status: 503,
+            retryAfter: 'seconds',
+            retrySeconds: 45
+          }),
+          live
+        ]
+      })
+  },
+  {
+    name: 'a 429 asks for a date already past',
+    states: ['Retry-After as a past date', 'a failure retried'],
+    build: (): History =>
+      base({
+        replies: [
+          reply({kind: 'rate-limited', retryAfter: 'past', retrySeconds: 7}),
+          live
+        ]
+      })
+  },
+  {
+    name: 'the deploy goes live as the time runs out',
+    states: ['a reply at the deadline', 'the time runs out during a request'],
+    build: (): History =>
+      base({timeoutMs: 1137, replies: [pending, reply({delay: 'short'})]})
+  },
+  {
+    name: 'the defaults give up after 10 minutes',
+    states: ['the defaults', 'gives up while pending'],
+    build: (): History =>
+      base({
+        defaults: true,
+        ...DEFAULTS,
+        replies: [{...pending, delay: 'long'}]
+      })
+  },
+  {
+    name: 'the defaults poll every second',
+    states: ['the defaults', 'ends on deploy success'],
+    build: (): History =>
+      base({defaults: true, ...DEFAULTS, replies: [pending, pending, live]})
+  },
+  {
+    name: 'Cloudflare answers with another deployment',
+    states: ['another deployment', 'fails at once'],
+    build: (): History => base({replies: [pending, reply({sameId: false})]})
+  },
   {
     name: 'PollCountMax 0',
     states: ['a ceiling out of range'],
@@ -1496,11 +1722,11 @@ const reached = (_history: History, _trace: unknown, expected: Expected) =>
   expected.reach
 
 const AUTHORITY_POLL =
-  'README.md, How it works: it "polls the deployment Wrangler just created every second, for up to 10 minutes, until it\'s live. A build still running after 10 minutes fails the step. So does a failed, canceled or skipped build"; the comment in pollOnce: only the deploy stage succeeding completes it.'
+  'README.md, How it works: it "polls the deployment Wrangler just created every second, for up to 10 minutes, until it\'s live. A build still running after 10 minutes fails the step. So does a failed, canceled or skipped build". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: only the deploy stage succeeding completes it, as the comment in pollOnceResult says.'
 const DECISIONS =
   'Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a request with no reply within 30 seconds is a passing failure; Retry-After is honoured; when a ceiling ends the poll, the timeout message names the last error; PollCountMax is the number of requests; without an id, the deployment must match the commit and the --branch value; a PollCountMax below 1 or a PollTimeout of 0 is a defect, checked by a law; every Cloudflare failure stays in the debug log, checked by a law.'
 const LIMITS =
-  "Replies are the shapes Cloudflare documents, not recorded ones, except the 8000009 body, which is Cloudflare's own. Retry-After on a Pages 429 is taken from Cloudflare's API rate-limit docs, not seen live. A wrong deployment id also answers 8000009, so it fails only when a ceiling runs out. Retry-After is checked on 429s only."
+  "Replies are the shapes Cloudflare documents, not recorded ones, except the 8000009 body, which is Cloudflare's own. Retry-After on a Pages 429 is taken from Cloudflare's API rate-limit docs, not seen live. A wrong deployment id also answers 8000009, so it fails only when a ceiling runs out."
 
 const common = {
   histories,
@@ -1520,18 +1746,12 @@ const lastStage = (status: string) => (trace: Trace) =>
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/ends',
   law: {
@@ -1554,18 +1774,12 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/retried',
   law: {
@@ -1620,24 +1834,18 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/ceilings',
   law: {
     statement:
-      'For every sequence of replies, the poll makes at most PollCountMax requests and runs at most PollTimeout; when either runs out it fails with "timed out after <PollTimeout> waiting for the deploy stage to complete.", followed by the last error when the last finished request failed. A PollCountMax below 1 or a PollTimeout of 0 fails as a defect before any request.',
-    authority: `README.md: "A build still running after 10 minutes fails the step"; Troubleshooting: "Status Of Deployment: timed out after 10m waiting for the deploy stage to complete." ${DECISIONS}`,
+      'For every sequence of replies, the poll makes at most PollCountMax requests and runs at most PollTimeout; when either runs out it fails with "timed out after <PollTimeout> waiting for the deploy stage to complete.", followed by the last error when the last finished request failed; a reply due at PollTimeout itself is too late. With no overrides, the ceilings are 10 minutes and 1000 requests. A PollCountMax below 1 or a PollTimeout of 0 fails as a defect before any request.',
+    authority: `README.md: "A build still running after 10 minutes fails the step"; Troubleshooting: "Status Of Deployment: timed out after 10m waiting for the deploy stage to complete." ${DECISIONS} Decision by Andy Kenward (GitHub andykenward), 2026-12-18: when a reply and PollTimeout tie, the timeout wins.`,
     limits: LIMITS
   },
   check: (history, trace) => checkCeilings(history, trace) ?? pass,
@@ -1676,24 +1884,18 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/wait',
   law: {
     statement:
-      "For every pair of requests in a row, the second starts the poll interval after the first one's reply, or as long as Retry-After asks after a 429 that sends it when that is longer, and no later; PollTimeout ends the poll between requests only when the next one was due at or after it.",
-    authority: `README.md, How it works: it "polls … every second". ${DECISIONS} Decision by Andy Kenward (GitHub andykenward), 2026-12-18: the wait is an upper bound as well as a lower one.`,
+      "For every pair of requests in a row, the second starts the poll interval after the first one's reply, or as long as Retry-After asks after a retried failure that sends it when that is longer, and no later; PollTimeout ends the poll between requests only when the next one was due at or after it.",
+    authority: `README.md, How it works: it "polls … every second". ${DECISIONS} Decision by Andy Kenward (GitHub andykenward), 2026-12-18: the wait is an upper bound as well as a lower one, and Retry-After is honoured on every failure the poll retries, as README.md says ("waiting longer when Cloudflare's Retry-After asks to").`,
     limits: LIMITS
   },
   check: (history, trace) => checkWait(history, trace) ?? pass,
@@ -1753,25 +1955,19 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/target',
   law: {
     statement:
-      "Given a deployment id, every request asks for that deployment; without one, the poll takes the newest listed deployment with the run's commit and the --branch value, and keeps polling until one is listed.",
+      "Given a deployment id, every request asks for that deployment; without one, the poll takes the first listed deployment with the run's commit and the --branch value, and keeps polling until one is listed.",
     authority: `README.md, Inputs, wrangler-version: "Versions too old to report the new deployment's id fall back to the most recent deployment for the commit and branch". ${DECISIONS}`,
-    limits: `${LIMITS} Cloudflare's spelling of the branch in deployment_trigger.metadata.branch is taken to be the --branch value.`
+    limits: `${LIMITS} Cloudflare's spelling of the branch in deployment_trigger.metadata.branch is taken to be the --branch value, and its listing to be newest first, so the first match is the newest.`
   },
   check: (history, trace) =>
     checkTarget(history, trace) ?? checkEnds(history, trace) ?? pass,
@@ -1789,6 +1985,22 @@ oracleProperty({
               }
             : observation
         )
+    },
+    {
+      name: 'polls the listing when given an id',
+      law: LAW_TARGET,
+      history: {constructed: 'a deploy stage succeeds after two pending polls'},
+      corrupt: trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'requests'
+            ? {
+                ...observation,
+                value: (observation.value as Array<Sent>).map((sent, index) =>
+                  index === 1 ? {...sent, path: LIST_PATH} : sent
+                )
+              }
+            : observation
+        )
     }
   ]
 })
@@ -1796,18 +2008,12 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: [
-    'src/common/cloudflare/deployment/status.ts#statusCloudflareDeployment',
+    'src/common/cloudflare/deployment/status.ts',
     'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
     'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
     'src/common/cloudflare/api/fetch-result.ts#unwrap',
     'src/common/cloudflare/api/fetch-result.ts#operationFailure',
-    'src/common/cloudflare/api/fetch-result.ts#errorReason',
-    'src/common/cloudflare/deployment/status.ts#pollOnce',
-    'src/common/cloudflare/deployment/status.ts#isTransientError',
-    'src/common/cloudflare/deployment/status.ts#isRetryable',
-    'src/common/cloudflare/deployment/status.ts#retryAfterMillis',
-    'src/common/cloudflare/deployment/status.ts#requestTimedOut',
-    'src/common/cloudflare/deployment/status.ts#pollOnceResult'
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
   ],
   id: 'pages-polling/logged',
   law: {
@@ -1841,6 +2047,43 @@ oracleProperty({
                 value: (observation.value as Array<string>).filter(
                   line => !line.startsWith('Status Of Deployment: {')
                 )
+              }
+            : observation
+        )
+    }
+  ]
+})
+
+oracleProperty({
+  ...common,
+  owns: [
+    'src/common/cloudflare/deployment/status.ts',
+    'src/common/cloudflare/deployment/get.ts#findCloudflareLatestDeployment',
+    'src/common/cloudflare/deployment/get.ts#getCloudflareDeployment',
+    'src/common/cloudflare/api/fetch-result.ts#unwrap',
+    'src/common/cloudflare/api/fetch-result.ts#operationFailure',
+    'src/common/cloudflare/api/fetch-result.ts#errorReason'
+  ],
+  id: 'pages-polling/same-deployment',
+  law: {
+    statement:
+      'Polling by deployment id, for every reply that carries a deployment with another id, the poll ends at once and fails with "Status Of Deployment: Cloudflare answered with deployment <its id>, not <the id asked for>."; it never reports that deployment as this one.',
+    authority:
+      'Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a reply with another deployment fails the poll with a typed error, rather than being taken as this deploy or ignored.',
+    limits: LIMITS
+  },
+  check: (history, trace) => checkSameDeployment(history, trace) ?? pass,
+  calibrations: [
+    {
+      name: 'reports the other deployment as live',
+      law: LAW_SAME,
+      history: {constructed: 'Cloudflare answers with another deployment'},
+      corrupt: trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'outcome'
+            ? {
+                ...observation,
+                value: {ok: true, id: OTHER_ID, status: 'success'}
               }
             : observation
         )
