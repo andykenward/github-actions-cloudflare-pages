@@ -1,5 +1,11 @@
 # github-actions-cloudflare-pages
 
+## 3.7.2
+
+### Patch Changes
+
+- [#1059](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1059) [`53a7b43`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/53a7b438cfa6d9d3ec474d0ea08188eb2e7966cc) Thanks [@andykenward](https://github.com/andykenward)! - Fix the delete action deleting the live deployment on `main` with `keep-latest`. `keep-latest` now counts each Cloudflare product in each GitHub Environment separately, so a preview recorded on `main` (such as a fork pull request's `workflow_run` deploy) no longer pushes out the newest production deployment. Environment names are compared ignoring case, as GitHub does. Deployments another tool made on the same branch (GitHub Pages, Vercel) are skipped, logged with a count, and no longer take a `keep-latest` slot or fail the step with "Payload is not valid". A payload of the deploy actions' shape that no longer decodes, or that records an empty Cloudflare id or name, is skipped the same way, with a warning that names up to 10 of them; the deploy actions no longer write such a payload. A deployment GitHub lists twice, when a deploy lands while the action pages through the list, is now counted and deleted once. With `keep-latest: 0` and no `github-environment`, a Workers Preview the branch deploys to is now always deleted whole, even when it holds deployments GitHub has no record of or ones another branch made through the `branch` input; with `github-environment` set, a Preview holding the branch's deployments from another environment is kept, with a warning. A Preview listing exactly 100 deployments, all deleted by this run, is no longer kept.
+
 ## 3.7.1
 
 ### Patch Changes
