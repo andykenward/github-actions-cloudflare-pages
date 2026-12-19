@@ -152,10 +152,12 @@ const pollOnceResult = (
   // stage succeeding completes it. Anything else — an earlier stage done, or
   // a stage `idle` / `active` — is still running, as wrangler also treats it.
   // A skipped stage never resumes, so waiting on it only ends in the timeout.
-  if (status === 'failure' || status === 'canceled' || status === 'skipped') {
-    return Effect.succeed({deployment, status})
-  }
-  if (status === 'success' && name === 'deploy') {
+  if (
+    status === 'failure' ||
+    status === 'canceled' ||
+    status === 'skipped' ||
+    (status === 'success' && name === 'deploy')
+  ) {
     return Effect.succeed({deployment, status})
   }
   return Effect.fail(new DeploymentPendingError())
@@ -174,8 +176,10 @@ const pollOnce = Effect.fn('pollOnce')(function* ({
       ? findCloudflareLatestDeployment(endpoint)
       : getCloudflareDeployment({...endpoint, deploymentId})
   ).pipe(
-    Effect.timeout(REQUEST_TIMEOUT),
-    Effect.catchTag('TimeoutError', () => Effect.fail(requestTimedOut())),
+    Effect.timeoutOrElse({
+      duration: REQUEST_TIMEOUT,
+      orElse: () => Effect.fail(requestTimedOut())
+    }),
     Effect.flatMap(deployment => pollOnceResult(deployment, deploymentId))
   )
 })
@@ -224,26 +228,25 @@ const isRetryable =
     (Predicate.isTagged(error, 'CloudflareApiError') &&
       isTransientError(error, byId))
 
-const MILLIS_PER_SECOND = 1000
 const DELTA_SECONDS_PATTERN = /^\d+$/u
 
 /**
  * How long the last failure's `Retry-After` asks to wait from `now`:
  * delay-seconds or an HTTP date, as wrangler reads it. Anything else gives
- * `NaN`, and a date already past a negative wait; `Duration.max` with the
- * interval ignores both.
+ * zero (`Duration.millis(NaN)`), and a date already past a negative wait;
+ * `Duration.max` with the interval ignores both.
  */
-const retryAfterMillis = (
+const retryAfter = (
   failure: Option.Option<CloudflareApiError>,
   now: number
-): number => {
+): Duration.Duration => {
   const header =
     Option.isSome(failure) && 'retryAfter' in failure.value.reason
       ? failure.value.reason.retryAfter
       : ''
   return DELTA_SECONDS_PATTERN.test(header)
-    ? Number(header) * MILLIS_PER_SECOND
-    : Date.parse(header) - now
+    ? Duration.seconds(Number(header))
+    : Duration.millis(Date.parse(header) - now)
 }
 
 /**
@@ -257,19 +260,15 @@ const statusCloudflareDeploymentWait =
     requestStart: Ref.Ref<number>
   ) =>
   ({duration}: {duration: Duration.Input}) =>
-    Effect.all([Ref.get(lastFailure), Clock.currentTimeMillis]).pipe(
-      Effect.map(([failure, now]) => ({
-        now,
-        wait: Duration.max(
-          Duration.fromInputUnsafe(duration),
-          Duration.millis(retryAfterMillis(failure, now))
-        )
-      })),
-      Effect.tap(({now, wait}) =>
-        Ref.set(requestStart, now + Duration.toMillis(wait))
-      ),
-      Effect.map(({wait}) => wait)
-    )
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const wait = Duration.max(
+        Duration.fromInputUnsafe(duration),
+        retryAfter(yield* Ref.get(lastFailure), now)
+      )
+      yield* Ref.set(requestStart, now + Duration.toMillis(wait))
+      return wait
+    })
 
 /**
  * The failure a ceiling names. When the time runs out at the instant the
