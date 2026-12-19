@@ -25,6 +25,7 @@ import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deploymen
 import {
   MOCK_API_PATH_DEPLOYMENT,
   MOCK_API_PATH_DEPLOYMENTS,
+  onBranch,
   MOCK_DEPLOYMENT_ID,
   setMockApi
 } from '@/tests/helpers/api.js'
@@ -147,7 +148,7 @@ describe('createCloudflareDeployment', () => {
 
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENTS,
-          RESPONSE_DEPLOYMENTS,
+          onBranch(RESPONSE_DEPLOYMENTS, 'mock-github-head-ref'),
           200
         )
 
@@ -247,7 +248,7 @@ describe('createCloudflareDeployment', () => {
           ['Environment:', `production`],
           [
             'Branch:',
-            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/main'><code>main</code></a>`
+            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/mock-github-head-ref'><code>mock-github-head-ref</code></a>`
           ],
           [
             'Commit Hash:',
@@ -287,7 +288,7 @@ describe('createCloudflareDeployment', () => {
 
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENTS,
-          RESPONSE_DEPLOYMENTS,
+          onBranch(RESPONSE_DEPLOYMENTS, 'pr-123'),
           200
         )
 
@@ -376,7 +377,8 @@ describe('createCloudflareDeployment', () => {
           accountId: 'mock-cloudflare-account-id',
           projectName: 'mock-cloudflare-project-name',
           directory: 'mock-directory',
-          wranglerVersion: WRANGLER_VERSION
+          wranglerVersion: WRANGLER_VERSION,
+          branch: `x'><script>alert(1)</script>`
         })
 
         const table = vi.mocked(summary.addTable).mock.calls[0]?.[0]

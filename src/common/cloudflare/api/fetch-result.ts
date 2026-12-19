@@ -1,9 +1,9 @@
+import type * as HttpClientError from 'effect/http/HttpClientError'
 import type * as HttpClientResponse from 'effect/http/HttpClientResponse'
 
 import {STATUS_CODES} from 'node:http'
 
 import * as Effect from 'effect/Effect'
-import * as HttpClientError from 'effect/http/HttpClientError'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
@@ -56,19 +56,20 @@ const fail = (
 ): Result.Result<never, CloudflareApiError> =>
   Result.fail(CloudflareApiError.from(reason))
 
-/** The response's URL: where a redirect ended, else where the request went. */
-const responseUrl = (response: HttpClientResponse.HttpClientResponse): string =>
-  response.url || response.request.url
+/** How long the response asks a client to wait before it tries again. */
+const retryAfter = (response: HttpClientResponse.HttpClientResponse): string =>
+  response.headers['retry-after'] ?? ''
 
 /** A response whose body is no envelope, e.g. an HTML 502 from the edge. */
 const httpError = (
   response: HttpClientResponse.HttpClientResponse
 ): HttpError =>
   new HttpError({
-    url: responseUrl(response),
+    url: response.url,
     status: response.status,
     // `effect/http` doesn't carry the reason phrase; Node knows the standard one.
-    statusText: STATUS_CODES[response.status] ?? ''
+    statusText: STATUS_CODES[response.status] ?? '',
+    retryAfter: retryAfter(response)
   })
 
 /** An envelope reporting failure, with the status it came with. */
@@ -77,9 +78,10 @@ const apiErrors = (
   {errors}: Envelope
 ): ApiErrors =>
   new ApiErrors({
-    url: responseUrl(response),
+    url: response.url,
     status: response.status,
-    errors: errors ?? []
+    errors: errors ?? [],
+    retryAfter: retryAfter(response)
   })
 
 /** Why a non-2xx response failed: its envelope's errors, or just its status. */
@@ -114,7 +116,7 @@ export const unwrap = <R>(
     Result.flatMap(() => {
       const [{result}, response] = clientResponse
       return result === null || result === undefined
-        ? fail(new MissingResult({url: responseUrl(response)}))
+        ? fail(new MissingResult({url: response.url}))
         : Result.succeed(result)
     })
   )
@@ -130,27 +132,23 @@ export const unwrapSuccess = (
  * with: the envelope's errors when the response carried one, its status when
  * it didn't, or the transport's cause when there was no response at all.
  */
-export const operationFailure = Effect.fnUntraced(function* (
+export const operationFailure = (
   error: OperationError
-): Effect.fn.Return<never, CloudflareApiError> {
-  // A 4xx whose body the client already parsed.
-  if (!HttpClientError.isHttpClientError(error)) {
-    return yield* CloudflareApiError.from(
-      errorReason(error.response, error.cause)
+): Effect.Effect<never, CloudflareApiError> => {
+  // The request never got a response: a network error, or an aborted fetch.
+  if (error.response === undefined) {
+    return Effect.fail(
+      CloudflareApiError.from(new RequestError({cause: error.cause ?? error}))
     )
   }
   const {response} = error
-  // The request never got a response: a network error, or an aborted fetch.
-  if (response === undefined) {
-    return yield* CloudflareApiError.from(
-      new RequestError({cause: error.reason.cause ?? error})
+  // A 4xx whose body the client parsed, any other status, or a body that
+  // didn't parse. The body is cached, so reading it again costs nothing; one
+  // that isn't JSON is the `HttpError` case itself, not a failure to report.
+  return response.json.pipe(
+    Effect.catchTag('HttpClientError', () => Effect.void),
+    Effect.flatMap(body =>
+      Effect.fail(CloudflareApiError.from(errorReason(response, body)))
     )
-  }
-  // Any other status, or a body that didn't parse. The body is cached, so
-  // reading it again costs nothing; one that isn't JSON is the `HttpError`
-  // case itself, not a failure to report.
-  const body: unknown = yield* response.json.pipe(
-    Effect.catchTag('HttpClientError', () => Effect.void)
   )
-  return yield* CloudflareApiError.from(errorReason(response, body))
-})
+}

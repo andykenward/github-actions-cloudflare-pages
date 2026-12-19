@@ -15,7 +15,11 @@ import {DeployLayer, run} from '@/deploy/main.js'
 import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
 import {INPUT_KEY_WRANGLER_COMMENT_OUTPUT} from '@/input-keys'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
-import {MOCK_API_PATH_DEPLOYMENTS, setMockApi} from '@/tests/helpers/api.js'
+import {
+  MOCK_API_PATH_DEPLOYMENTS,
+  onBranch,
+  setMockApi
+} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -64,7 +68,7 @@ describe('deploy', () => {
       })
       mockApi.interceptCloudflare(
         MOCK_API_PATH_DEPLOYMENTS,
-        RESPONSE_DEPLOYMENTS,
+        onBranch(RESPONSE_DEPLOYMENTS, 'mock-github-head-ref'),
         200
       )
       mockApi.interceptGithub(

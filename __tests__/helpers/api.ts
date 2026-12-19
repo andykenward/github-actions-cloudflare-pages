@@ -14,6 +14,39 @@ import type {
  */
 const CLOUDFLARE_HEADERS = {authorization: 'Bearer mock-cloudflare-api-token'}
 
+/**
+ * A deployments listing whose newest deployment was made on `branch`: without
+ * a deployment id, the poll takes the commit's deployment on the `--branch`
+ * value only.
+ */
+export const onBranch = <
+  T extends {
+    result: ReadonlyArray<{
+      deployment_trigger: {metadata: Record<string, unknown>}
+    }>
+  }
+>(
+  response: T,
+  branch: string
+): T => {
+  const [first, ...rest] = response.result
+  return first === undefined
+    ? response
+    : {
+        ...response,
+        result: [
+          {
+            ...first,
+            deployment_trigger: {
+              ...first.deployment_trigger,
+              metadata: {...first.deployment_trigger.metadata, branch}
+            }
+          },
+          ...rest
+        ]
+      }
+}
+
 export const setMockApi = () => {
   return getMockApi()
 }

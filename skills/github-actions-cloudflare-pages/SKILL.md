@@ -141,5 +141,6 @@ A failed, canceled or skipped Cloudflare build fails the step with `Create Deplo
 | `GitHub Action event name '<name>' not supported.`                         | Trigger on `push`, `pull_request`, `workflow_dispatch` or `workflow_run`.                         |
 | `No pull request found in workflow_run event matching head branch and sha` | A fork or branch with no pull request — pass `pr-number` (see the fork example).                  |
 | `… waiting for the deploy stage to complete`                               | Cloudflare didn't finish within 10 minutes — check the build in the Cloudflare dashboard.         |
+| `Cloudflare answered with deployment <id>, not <id>.`                      | Cloudflare returned another deployment than Wrangler reported — re-run the job.                   |
 | `Wrangler: timed out after 30m`                                            | The upload ran for 30 minutes — check `directory` isn't far larger than intended.                 |
-| The job is cancelled at its time limit                                     | Raise `timeout-minutes` to at least 15.                                                           |
+| The job is cancelled at its time limit                                     | Raise `timeout-minutes` to cover earlier steps, the upload and the 10-minute wait.                |
