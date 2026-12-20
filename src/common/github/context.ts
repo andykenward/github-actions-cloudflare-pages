@@ -64,17 +64,17 @@ interface GitHubContextShape {
 const getGitHubContextRepo = (event: WorkflowEvent): Repo => {
   const [owner, repo, ...rest] = process.env.GITHUB_REPOSITORY?.split('/') ?? []
 
-  if (!owner || !repo || rest.length > 0) {
-    return raise(
-      "context.repo: requires a GITHUB_REPOSITORY environment variable like 'owner/repo'"
-    )
-  }
-
-  const node_id =
-    event.payload.repository?.node_id ||
-    raise('context.repo: no repo node_id in payload')
-
-  return {owner, repo, node_id}
+  return owner && repo && rest.length === 0
+    ? {
+        owner,
+        repo,
+        node_id:
+          event.payload.repository?.node_id ||
+          raise('context.repo: no repo node_id in payload')
+      }
+    : raise(
+        "context.repo: requires a GITHUB_REPOSITORY environment variable like 'owner/repo'"
+      )
 }
 
 /** The events a run's branch can be read from; every other one fails. */
@@ -133,10 +133,9 @@ const getGitHubContextSha = (event: WorkflowEvent): string => {
     event.eventName === 'workflow_run'
       ? event.payload.workflow_run.head_sha
       : process.env.GITHUB_SHA
-  if (!COMMIT_SHA.test(sha)) {
-    return raise(`context: '${sha}' is not a commit sha`)
-  }
-  return sha
+  return COMMIT_SHA.test(sha)
+    ? sha
+    : raise(`context: '${sha}' is not a commit sha`)
 }
 
 /**
@@ -154,12 +153,16 @@ const getGitHubContextRef = (event: WorkflowEvent, branch: string): string => {
   return event.payload.ref || raise('context: no ref')
 }
 
-const getGitHubContext = (): GitHubContextShape => {
+const getGitHubContextEvent = (): WorkflowEvent => {
   const event = getWorkflowEvent()
-  if (!CONTEXT_EVENT_NAMES.has(event.eventName)) {
-    // The deploy actions' own check words it so; the README quotes it.
-    return raise(`GitHub Action event name '${event.eventName}' not supported.`)
-  }
+  // The deploy actions' own check words it so; the README quotes it.
+  return CONTEXT_EVENT_NAMES.has(event.eventName)
+    ? event
+    : raise(`GitHub Action event name '${event.eventName}' not supported.`)
+}
+
+const getGitHubContext = (): GitHubContextShape => {
+  const event = getGitHubContextEvent()
 
   // Set on every runner; the fallback is for running the built action locally.
   const graphqlEndpoint =
