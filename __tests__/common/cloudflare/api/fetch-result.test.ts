@@ -354,7 +354,7 @@ describe(CloudflareApiError, () => {
 
   const apiErrors = (errors: ReadonlyArray<FetchError>) =>
     CloudflareApiError.from(
-      new ApiErrors({url: RESOURCE_URL, status: 403, errors})
+      new ApiErrors({url: RESOURCE_URL, status: 403, errors, retryAfter: ''})
     )
 
   test('puts every error in the message', () => {

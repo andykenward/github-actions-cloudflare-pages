@@ -9,7 +9,11 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {CloudflareApi} from '@/common/cloudflare/api/client.js'
+import {
+  CloudflareApi,
+  CloudflareApiError
+} from '@/common/cloudflare/api/client.js'
+import {ApiErrors} from '@/common/cloudflare/api/error.js'
 import {
   PollCountMax,
   PollTimeout,
@@ -49,7 +53,8 @@ const IdleCloudflare = Layer.succeed(
 
 const API_ENDPOINT = {
   accountId: MOCK_ACCOUNT_ID,
-  projectName: MOCK_PROJECT_NAME
+  projectName: MOCK_PROJECT_NAME,
+  branch: 'main'
 }
 
 type LatestStage = PagesDeployment['latest_stage']
@@ -224,13 +229,13 @@ describe('statusCloudflareDeployment', () => {
     Effect.gen(function* () {
       expect.assertions(1)
 
-      // `times: 2` steps the schedule twice after the first poll: three polls.
+      // `PollCountMax` counts requests: two, then it gives up.
       mockApi
         .interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENTS,
           RESPONSE_DEPLOYMENTS_IDLE
         )
-        .times(3)
+        .times(2)
 
       const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
 
@@ -256,6 +261,121 @@ describe('statusCloudflareDeployment', () => {
           'Status Of Deployment: timed out after 10m waiting for the deploy stage to complete.'
       })
     }).pipe(Effect.provide(Layer.mergeAll(IdleCloudflare, GitHubContext.layer)))
+  )
+
+  it.effect('gives up on a request with no reply after 30 seconds', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const fiber = yield* Effect.forkChild(
+        Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
+      )
+      yield* TestClock.adjust(Duration.seconds(30))
+
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        _tag: 'DeploymentPollTimeoutError',
+        message:
+          'Status Of Deployment: timed out after 10m waiting for the deploy stage to complete. Last error: no reply from Cloudflare within 30s'
+      })
+    }).pipe(
+      Effect.provide(Layer.succeed(PollCountMax, 1)),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            CloudflareApi,
+            CloudflareApi.of({
+              result: () => Effect.never,
+              success: () => Effect.void
+            })
+          ),
+          GitHubContext.layer
+        )
+      )
+    )
+  )
+
+  it.effect('names a later request whose 30 seconds end with the window', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // The second request starts after the 1 s interval, and its own 30 s
+      // end with the 31 s window: it has finished, so it is the error named.
+      const unavailable = CloudflareApiError.from(
+        new ApiErrors({
+          url: 'https://api.cloudflare.com/x',
+          status: 503,
+          errors: [],
+          retryAfter: ''
+        })
+      )
+      let requestCount = 0
+      const api = CloudflareApi.of({
+        result: () =>
+          Effect.suspend(() => {
+            requestCount++
+            return requestCount === 1 ? Effect.fail(unavailable) : Effect.never
+          }),
+        success: () => Effect.void
+      })
+      const fiber = yield* Effect.forkChild(
+        Effect.flip(statusCloudflareDeployment(API_ENDPOINT)).pipe(
+          Effect.provideService(CloudflareApi, api)
+        )
+      )
+      yield* TestClock.adjust(Duration.seconds(1))
+      yield* TestClock.adjust(Duration.seconds(30))
+
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        _tag: 'DeploymentPollTimeoutError',
+        message:
+          'Status Of Deployment: timed out after 31s waiting for the deploy stage to complete. Last error: no reply from Cloudflare within 30s'
+      })
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(PollTimeout, Duration.seconds(31)),
+          GitHubContext.layer
+        )
+      )
+    )
+  )
+
+  it.effect("waits as long as a 429's Retry-After asks", () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      let requestCount = 0
+      const rateLimited = CloudflareApiError.from(
+        new ApiErrors({
+          url: 'https://api.cloudflare.com/x',
+          status: 429,
+          errors: [],
+          retryAfter: '7'
+        })
+      )
+      const api = CloudflareApi.of({
+        result: () =>
+          Effect.suspend(() => {
+            requestCount++
+            return requestCount === 1
+              ? Effect.fail(rateLimited)
+              : Effect.succeed(
+                  withLatestStage('deploy', 'success').result as never
+                )
+          }),
+        success: () => Effect.void
+      })
+      const fiber = yield* Effect.forkChild(
+        statusCloudflareDeployment(API_ENDPOINT).pipe(
+          Effect.provideService(CloudflareApi, api)
+        )
+      )
+      yield* TestClock.adjust(Duration.millis(6999))
+      expect(requestCount).toBe(1)
+      yield* TestClock.adjust(Duration.millis(1))
+      yield* Fiber.join(fiber)
+      expect(requestCount).toBe(2)
+    }).pipe(Effect.provide(GitHubContext.layer))
   )
 
   it.live.each([
@@ -335,11 +455,10 @@ describe('statusCloudflareDeployment', () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
-  it.live('fails with the last transient error once the polls run out', () =>
+  it.live('names the last transient error once the polls run out', () =>
     Effect.gen(function* () {
       expect.assertions(1)
 
-      // `PollCountMax` 1 allows one retry: two 502s exhaust it.
       mockApi
         .interceptCloudflareRaw(MOCK_API_PATH_DEPLOYMENTS, 'GET')
         .reply(502, '<html>Bad Gateway</html>')
@@ -347,12 +466,32 @@ describe('statusCloudflareDeployment', () => {
 
       const error = yield* Effect.flip(statusCloudflareDeployment(API_ENDPOINT))
 
-      expect(error).toMatchObject({
-        _tag: 'CloudflareApiError',
-        reason: {_tag: 'HttpError', status: 502}
-      })
+      expect(error.message).toBe(
+        `Status Of Deployment: timed out after 10m waiting for the deploy stage to complete. Last error: A request to the Cloudflare API (https://api.cloudflare.com${MOCK_API_PATH_DEPLOYMENTS}) failed: 502 Bad Gateway`
+      )
     }).pipe(
-      Effect.provide(Layer.succeed(PollCountMax, 1)),
+      Effect.provide(Layer.succeed(PollCountMax, 2)),
+      Effect.provide(TestLayer)
+    )
+  )
+
+  it.live("skips the commit's deployment on another branch", () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // The commit's only deployment was made on `main`, a production deploy
+      // of the same commit; this deploy is on `feature`.
+      mockApi
+        .interceptCloudflare(MOCK_API_PATH_DEPLOYMENTS, RESPONSE_DEPLOYMENTS)
+        .times(2)
+
+      const error = yield* Effect.flip(
+        statusCloudflareDeployment({...API_ENDPOINT, branch: 'feature'})
+      )
+
+      expect(error._tag).toBe('DeploymentPollTimeoutError')
+    }).pipe(
+      Effect.provide(Layer.succeed(PollCountMax, 2)),
       Effect.provide(TestLayer)
     )
   )
@@ -423,4 +562,94 @@ describe('statusCloudflareDeployment with a deployment id', () => {
       expect(deployment.id).toBe(RESPONSE_DEPLOYMENTS.result[0]?.id)
     }).pipe(Effect.provide(TestLayer))
   )
+
+  it.live('retries a deployment Cloudflare does not find yet', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // Cloudflare answers this at times for a deployment created a moment
+      // before; the next request finds it.
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_DEPLOYMENT,
+        DEPLOYMENT_NOT_FOUND,
+        404
+      )
+      mockApi.interceptCloudflare(
+        MOCK_API_PATH_DEPLOYMENT,
+        deploymentResponse('success')
+      )
+
+      const {status} = yield* statusCloudflareDeployment({
+        ...API_ENDPOINT,
+        deploymentId: MOCK_DEPLOYMENT_ID
+      })
+
+      expect(status).toBe('success')
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.live('names the missing deployment once the polls run out', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi
+        .interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENT,
+          DEPLOYMENT_NOT_FOUND,
+          404
+        )
+        .times(2)
+
+      const error = yield* Effect.flip(
+        statusCloudflareDeployment({
+          ...API_ENDPOINT,
+          deploymentId: MOCK_DEPLOYMENT_ID
+        })
+      )
+
+      expect(error.message).toBe(
+        `Status Of Deployment: timed out after 10m waiting for the deploy stage to complete. Last error: A request to the Cloudflare API (https://api.cloudflare.com${MOCK_API_PATH_DEPLOYMENT}) failed. ${DEPLOYMENT_NOT_FOUND.errors[0]?.message} [code: 8000009]`
+      )
+    }).pipe(
+      Effect.provide(Layer.succeed(PollCountMax, 2)),
+      Effect.provide(TestLayer)
+    )
+  )
+
+  it.live('fails at once when Cloudflare answers with another id', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const response = deploymentResponse('success')
+      mockApi.interceptCloudflare(MOCK_API_PATH_DEPLOYMENT, {
+        ...response,
+        result: {...response.result, id: 'another-deployment'}
+      })
+
+      const error = yield* Effect.flip(
+        statusCloudflareDeployment({
+          ...API_ENDPOINT,
+          deploymentId: MOCK_DEPLOYMENT_ID
+        })
+      )
+
+      expect(error.message).toBe(
+        `Status Of Deployment: Cloudflare answered with deployment another-deployment, not ${MOCK_DEPLOYMENT_ID}.`
+      )
+    }).pipe(Effect.provide(TestLayer))
+  )
 })
+
+/** Cloudflare's answer, with HTTP 404, for a deployment id it doesn't know. */
+const DEPLOYMENT_NOT_FOUND = {
+  result: null,
+  success: false,
+  errors: [
+    {
+      code: 8_000_009,
+      message:
+        'The deployment ID you have specified does not exist. Update the deployment ID and try again. '
+    }
+  ],
+  messages: []
+}
