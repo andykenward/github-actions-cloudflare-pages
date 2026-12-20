@@ -50,8 +50,7 @@
  * the previous reply: the interval, or what a retried failure's
  * `Retry-After` asks when that is longer, and no later. So the time ceiling
  * ends the poll between requests only when the next one was due at or after
- * it. A `Retry-After: 7` read as a date is 1 July 2001, already past, and
- * would poll after the interval instead of 7 s. Without a deployment id it
+ * it. Without a deployment id it
  * takes the first listed deployment with the run's commit and branch. Each
  * bound left unset is production's default: 1 s, 10 minutes and 1000
  * requests. A `PollCountMax` below 1 or
@@ -150,7 +149,8 @@ const REQUEST_TIMEOUT_MS = 30_000
  * `rate-limited` a 429 envelope that may carry `Retry-After`, as an `html`
  * 429 may; `not-envelope` JSON that is no envelope, with the given status;
  * `missing` Cloudflare's "deployment does not exist" envelope (code 8000009)
- * with the given status.
+ * with the given status. `no-result` is a success envelope whose `result` is
+ * null, `no-result-key` one that has no `result` at all.
  */
 type Kind =
   | 'stage'
@@ -158,6 +158,7 @@ type Kind =
   | 'html'
   | 'not-json'
   | 'no-result'
+  | 'no-result-key'
   | 'network'
   | 'rate-limited'
   | 'not-envelope'
@@ -204,8 +205,6 @@ type History = {
 const ENVELOPE_STATUSES = [
   200, 400, 401, 403, 404, 408, 409, 425, 429, 499, 500, 502, 503, 504, 520, 522
 ] as const
-/** What an `html` reply drawn with status 200 sends instead: no page is a 200. */
-const HTML_STATUS_FOR_200 = 400
 const INTERVALS = [0, 1000, 2500] as const
 // 1 is the shortest PollTimeout that runs. 1137 is when a reply 137 ms long
 // to a second request at 1000 ms arrives: a tie, which the timeout wins.
@@ -228,6 +227,7 @@ const replyArbitrary = fc.record({
     {arbitrary: fc.constant<Kind>('html'), weight: 1},
     {arbitrary: fc.constant<Kind>('not-json'), weight: 1},
     {arbitrary: fc.constant<Kind>('no-result'), weight: 1},
+    {arbitrary: fc.constant<Kind>('no-result-key'), weight: 1},
     {arbitrary: fc.constant<Kind>('network'), weight: 1},
     {arbitrary: fc.constant<Kind>('rate-limited'), weight: 2},
     {arbitrary: fc.constant<Kind>('not-envelope'), weight: 1},
@@ -423,8 +423,7 @@ const failureVerdict = (
       }
     }
     case 'html': {
-      const status = htmlStatus(reply)
-      return failureCode(status, `${failed}: ${statusText(status)}`)
+      return failureCode(reply.status, `${failed}: ${statusText(reply.status)}`)
     }
     case 'not-envelope': {
       return failureCode(reply.status, `${failed}: ${statusText(reply.status)}`)
@@ -439,7 +438,8 @@ const failureVerdict = (
     case 'not-json': {
       return {kind: 'own', text: `${failed}: 200 OK`}
     }
-    case 'no-result': {
+    case 'no-result':
+    case 'no-result-key': {
       return {kind: 'own', text: `${failed}: response missing 'result'`}
     }
     default: {
@@ -447,9 +447,6 @@ const failureVerdict = (
     }
   }
 }
-
-const htmlStatus = (reply: Reply) =>
-  reply.status === 200 ? HTML_STATUS_FOR_200 : reply.status
 
 /** A reply with HTTP headers, which may carry `Retry-After`. */
 const sendsHeaders = (reply: Reply) =>
@@ -509,6 +506,8 @@ const waitOf = (history: History, index: number, end: number) => {
   const asked = {
     none: 0,
     garbage: 0,
+    // Whole seconds, never a date: `Date.parse('7')` is 1 July 2001, already
+    // past, which would wait the interval instead of 7 s.
     seconds: reply.retrySeconds * 1000,
     date: Math.floor((end + reply.retrySeconds * 1000) / 1000) * 1000 - end,
     past: Math.floor((end - reply.retrySeconds * 1000) / 1000) * 1000 - end
@@ -577,6 +576,98 @@ const missingWith = (reply: Reply, status: 'a 404' | 'another') =>
 /** A ceiling no production caller sets: law 3 says it fails before any request. */
 const bypassed = (history: History) =>
   history.countMax < 1 || history.timeoutMs <= 0
+
+/** A listed deployment of the run's commit on the `--branch` value. */
+const matches = (listed: Listed) => listed.thisCommit && listed.thisBranch
+
+/**
+ * The edges of laws 1 to 5 where a nearby wrong rule gives the same answer
+ * everywhere else: the first 5xx, a 5xx Node has no reason phrase for,
+ * PollCountMax 1, each 200 that fails, a 404 by id that is no missing
+ * deployment, an older match listed after a newer one, an earlier stage
+ * that succeeded, and a ceiling before any request finished.
+ */
+const boundaryReach = (
+  history: History,
+  run: ReturnType<typeof nominal>,
+  verdicts: Array<Verdict>,
+  replies: Array<Reply>
+) => {
+  const retried = (test: (reply: Reply) => boolean) =>
+    verdicts
+      .slice(0, -1)
+      .some(
+        (verdict, index) =>
+          verdict.kind === 'transient' &&
+          answered(replies[index]!) &&
+          test(replies[index]!)
+      )
+  const replied = (test: (reply: Reply) => boolean) =>
+    replies.some(reply => answered(reply) && test(reply))
+  const pages = (reply: Reply) =>
+    reply.kind === 'html' || reply.kind === 'not-envelope'
+  return [
+    retried(
+      reply =>
+        reply.status === 500 && (pages(reply) || reply.kind === 'envelope')
+    ) && 'a 500 retried',
+    retried(
+      reply =>
+        reply.status >= 500 &&
+        STATUS_CODES[reply.status] === undefined &&
+        pages(reply)
+    ) && 'a 5xx without a reason phrase retried',
+    history.countMax === 1 && 'a PollCountMax of 1',
+    replied(reply => reply.kind === 'no-result') && 'a 200 with result null',
+    replied(reply => reply.kind === 'no-result-key') &&
+      'a 200 without a result',
+    replied(reply => reply.kind === 'not-json') && 'a 200 that is not JSON',
+    replied(reply => reply.kind === 'html' && reply.status === 200) &&
+      'an HTML 200',
+    history.mode === 'id' &&
+      replied(reply => reply.kind === 'envelope' && reply.status === 404) &&
+      'a 404 by id with another code',
+    history.mode === 'list' &&
+      replied(reply => {
+        const listed = reply.listed.filter(matches)
+        return (
+          reply.kind === 'stage' &&
+          listed.length > 1 &&
+          !ends(listed[0]!.name, listed[0]!.status) &&
+          listed.slice(1).some(item => ends(item.name, item.status))
+        )
+      }) &&
+      'an older match ended, the newest still running',
+    history.mode === 'id' &&
+      verdicts
+        .slice(0, -1)
+        .some(
+          (verdict, index) =>
+            verdict.kind === 'pending' &&
+            replies[index]!.stageStatus === 'success' &&
+            replies[index]!.name !== 'deploy'
+        ) &&
+      'an earlier stage succeeded',
+    history.mode === 'id' &&
+      verdicts
+        .slice(0, -1)
+        .some(
+          (verdict, index) =>
+            verdict.kind === 'pending' &&
+            replies[index]!.name === 'deploy' &&
+            replies[index]!.kind === 'stage'
+        ) &&
+      'the deploy stage still running',
+    run.end !== 'ended' &&
+      run.end !== 'own' &&
+      run.lastCompleted?.kind === 'transient' &&
+      run.lastCompleted.text.startsWith('oracle network failure') &&
+      'gives up after a network failure',
+    run.end === 'mid-request' &&
+      run.requests === 1 &&
+      'the time runs out during the first request'
+  ]
+}
 
 const modelOf = (history: History): Expected => {
   if (bypassed(history)) {
@@ -674,7 +765,7 @@ const modelOf = (history: History): Expected => {
     replies.some(
       reply =>
         reply.kind === 'html' &&
-        htmlStatus(reply) === 429 &&
+        reply.status === 429 &&
         reply.retryAfter === 'seconds' &&
         reply.delay !== 'silent' &&
         reply.delay !== 'over'
@@ -717,7 +808,8 @@ const modelOf = (history: History): Expected => {
         reply =>
           !reply.listed.some(listed => listed.thisCommit && listed.thisBranch)
       ) &&
-      'not listed yet'
+      'not listed yet',
+    ...boundaryReach(history, run, verdicts, replies)
   ].filter((state): state is string => typeof state === 'string')
   return {reach}
 }
@@ -804,6 +896,7 @@ const failureBody = (at: number) => ({
 })
 
 const NO_RESULT_BODY = {success: true, errors: [], messages: [], result: null}
+const NO_RESULT_KEY_BODY = {success: true, errors: [], messages: []}
 
 /** Cloudflare's body for a deployment id it doesn't know, as it sends it. */
 const MISSING_BODY = {
@@ -883,7 +976,7 @@ const responseFor = (history: History, index: number, now: number) => {
     }
     case 'html': {
       return new Response('<html>oracle</html>', {
-        status: htmlStatus(reply),
+        status: reply.status,
         headers: {
           'content-type': 'text/html',
           ...headers
@@ -904,6 +997,9 @@ const responseFor = (history: History, index: number, now: number) => {
     }
     case 'no-result': {
       return json(NO_RESULT_BODY, 200, headers)
+    }
+    case 'no-result-key': {
+      return json(NO_RESULT_KEY_BODY, 200, headers)
     }
     default: {
       return assert.fail(`no response for ${reply.kind}`)
@@ -1899,6 +1995,121 @@ const constructed = [
           })
         ]
       })
+  },
+  {
+    name: 'a 500 is retried',
+    states: ['a 500 retried'],
+    build: (): History =>
+      base({replies: [reply({kind: 'envelope', status: 500}), live]})
+  },
+  {
+    name: 'a 520 page is retried',
+    states: ['a 5xx without a reason phrase retried'],
+    build: (): History =>
+      base({replies: [reply({kind: 'html', status: 520}), live]})
+  },
+  {
+    name: 'PollCountMax 1',
+    states: ['a PollCountMax of 1', 'gives up while pending'],
+    build: (): History => base({countMax: 1, replies: [pending]})
+  },
+  {
+    name: 'a 200 with result null fails at once',
+    states: ['a 200 with result null', 'fails at once'],
+    build: (): History => base({replies: [pending, reply({kind: 'no-result'})]})
+  },
+  {
+    name: 'a 200 without a result fails at once',
+    states: ['a 200 without a result', 'fails at once'],
+    build: (): History =>
+      base({replies: [pending, reply({kind: 'no-result-key'})]})
+  },
+  {
+    name: 'a 200 that is not JSON fails at once',
+    states: ['a 200 that is not JSON', 'fails at once'],
+    build: (): History => base({replies: [pending, reply({kind: 'not-json'})]})
+  },
+  {
+    name: 'a 200 page fails at once',
+    states: ['an HTML 200', 'fails at once'],
+    build: (): History =>
+      base({replies: [pending, reply({kind: 'html', status: 200})]})
+  },
+  {
+    name: 'a 404 by id with another code fails at once',
+    states: ['a 404 by id with another code', 'fails at once'],
+    build: (): History =>
+      base({replies: [pending, reply({kind: 'envelope', status: 404})]})
+  },
+  {
+    name: 'an older deployment of the commit has ended',
+    states: [
+      'an older match ended, the newest still running',
+      'ends on deploy success'
+    ],
+    build: (): History =>
+      base({
+        mode: 'list',
+        replies: [
+          reply({
+            listed: [
+              {
+                thisCommit: true,
+                thisBranch: true,
+                name: 'build',
+                status: 'active'
+              },
+              {
+                thisCommit: true,
+                thisBranch: true,
+                name: 'deploy',
+                status: 'success'
+              }
+            ]
+          }),
+          reply({
+            listed: [
+              {
+                thisCommit: true,
+                thisBranch: true,
+                name: 'deploy',
+                status: 'success'
+              }
+            ]
+          })
+        ]
+      })
+  },
+  {
+    name: 'the build succeeds, then the deploy stage runs',
+    states: [
+      'an earlier stage succeeded',
+      'the deploy stage still running',
+      'ends on deploy success'
+    ],
+    build: (): History =>
+      base({
+        replies: [
+          reply({name: 'build', stageStatus: 'success'}),
+          reply({name: 'deploy', stageStatus: 'active'}),
+          live
+        ]
+      })
+  },
+  {
+    name: 'the count runs out after network failures',
+    states: ['gives up after a network failure', 'the count runs out'],
+    build: (): History =>
+      base({countMax: 2, replies: [reply({kind: 'network'})]})
+  },
+  {
+    name: 'the time runs out during the first request',
+    states: [
+      'the time runs out during the first request',
+      'gives up while pending'
+    ],
+    build: (): History =>
+      base({timeoutMs: 4321, replies: [reply({delay: 'long'})]})
   }
 ]
 
