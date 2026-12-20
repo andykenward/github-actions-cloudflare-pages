@@ -218,6 +218,24 @@ describe(GitHubContext, () => {
       })
   )
 
+  it.effect('says a tag-deleting `push` is about a tag', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      vi.stubEnv('GITHUB_EVENT_NAME', 'push')
+      vi.stubEnv('GITHUB_REF_NAME', 'main')
+      vi.stubEnv(
+        'GITHUB_EVENT_PATH',
+        '__fixtures__/payloads/push.deleted-tag.payload.json'
+      )
+
+      const {branch, tag} = yield* context
+
+      expect(branch).toBe('release-1')
+      expect(tag).toBe(true)
+    })
+  )
+
   it.effect('fails on a `push` whose ref names no branch', () =>
     Effect.gen(function* () {
       expect.assertions(1)
@@ -281,13 +299,15 @@ describe(GitHubContext, () => {
           vi.mocked(isDebug).mockReturnValue(false)
         })
 
-        const {repo, branch, sha, graphqlEndpoint, apiUrl, ref} = yield* context
+        const {repo, branch, tag, sha, graphqlEndpoint, apiUrl, ref} =
+          yield* context
 
         expect(debug).toHaveBeenCalledWith(
           `context: ${JSON.stringify({
             event: 'will debug itself as output is large',
             repo,
             branch,
+            tag,
             sha,
             graphqlEndpoint,
             apiUrl,

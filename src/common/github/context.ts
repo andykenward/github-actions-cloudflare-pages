@@ -35,6 +35,12 @@ interface GitHubContextShape {
    */
   branch: string
   /**
+   * Whether `branch` names a tag. GitHub lists a tag's deployments together
+   * with those of a branch of the same name, so the delete action deletes
+   * none for a tag.
+   */
+  tag: boolean
+  /**
    * The commit SHA that triggered the workflow. The value of this commit SHA
    * depends on the event that triggered the workflow.
    * For more information, see "Events that trigger workflows."
@@ -127,6 +133,23 @@ const getGitHubContextBranchName = (
 const getGitHubContextBranch = (event: WorkflowEvent): string =>
   getGitHubContextBranchName(event) || raise('context: no branch')
 
+/** A pushed or dispatched `refs/tags/` ref, or a created or deleted tag. */
+const getGitHubContextTag = (event: WorkflowEvent): boolean => {
+  switch (event.eventName) {
+    case 'create':
+    case 'delete': {
+      return event.payload.ref_type === 'tag'
+    }
+    case 'push':
+    case 'workflow_dispatch': {
+      return event.payload.ref?.startsWith('refs/tags/') ?? false
+    }
+    default: {
+      return false
+    }
+  }
+}
+
 /** A full commit SHA, as `GITHUB_SHA` and a payload's `head_sha` always are. */
 const COMMIT_SHA = /^[0-9a-f]{40}$/
 
@@ -180,6 +203,7 @@ const getGitHubContext = (): GitHubContextShape => {
     event,
     repo,
     branch,
+    tag: getGitHubContextTag(event),
     sha: getGitHubContextSha(event),
     graphqlEndpoint,
     apiUrl,

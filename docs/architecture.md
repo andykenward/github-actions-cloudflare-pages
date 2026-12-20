@@ -289,7 +289,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
+  tag{"common/github/deployment/get.ts<br/>getGitHubDeployments<br/>context tag?"}
+  tag -- "yes: warn, list none" --> keep
+  tag -- no --> list
+  list["REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
   keep --> product["Keep only cloudflare-product's, if set"]
   product --> cap["Take the oldest 500<br/>warn if there were more"]
   cap --> any{"Any left?"}

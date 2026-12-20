@@ -1,3 +1,4 @@
+import {warning} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -97,4 +98,24 @@ describe('getGitHubDeployments', () => {
       expect(error.message).toContain('node_id')
     }).pipe(Effect.provide(DeploymentsLayer))
   )
+
+  it.effect('lists none for a tag, warning why', () => {
+    // A tag shares REST's short-name filter with a branch of the same name.
+    vi.stubEnv('GITHUB_EVENT_NAME', 'push')
+    vi.stubEnv(
+      'GITHUB_EVENT_PATH',
+      '__fixtures__/payloads/push.deleted-tag.payload.json'
+    )
+
+    return Effect.gen(function* () {
+      expect.assertions(2)
+
+      expect(
+        yield* getGitHubDeployments({environment: undefined})
+      ).toStrictEqual([])
+      expect(warning).toHaveBeenCalledWith(
+        "delete - 'release-1' is a tag: GitHub lists its deployments with those of a branch of the same name, so none are deleted"
+      )
+    }).pipe(Effect.provide(DeploymentsLayer))
+  })
 })

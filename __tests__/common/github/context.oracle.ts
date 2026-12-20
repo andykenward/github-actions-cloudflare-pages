@@ -301,6 +301,8 @@ type Expected =
       ok: true
       eventName: string
       branch: string
+      /** L1: whether branch names a tag. */
+      tag: boolean
       /** L2: the fully formed prefix of a ref naming the branch or tag. */
       refPrefix: string
       /** L2: a push's and a dispatch's ref is fully formed. */
@@ -572,6 +574,7 @@ const model = (history: History): Expected => {
     ok: true,
     eventName,
     branch,
+    tag: 'refType' in run && run.refType === 'tag',
     refPrefix: refPrefixOf(run),
     fullRefOnly: run.kind === 'push' || run.kind === 'workflow_dispatch',
     sha: run.kind === 'workflow_run' ? run.headSha : history.sha,
@@ -872,6 +875,7 @@ type Outcome =
       ok: true
       eventName: string
       branch: string
+      tag: unknown
       ref: string
       sha: string
       repo: unknown
@@ -890,6 +894,7 @@ const outcomeOf = (exit: Exit.Exit<ContextShape, unknown>): Outcome => {
       ok: true,
       eventName: String(context?.event?.eventName),
       branch: String(context?.branch),
+      tag: context?.tag,
       ref: String(context?.ref),
       sha: String(context?.sha),
       repo: {...context?.repo},
@@ -977,13 +982,25 @@ const built = (expected: Expected, trace: Trace) => {
 }
 
 /** L1 and L3: one field of the context, against the model's. */
-const checkField =
-  (law: string, field: 'branch' | 'sha') =>
+/** L1 and L3: fields of the context, against the model's. */
+type Field = 'branch' | 'tag' | 'sha'
+
+const pickFields = (
+  from: Record<Field, unknown>,
+  fields: ReadonlyArray<Field>
+) => Object.fromEntries(fields.map(field => [field, from[field]]))
+
+const checkFields =
+  (law: string, fields: ReadonlyArray<Field>) =>
   (_history: History, trace: Trace, expected: Expected) => {
     const both = built(expected, trace)
     return both
-      ? (differs('outcome', law, both.outcome[field], both.expected[field]) ??
-          pass)
+      ? (differs(
+          'outcome',
+          law,
+          pickFields(both.outcome, fields),
+          pickFields(both.expected, fields)
+        ) ?? pass)
       : pass
   }
 
@@ -1376,7 +1393,7 @@ const LIMITS =
   'The decoded event is checked only for its name and, in the debug lines, for holding nothing the event file lacks. A fork\'s pull request from a branch named like the base repository\'s default branch is about that name: the head repository is not read. What a runner sets for a branch-deleting push is taken from the docs (it "reverts to the default branch"), not seen in a run; a tag-deleting push is assumed to be written the same way. Endpoint variables are unset, empty or a valid URL. A short ref naming both a branch and a tag is resolved by GitHub, not here.'
 
 const DECISION =
-  "Decisions by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the context builds only for pull_request, push, create, delete, workflow_dispatch and workflow_run, and fails on every other event, code_scanning_alert included, since it is not a workflow trigger; a pull_request's branch is its payload's head, with or without GITHUB_HEAD_REF; a push's and a dispatch's ref is fully formed; the event debug lines are judged; a fork head named like the default branch, and the unverified deleting-push premises, are limits."
+  "Decisions by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the context builds only for pull_request, push, create, delete, workflow_dispatch and workflow_run, and fails on every other event, code_scanning_alert included, since it is not a workflow trigger; a pull_request's branch is its payload's head, with or without GITHUB_HEAD_REF; a push's and a dispatch's ref is fully formed; the event debug lines are judged; a fork head named like the default branch, and the unverified deleting-push premises, are limits; a run about a tag says so in tag, and the delete action deletes nothing for it, since GitHub lists a tag's deployments with a same-named branch's."
 
 const common = {
   histories: {
@@ -1418,17 +1435,23 @@ oracleProperty({
   id: LAW_BRANCH,
   law: {
     statement:
-      "For every run of pull_request, push, create, delete, workflow_dispatch or workflow_run as GitHub writes it, branch is the branch or tag the run is about: the pull request's head, the pushed, created, deleted or dispatched ref's short name, or the triggering run's head_branch; never the default branch a delete, a branch-deleting push or a workflow_run runs on.",
+      "For every run of pull_request, push, create, delete, workflow_dispatch or workflow_run as GitHub writes it, branch is the branch or tag the run is about: the pull request's head, the pushed, created, deleted or dispatched ref's short name, or the triggering run's head_branch; never the default branch a delete, a branch-deleting push or a workflow_run runs on. tag is true exactly when that ref is a tag.",
     authority: `.claude/rules/action-runtime.md, Branch and sha; README.md, Fork pull requests: "uses its head commit SHA and branch"; delete/README.md, Quick start: "On a delete event it deletes the deployments of the deleted branch, read from the event payload"; GitHub docs, Events that trigger workflows (GITHUB_REF per event). ${DECISION}`,
     limits: LIMITS
   },
-  check: checkField(LAW_BRANCH, 'branch'),
+  check: checkFields(LAW_BRANCH, ['branch', 'tag']),
   calibrations: [
     {
       name: 'deletes the default branch on a delete',
       law: LAW_BRANCH,
       history: {constructed: 'a delete of feature/x, run on main'},
       corrupt: withField('branch', 'main')
+    },
+    {
+      name: 'takes a pushed tag for a branch',
+      law: LAW_BRANCH,
+      history: {constructed: 'a push to tag v1.0.0'},
+      corrupt: withField('tag', false)
     },
     {
       name: "takes a local pull request's merge ref as its branch",
@@ -1484,7 +1507,7 @@ oracleProperty({
     authority: `README.md, Fork pull requests: "uses its head commit SHA and branch for the deployment metadata"; __tests__/common/github/context.test.ts, "fails when GITHUB_SHA is not a commit sha". ${DECISION}`,
     limits: LIMITS
   },
-  check: checkField(LAW_COMMIT, 'sha'),
+  check: checkFields(LAW_COMMIT, ['sha']),
   calibrations: [
     {
       name: "records the default branch's tip for a workflow_run",

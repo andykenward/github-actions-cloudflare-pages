@@ -62,6 +62,7 @@ const withContext = (context: Pick<Context, 'event'> & Partial<Context>) =>
               node_id: 'repo_node_id'
             },
             branch: 'master',
+            tag: false,
             sha: 'ffac537e6cbbf934b08745a378932722df287a53',
             graphqlEndpoint: 'https://api.github.com/graphql',
             apiUrl: 'https://api.github.com',
