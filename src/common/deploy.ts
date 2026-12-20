@@ -9,7 +9,7 @@ import type {WebhookEventName} from '@/types/github/workflow-events.js'
 import type {Deployment} from './deployment.js'
 
 import {addComment, pullRequestToComment} from './github/comment.js'
-import {GitHubContext} from './github/context.js'
+import {GitHubContext, unsupportedEventMessage} from './github/context.js'
 import {createGitHubDeployment} from './github/deployment/create.js'
 import {checkEnvironment} from './github/environment.js'
 
@@ -54,7 +54,7 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
 
   if (!SUPPORTED_EVENT_NAMES.has(event.eventName)) {
     return yield* new DeployError({
-      message: `GitHub Action event name '${event.eventName}' not supported.`
+      message: unsupportedEventMessage(event.eventName)
     })
   }
 

@@ -100,30 +100,32 @@ const PUSHED_REF_PREFIX = /^refs\/(?:heads|tags)\//
  *
  * @see https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
  */
-const getGitHubContextBranch = (event: WorkflowEvent): string => {
+const getGitHubContextBranchName = (
+  event: WorkflowEvent
+): string | null | undefined => {
   switch (event.eventName) {
     case 'workflow_run': {
-      return (
-        event.payload.workflow_run.head_branch || raise('context: no branch')
-      )
+      return event.payload.workflow_run.head_branch
     }
     case 'pull_request': {
-      return event.payload.pull_request.head.ref || raise('context: no branch')
+      return event.payload.pull_request.head.ref
     }
     case 'delete': {
-      return event.payload.ref || raise('context: no branch')
+      return event.payload.ref
+    }
+    case 'push': {
+      return event.payload.ref
+        ? event.payload.ref.replace(PUSHED_REF_PREFIX, '')
+        : process.env.GITHUB_REF_NAME
     }
     default: {
-      if (event.eventName === 'push' && event.payload.ref) {
-        return (
-          event.payload.ref.replace(PUSHED_REF_PREFIX, '') ||
-          raise('context: no branch')
-        )
-      }
-      return process.env.GITHUB_REF_NAME || raise('context: no branch')
+      return process.env.GITHUB_REF_NAME
     }
   }
 }
+
+const getGitHubContextBranch = (event: WorkflowEvent): string =>
+  getGitHubContextBranchName(event) || raise('context: no branch')
 
 /** A full commit SHA, as `GITHUB_SHA` and a payload's `head_sha` always are. */
 const COMMIT_SHA = /^[0-9a-f]{40}$/
@@ -153,12 +155,15 @@ const getGitHubContextRef = (event: WorkflowEvent, branch: string): string => {
   return event.payload.ref || raise('context: no ref')
 }
 
+/** The failure for an event an action can't run on; the README quotes it. */
+export const unsupportedEventMessage = (eventName: string): string =>
+  `GitHub Action event name '${eventName}' not supported.`
+
 const getGitHubContextEvent = (): WorkflowEvent => {
   const event = getWorkflowEvent()
-  // The deploy actions' own check words it so; the README quotes it.
   return CONTEXT_EVENT_NAMES.has(event.eventName)
     ? event
-    : raise(`GitHub Action event name '${event.eventName}' not supported.`)
+    : raise(unsupportedEventMessage(event.eventName))
 }
 
 const getGitHubContext = (): GitHubContextShape => {

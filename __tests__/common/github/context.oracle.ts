@@ -72,9 +72,10 @@
  * passes it to GitHub.
  */
 
-import {mkdtempSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
 
 import {debug, isDebug} from '@actions/core'
 import {differs, oracleProperty, pass, violation} from '@tanstack/oracles'
@@ -82,10 +83,11 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import fc from 'fast-check'
-import {vi} from 'vitest'
+import {afterAll, vi} from 'vitest'
 
 import type {GitHubContext} from '@/common/github/context.js'
 
+import {parseJson} from '@/common/json.js'
 import {EVENT_NAMES} from '@/types/github/workflow-events.js'
 
 vi.mock(import('@actions/core'))
@@ -335,6 +337,9 @@ interface EventLog {
 const eventNameOf = (run: Run): string =>
   run.kind === 'other' ? run.eventName : run.kind
 
+const isMerged = (run: Run) =>
+  run.kind === 'pull_request' && run.action === 'closed' && run.merged
+
 const isActionsOnly = (eventName: string) =>
   (ACTIONS_ONLY as ReadonlyArray<string>).includes(eventName)
 
@@ -477,9 +482,7 @@ const reachOf = (history: History, missing: ReadonlyArray<Piece>) => {
   const {run} = history
   const faults = faultsOf(history)
   return [
-    run.kind === 'pull_request' && run.action === 'closed' && run.merged
-      ? 'a merged pull request'
-      : undefined,
+    isMerged(run) ? 'a merged pull request' : undefined,
     run.kind === 'push' && run.deleted ? 'a push deletes a ref' : undefined,
     'refType' in run && run.refType === 'tag' ? 'a tag' : undefined,
     run.kind === 'delete' ? 'a delete' : undefined,
@@ -511,10 +514,7 @@ const reachOf = (history: History, missing: ReadonlyArray<Piece>) => {
     faults.includes('payload ref missing') && missing.length === 1
       ? 'a payload with no ref'
       : undefined,
-    run.kind === 'pull_request' &&
-    run.action === 'closed' &&
-    run.merged &&
-    run.base !== undefined
+    isMerged(run) && run.kind === 'pull_request' && run.base !== undefined
       ? 'merged into another branch'
       : undefined,
     history.debug ? 'step debug on' : undefined,
@@ -544,7 +544,8 @@ const eventLogOf = (history: History): EventLog => {
   const decodes =
     !faultsOf(history).some(fault => UNDECODABLE.has(fault)) &&
     !(run.kind === 'other' && isActionsOnly(run.eventName))
-  // Hoisted: the driver's staging is a pure function of the history.
+  // Recomputed, not read from the driver: staging is a pure function of the
+  // history.
   const {contents} = stagedOf(history)
   return {decodes, written: decodes ? JSON.parse(contents) : undefined}
 }
@@ -586,6 +587,9 @@ const model = (history: History): Expected => {
 // --- Driver ------------------------------------------------------------------
 
 const EVENT_DIR = mkdtempSync(path.join(tmpdir(), 'context-oracle-'))
+afterAll(() => {
+  rmSync(EVENT_DIR, {recursive: true, force: true})
+})
 // One file, rewritten for each history: the driver runs them one at a time.
 
 const KEYS = [
@@ -643,10 +647,15 @@ const runnerOf = (history: History): {env: Env; payload: Payload} => {
     GITHUB_REF_NAME: defaultBranch,
     GITHUB_SHA: tip
   }
+  const onRef = (type: RefType, name: string) => ({
+    GITHUB_REF: fullRef(type, name),
+    GITHUB_REF_NAME: name,
+    GITHUB_SHA: tip
+  })
   switch (run.kind) {
     case 'pull_request': {
       // A merged pull request's run is on the branch it was merged into.
-      const merged = run.action === 'closed' && run.merged
+      const merged = isMerged(run)
       const into = run.base ?? defaultBranch
       return {
         env: {
@@ -681,26 +690,19 @@ const runnerOf = (history: History): {env: Env; payload: Payload} => {
       // associated refs) reverts to the default branch of the repository."
       const ref = fullRef(run.refType, run.name)
       return {
-        env: run.deleted
-          ? onDefault
-          : {GITHUB_REF: ref, GITHUB_REF_NAME: run.name, GITHUB_SHA: tip},
+        env: run.deleted ? onDefault : onRef(run.refType, run.name),
         payload: {ref, deleted: run.deleted}
       }
     }
     case 'workflow_dispatch': {
-      const ref = fullRef(run.refType, run.name)
       return {
-        env: {GITHUB_REF: ref, GITHUB_REF_NAME: run.name, GITHUB_SHA: tip},
-        payload: {ref}
+        env: onRef(run.refType, run.name),
+        payload: {ref: fullRef(run.refType, run.name)}
       }
     }
     case 'create': {
       return {
-        env: {
-          GITHUB_REF: fullRef(run.refType, run.name),
-          GITHUB_REF_NAME: run.name,
-          GITHUB_SHA: tip
-        },
+        env: onRef(run.refType, run.name),
         payload: {ref: run.name, ref_type: run.refType}
       }
     }
@@ -840,8 +842,6 @@ const stagedOf = (history: History) => {
   }
   const file = path.join(EVENT_DIR, 'event.json')
   const env: Env = {
-    GITHUB_HEAD_REF: history.unsetAsEmpty ? '' : undefined,
-    GITHUB_BASE_REF: history.unsetAsEmpty ? '' : undefined,
     ...runner.env,
     GITHUB_EVENT_NAME: eventNameOf(history.run),
     GITHUB_EVENT_PATH: file,
@@ -976,16 +976,16 @@ const built = (expected: Expected, trace: Trace) => {
   return expected.ok && outcome.ok ? {expected, outcome} : undefined
 }
 
-const checkBranch = (_history: History, trace: Trace, expected: Expected) => {
-  const both = built(expected, trace)
-  if (!both) {
-    return pass
+/** L1 and L3: one field of the context, against the model's. */
+const checkField =
+  (law: string, field: 'branch' | 'sha') =>
+  (_history: History, trace: Trace, expected: Expected) => {
+    const both = built(expected, trace)
+    return both
+      ? (differs('outcome', law, both.outcome[field], both.expected[field]) ??
+          pass)
+      : pass
   }
-  return (
-    differs('outcome', LAW_BRANCH, both.outcome.branch, both.expected.branch) ??
-    pass
-  )
-}
 
 const checkRef = (_history: History, trace: Trace, expected: Expected) => {
   const both = built(expected, trace)
@@ -1005,16 +1005,6 @@ const checkRef = (_history: History, trace: Trace, expected: Expected) => {
       })
 }
 
-const checkCommit = (_history: History, trace: Trace, expected: Expected) => {
-  const both = built(expected, trace)
-  if (!both) {
-    return pass
-  }
-  return (
-    differs('outcome', LAW_COMMIT, both.outcome.sha, both.expected.sha) ?? pass
-  )
-}
-
 /** Whether every value `logged` holds is in `written` too. */
 const within = (logged: unknown, written: unknown): boolean => {
   if (typeof logged !== 'object' || logged === null) {
@@ -1030,14 +1020,9 @@ const within = (logged: unknown, written: unknown): boolean => {
 }
 
 const parsedAfter = (prefix: string, line: string | undefined): unknown => {
-  if (!line?.startsWith(prefix)) {
-    return undefined
-  }
-  try {
-    return JSON.parse(line.slice(prefix.length))
-  } catch {
-    return undefined
-  }
+  return line?.startsWith(prefix)
+    ? parseJson(line.slice(prefix.length))
+    : undefined
 }
 
 /** L4: the event lines, when the event decoded: its name, then its payload. */
@@ -1070,17 +1055,8 @@ const contextLineDifference = (
     | Record<string, unknown>
     | undefined
   const {event, ...others} = logged ?? {}
-  const owed = {
-    repo: outcome.repo,
-    branch: outcome.branch,
-    sha: outcome.sha,
-    graphqlEndpoint: outcome.graphqlEndpoint,
-    apiUrl: outcome.apiUrl,
-    ref: outcome.ref
-  }
-  return typeof event === 'string' &&
-    within(others, owed) &&
-    within(owed, others)
+  const {ok: _ok, eventName: _eventName, ...owed} = outcome
+  return typeof event === 'string' && isDeepStrictEqual(others, owed)
     ? undefined
     : `the context line '${line}' is not the context without its event`
 }
@@ -1232,20 +1208,26 @@ const base = (overrides: Partial<History> = {}): History => ({
   ...overrides
 })
 
+/** A pull request from feature/x, #7, into the default branch. */
+const pullRequest = (
+  overrides: Partial<Extract<Run, {kind: 'pull_request'}>> = {}
+): Run => ({
+  kind: 'pull_request',
+  head: 'feature/x',
+  number: 7,
+  action: 'opened',
+  merged: false,
+  base: undefined,
+  ...overrides
+})
+
 const constructed = [
   {
     name: 'a merged pull request closes',
     enters: ['a merged pull request'],
     build: (): History =>
       base({
-        run: {
-          kind: 'pull_request',
-          head: 'feature/x',
-          number: 7,
-          action: 'closed',
-          merged: true,
-          base: undefined
-        }
+        run: pullRequest({action: 'closed', merged: true})
       })
   },
   {
@@ -1311,14 +1293,7 @@ const constructed = [
     enters: ['a local pull_request run'],
     build: (): History =>
       base({
-        run: {
-          kind: 'pull_request',
-          head: 'feature/x',
-          number: 7,
-          action: 'opened',
-          merged: false,
-          base: undefined
-        },
+        run: pullRequest(),
         unsetAsEmpty: false,
         faults: ['head ref unset']
       })
@@ -1350,14 +1325,7 @@ const constructed = [
     enters: ['no head anywhere'],
     build: (): History =>
       base({
-        run: {
-          kind: 'pull_request',
-          head: 'feature/x',
-          number: 7,
-          action: 'opened',
-          merged: false,
-          base: undefined
-        },
+        run: pullRequest(),
         unsetAsEmpty: false,
         faults: ['head ref unset', 'pull request head empty']
       })
@@ -1399,14 +1367,7 @@ const constructed = [
     enters: ['merged into another branch', 'a merged pull request'],
     build: (): History =>
       base({
-        run: {
-          kind: 'pull_request',
-          head: 'feature/x',
-          number: 7,
-          action: 'closed',
-          merged: true,
-          base: 'release/1'
-        }
+        run: pullRequest({action: 'closed', merged: true, base: 'release/1'})
       })
   }
 ]
@@ -1431,15 +1392,18 @@ const common = {
   driver
 }
 
-/** A calibration that rewrites the outcome. */
-const outcomeAs =
-  (change: (outcome: Outcome) => Outcome) =>
+/** A calibration that rewrites one checkpoint's value. */
+const observationAs =
+  <T>(checkpoint: string, change: (value: T) => T) =>
   (trace: Trace): Trace =>
     trace.map(observation =>
-      observation.checkpoint === 'outcome'
-        ? {...observation, value: change(observation.value as Outcome)}
+      observation.checkpoint === checkpoint
+        ? {...observation, value: change(observation.value as T)}
         : observation
     )
+
+const outcomeAs = (change: (outcome: Outcome) => Outcome) =>
+  observationAs('outcome', change)
 
 const withField = (field: string, value: unknown) =>
   outcomeAs(outcome => ({...outcome, [field]: value}))
@@ -1458,7 +1422,7 @@ oracleProperty({
     authority: `.claude/rules/action-runtime.md, Branch and sha; README.md, Fork pull requests: "uses its head commit SHA and branch"; delete/README.md, Quick start: "On a delete event it deletes the deployments of the deleted branch, read from the event payload"; GitHub docs, Events that trigger workflows (GITHUB_REF per event). ${DECISION}`,
     limits: LIMITS
   },
-  check: checkBranch,
+  check: checkField(LAW_BRANCH, 'branch'),
   calibrations: [
     {
       name: 'deletes the default branch on a delete',
@@ -1520,7 +1484,7 @@ oracleProperty({
     authority: `README.md, Fork pull requests: "uses its head commit SHA and branch for the deployment metadata"; __tests__/common/github/context.test.ts, "fails when GITHUB_SHA is not a commit sha". ${DECISION}`,
     limits: LIMITS
   },
-  check: checkCommit,
+  check: checkField(LAW_COMMIT, 'sha'),
   calibrations: [
     {
       name: "records the default branch's tip for a workflow_run",
@@ -1557,17 +1521,9 @@ oracleProperty({
       name: 'leaves the payload out of the debug log',
       law: LAW_REPOSITORY,
       history: {constructed: 'a workflow_run whose head is feature/x'},
-      corrupt: (trace: Trace): Trace =>
-        trace.map(observation =>
-          observation.checkpoint === 'debug lines'
-            ? {
-                ...observation,
-                value: (observation.value as ReadonlyArray<string>).filter(
-                  line => !line.startsWith('payload: ')
-                )
-              }
-            : observation
-        )
+      corrupt: observationAs('debug lines', (lines: ReadonlyArray<string>) =>
+        lines.filter(line => !line.startsWith('payload: '))
+      )
     }
   ]
 })
