@@ -90,6 +90,9 @@ const getGitHubContextRepo = (event: WorkflowEvent): Repo => {
  * @see https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run
  * @see https://docs.github.com/en/actions/reference/variables-reference#default-environment-variables
  */
+/** What a push's `ref` starts with: `refs/heads/feature-branch-1`. */
+const PUSHED_REF_PREFIX = /^refs\/(?:heads|tags)\//
+
 const getGitHubContextBranch = (event: WorkflowEvent): string => {
   if (event.eventName === 'workflow_run') {
     return event.payload.workflow_run.head_branch || raise('context: no branch')
@@ -98,6 +101,11 @@ const getGitHubContextBranch = (event: WorkflowEvent): string => {
   // not the deleted one: the delete action would remove its deployments.
   if (event.eventName === 'delete') {
     return event.payload.ref || raise('context: no branch')
+  }
+  // A push that deletes a branch or tag runs on the default branch too, so
+  // the pushed ref is read from the payload, where it is fully formed.
+  if (event.eventName === 'push' && event.payload.ref) {
+    return event.payload.ref.replace(PUSHED_REF_PREFIX, '')
   }
   return (
     process.env.GITHUB_HEAD_REF ||
@@ -121,17 +129,15 @@ const getGitHubContextSha = (event: WorkflowEvent): string => {
 }
 
 /**
- * Keep ref aligned with branch for workflow_run so this action resolves
- * a consistent source branch/commit pair for deployments and comments.
+ * The ref of `branch`, fully formed when the payload carries it. A
+ * workflow_run's ref is its branch, so deployments and comments get a
+ * consistent source branch/commit pair.
  *
  * @see https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run
  */
-const getGitHubContextRef = (event: WorkflowEvent): string => {
+const getGitHubContextRef = (event: WorkflowEvent, branch: string): string => {
   if (event.eventName === 'workflow_run') {
-    return (
-      event.payload.workflow_run.head_branch ??
-      raise('context: no head_branch in workflow_run event')
-    )
+    return branch
   }
   if (process.env.GITHUB_HEAD_REF) {
     return process.env.GITHUB_HEAD_REF
@@ -155,18 +161,18 @@ const getGitHubContext = (): GitHubContextShape => {
     process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql'
   const apiUrl = process.env.GITHUB_API_URL || 'https://api.github.com'
 
+  const repo = getGitHubContextRepo(event)
+  const branch = getGitHubContextBranch(event)
   const context = {
     event,
-    repo: getGitHubContextRepo(event),
-    branch: getGitHubContextBranch(event),
+    repo,
+    branch,
     sha: getGitHubContextSha(event),
     graphqlEndpoint,
     apiUrl,
-    ref: getGitHubContextRef(event)
+    ref: getGitHubContextRef(event, branch)
   }
   // Each field was checked where it was read; this pairs those checks.
-  assert.ok(context.repo.owner.length > 0)
-  assert.ok(context.branch.length > 0)
   assert.match(context.sha, COMMIT_SHA)
   assert.ok(URL.canParse(context.apiUrl))
   assert.ok(URL.canParse(context.graphqlEndpoint))

@@ -31,7 +31,7 @@ A run deletes at most 500 deployments, oldest first. With more, it warns and the
 
 ## Quick start
 
-Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)). On a `delete` event it deletes the deployments of the deleted branch, read from the event payload:
+Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)). On a `delete` event, or a `push` that deletes a branch, it deletes the deployments of the deleted branch, read from the event payload. It runs on `pull_request`, `push`, `create`, `delete`, `workflow_dispatch`, `workflow_run` and `code_scanning_alert`; any other event (`schedule`, `pull_request_target`, `release`, …) fails the step:
 
 ```yaml
 name: Cloudflare Pages Delete
