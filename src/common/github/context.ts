@@ -77,41 +77,52 @@ const getGitHubContextRepo = (event: WorkflowEvent): Repo => {
   return {owner, repo, node_id}
 }
 
-/**
- * For workflow_run, GitHub provides the source commit/branch in the payload
- * (`workflow_run.head_sha` and `workflow_run.head_branch`).
- *
- * We intentionally prefer those values over environment variables so
- * downstream deployment metadata and pull request comments point at the
- * workflow run head commit.
- *
- * For other events, continue using the standard env var fallback logic.
- *
- * @see https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run
- * @see https://docs.github.com/en/actions/reference/variables-reference#default-environment-variables
- */
+/** The events a run's branch can be read from; every other one fails. */
+const CONTEXT_EVENT_NAMES = new Set<string>([
+  'pull_request',
+  'push',
+  'create',
+  'delete',
+  'workflow_dispatch',
+  'workflow_run'
+] as const satisfies ReadonlyArray<WorkflowEvent['eventName']>)
+
 /** What a push's `ref` starts with: `refs/heads/feature-branch-1`. */
 const PUSHED_REF_PREFIX = /^refs\/(?:heads|tags)\//
 
+/**
+ * The branch or tag the run is about, read from the payload wherever it names
+ * one. `GITHUB_REF_NAME` names the branch the run is on: for a `delete`, a
+ * branch-deleting `push` and a `workflow_run` that is the default branch,
+ * whose deployments the delete action would remove, and for a pull request
+ * its merge ref. `GITHUB_HEAD_REF` is the payload's head, copied, and absent
+ * on a local run.
+ *
+ * @see https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
+ */
 const getGitHubContextBranch = (event: WorkflowEvent): string => {
-  if (event.eventName === 'workflow_run') {
-    return event.payload.workflow_run.head_branch || raise('context: no branch')
+  switch (event.eventName) {
+    case 'workflow_run': {
+      return (
+        event.payload.workflow_run.head_branch || raise('context: no branch')
+      )
+    }
+    case 'pull_request': {
+      return event.payload.pull_request.head.ref || raise('context: no branch')
+    }
+    case 'delete': {
+      return event.payload.ref || raise('context: no branch')
+    }
+    default: {
+      if (event.eventName === 'push' && event.payload.ref) {
+        return (
+          event.payload.ref.replace(PUSHED_REF_PREFIX, '') ||
+          raise('context: no branch')
+        )
+      }
+      return process.env.GITHUB_REF_NAME || raise('context: no branch')
+    }
   }
-  // A `delete` run is on the default branch, so `GITHUB_REF_NAME` names that,
-  // not the deleted one: the delete action would remove its deployments.
-  if (event.eventName === 'delete') {
-    return event.payload.ref || raise('context: no branch')
-  }
-  // A push that deletes a branch or tag runs on the default branch too, so
-  // the pushed ref is read from the payload, where it is fully formed.
-  if (event.eventName === 'push' && event.payload.ref) {
-    return event.payload.ref.replace(PUSHED_REF_PREFIX, '')
-  }
-  return (
-    process.env.GITHUB_HEAD_REF ||
-    process.env.GITHUB_REF_NAME ||
-    raise('context: no branch')
-  )
 }
 
 /** A full commit SHA, as `GITHUB_SHA` and a payload's `head_sha` always are. */
@@ -129,32 +140,26 @@ const getGitHubContextSha = (event: WorkflowEvent): string => {
 }
 
 /**
- * The ref of `branch`, fully formed when the payload carries it. A
- * workflow_run's ref is its branch, so deployments and comments get a
- * consistent source branch/commit pair.
- *
- * @see https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run
+ * The ref a GitHub Deployment is created on: the payload's, fully formed on a
+ * `push` and a `workflow_dispatch`, or else `branch`, so deployments and
+ * comments get a consistent source branch/commit pair.
  */
 const getGitHubContextRef = (event: WorkflowEvent, branch: string): string => {
-  if (event.eventName === 'workflow_run') {
+  if (
+    event.eventName === 'workflow_run' ||
+    event.eventName === 'pull_request'
+  ) {
     return branch
   }
-  if (process.env.GITHUB_HEAD_REF) {
-    return process.env.GITHUB_HEAD_REF
-  }
-  // `push`: `refs/heads/feature-branch-1`. `pull_request`: the head's short
-  // name, `andykenward/issue18`.
-  if (event.payload.ref) {
-    return event.payload.ref
-  }
-  if (event.eventName === 'pull_request') {
-    return event.payload.pull_request.head.ref || raise('context: no ref')
-  }
-  return raise('context: no ref')
+  return event.payload.ref || raise('context: no ref')
 }
 
 const getGitHubContext = (): GitHubContextShape => {
   const event = getWorkflowEvent()
+  if (!CONTEXT_EVENT_NAMES.has(event.eventName)) {
+    // The deploy actions' own check words it so; the README quotes it.
+    return raise(`GitHub Action event name '${event.eventName}' not supported.`)
+  }
 
   // Set on every runner; the fallback is for running the built action locally.
   const graphqlEndpoint =

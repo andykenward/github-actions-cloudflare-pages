@@ -41,7 +41,7 @@ describe('getGitHubDeployments', () => {
     {
       environment: 'preview',
       query: {
-        ref: 'mock-github-ref-name',
+        ref: 'changes',
         per_page: 100,
         environment: 'preview'
       }
@@ -50,14 +50,13 @@ describe('getGitHubDeployments', () => {
       // Unset, the delete action lists every environment — so the parameter
       // must be left out, not sent as `environment=undefined`.
       environment: undefined,
-      query: {ref: 'mock-github-ref-name', per_page: 100}
+      query: {ref: 'changes', per_page: 100}
     }
   ])(
     'lists the branch deployments for github-environment $environment',
     ({environment, query}) => {
-      // Without GITHUB_HEAD_REF the context's `branch` is GITHUB_REF_NAME
-      // (`mock-github-ref-name`) but its `ref` is the payload's head ref
-      // (`changes`), so the query shows which one deployments are listed by.
+      // A pull request's branch is its payload's head, even without
+      // GITHUB_HEAD_REF, as on a local run.
       vi.stubEnv('GITHUB_HEAD_REF', '')
 
       return Effect.gen(function* () {
@@ -82,7 +81,7 @@ describe('getGitHubDeployments', () => {
       mockApi.interceptGithubRest(
         {
           path: MOCK_GITHUB_PATH_DEPLOYMENTS,
-          query: {ref: 'mock-github-head-ref', per_page: 100}
+          query: {ref: 'changes', per_page: 100}
         },
         RESPONSE_DEPLOYMENTS.map(({environment, payload}) => ({
           environment,

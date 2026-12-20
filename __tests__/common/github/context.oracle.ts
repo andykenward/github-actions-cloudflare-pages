@@ -36,18 +36,22 @@
  * created, deleted or dispatched ref's short name, the triggering run's
  * `head_branch` (action-runtime.md; README.md, "uses its head commit SHA and
  * branch"; delete/README.md, "the deployments of the deleted branch, read from
- * the event payload"). Ref: `ref` names that same branch, short or fully
- * formed ("Keep ref aligned with branch", context.ts). Commit: `sha` is the
+ * the event payload"). Ref: `ref` names that same branch, fully formed on a
+ * `push` or `workflow_dispatch`, short or fully formed on the others
+ * (`getGitHubContextRef`, context.ts). Commit: `sha` is the
  * triggering run's `head_sha` on `workflow_run`, `GITHUB_SHA` otherwise, and a
  * value that is not 40 lowercase hex digits fails naming it. Repository:
  * `repo` is the two parts of `GITHUB_REPOSITORY` and the payload's
  * `repository.node_id`, the endpoints are their variables or api.github.com,
- * and with step debug on one debug line holds the context without the event.
+ * and with step debug on the debug lines are the event name, the decoded
+ * payload (the event file's fields the action reads) and the context without
+ * its event, a failure logging at most the first two.
  * Named failure: such a run builds a context for its event; any other event,
  * and any run missing a piece the context reads, fails with
  * `GitHubContextError` naming a piece that is missing. With several missing,
  * any of them may be named. An empty variable counts as unset, as a runner
- * sets `GITHUB_HEAD_REF=''` on a push.
+ * sets `GITHUB_HEAD_REF=''` on a push. `code_scanning_alert` is not a
+ * workflow trigger, so it is one of the other events.
  *
  * How the oracle knows: each history is a run described in those terms plus
  * a list of faults. The driver writes the variables and event file GitHub
@@ -56,11 +60,13 @@
  * the pieces the faults remove. The check compares the context, or the error,
  * and the debug lines.
  *
- * Limits: a `pull_request` run without `GITHUB_HEAD_REF`, which only a local
- * run has, must build, but its branch and ref are not judged. A
- * `code_scanning_alert` run, whose `GITHUB_REF` the docs leave out, is not
- * generated. The decoded `event` is checked only for its name. The
- * `eventName` and `payload` debug lines are not checked. Endpoint variables
+ * Limits: the decoded `event` is checked only for its name and, in the
+ * debug lines, for holding nothing the event file lacks. A fork's pull
+ * request from a branch named like the base repository's default branch is
+ * about that name: the head repository is not read. What a runner sets for a
+ * branch-deleting push is taken from the docs ("reverts to the default
+ * branch"), not seen in a run, and a tag-deleting push is assumed to be
+ * written the same way. Endpoint variables
  * are unset, empty or a valid URL, never an invalid one. A short ref that
  * names both a branch and a tag is not resolved here: `checkEnvironment`
  * passes it to GitHub.
@@ -99,6 +105,8 @@ type Run =
       action: 'opened' | 'synchronize' | 'reopened' | 'closed'
       /** Only a closed pull request can be merged. */
       merged: boolean
+      /** The branch it targets; `undefined` is the default branch. */
+      base: string | undefined
     }
   | {kind: 'workflow_run'; headBranch: string; headSha: string}
   | {kind: RefEvent; refType: RefType; name: string; deleted: boolean}
@@ -115,6 +123,8 @@ const FAULTS = [
   'GITHUB_SHA malformed',
   'head_sha malformed',
   'ref name missing',
+  'pushed ref has no name',
+  'payload ref missing',
   'head ref unset',
   'pull request head empty'
 ] as const
@@ -139,8 +149,15 @@ interface History {
   variant: number
 }
 
-/** Events GitHub can trigger an action with that report their own name. */
-const ACTIONS_ONLY = ['schedule', 'pull_request_target'] as const
+/**
+ * Events GitHub can trigger a workflow with that have no webhook of their
+ * own, so they are not in `EVENT_NAMES`.
+ */
+const ACTIONS_ONLY = [
+  'schedule',
+  'pull_request_target',
+  'image_version'
+] as const
 
 const COVERED = new Set<string>([
   'pull_request',
@@ -148,9 +165,7 @@ const COVERED = new Set<string>([
   'push',
   'create',
   'delete',
-  'workflow_dispatch',
-  // Its payload carries a `ref`, but the docs give no `GITHUB_REF` for it.
-  'code_scanning_alert'
+  'workflow_dispatch'
 ])
 const OTHER_EVENTS = [
   ...EVENT_NAMES.filter(name => !COVERED.has(name)),
@@ -213,7 +228,8 @@ const run: fc.Arbitrary<Run> = fc.oneof(
       'reopened' as const,
       'closed' as const
     ),
-    merged: fc.boolean()
+    merged: fc.boolean(),
+    base: fc.option(refName, {nil: undefined})
   }),
   fc.record({
     kind: fc.constant('workflow_run' as const),
@@ -282,15 +298,17 @@ type Expected =
   | {
       ok: true
       eventName: string
-      /** `undefined` when the laws leave the branch and ref open. */
-      branch: string | undefined
+      branch: string
       /** L2: the fully formed prefix of a ref naming the branch or tag. */
       refPrefix: string
+      /** L2: a push's and a dispatch's ref is fully formed. */
+      fullRefOnly: boolean
       sha: string
       repo: {owner: string; repo: string; node_id: string}
       graphqlEndpoint: string
       apiUrl: string
       debug: boolean
+      log: EventLog
       reach: ReadonlyArray<string>
     }
   | {
@@ -300,11 +318,25 @@ type Expected =
       badSha: string
       eventName: string
       debug: boolean
+      log: EventLog
       reach: ReadonlyArray<string>
     }
 
+/**
+ * L4: what the event debug lines may hold. `decodes` is false when the event
+ * file or its name is broken, or the event is Actions-only, so no event is
+ * there to log; `written` is the event file's payload.
+ */
+interface EventLog {
+  decodes: boolean
+  written: unknown
+}
+
 const eventNameOf = (run: Run): string =>
   run.kind === 'other' ? run.eventName : run.kind
+
+const isActionsOnly = (eventName: string) =>
+  (ACTIONS_ONLY as ReadonlyArray<string>).includes(eventName)
 
 /** A fault changes only the runs it can apply to. */
 const applies = (fault: Fault, run: Run): boolean => {
@@ -314,6 +346,12 @@ const applies = (fault: Fault, run: Run): boolean => {
     }
     case 'head_sha malformed': {
       return run.kind === 'workflow_run'
+    }
+    case 'pushed ref has no name': {
+      return run.kind === 'push'
+    }
+    case 'payload ref missing': {
+      return 'refType' in run
     }
     case 'head ref unset':
     case 'pull request head empty': {
@@ -344,12 +382,11 @@ const missingOf = (history: History): ReadonlyArray<Piece> => {
   const {run} = history
   const faults = faultsOf(history)
   if (run.kind === 'other') {
-    // Rejected by name, or a payload with no ref for the context to read.
-    missing.add(
-      (ACTIONS_ONLY as ReadonlyArray<string>).includes(run.eventName)
-        ? 'event name'
-        : 'ref'
-    )
+    // The run is about no branch the laws know: naming the event, the branch
+    // or the ref all tell the user why.
+    missing.add('event name')
+    missing.add('branch')
+    missing.add('ref')
   }
   for (const fault of faults) {
     switch (fault) {
@@ -386,7 +423,16 @@ const missingOf = (history: History): ReadonlyArray<Piece> => {
         missing.add('commit')
         break
       }
-      case 'ref name missing': {
+      case 'payload ref missing': {
+        // The variables still name a created or dispatched ref.
+        if (run.kind === 'push' || run.kind === 'delete') {
+          missing.add('branch')
+        }
+        missing.add('ref')
+        break
+      }
+      case 'ref name missing':
+      case 'pushed ref has no name': {
         missing.add('branch')
         missing.add('ref')
         break
@@ -395,10 +441,9 @@ const missingOf = (history: History): ReadonlyArray<Piece> => {
         break
       }
       case 'pull request head empty': {
-        // With GITHUB_HEAD_REF there, the payload's head is not read.
-        if (faults.includes('head ref unset')) {
-          missing.add('ref')
-        }
+        // The payload is where the head is named; GITHUB_HEAD_REF is a copy.
+        missing.add('branch')
+        missing.add('ref')
         break
       }
     }
@@ -439,16 +484,39 @@ const reachOf = (history: History, missing: ReadonlyArray<Piece>) => {
     'refType' in run && run.refType === 'tag' ? 'a tag' : undefined,
     run.kind === 'delete' ? 'a delete' : undefined,
     run.kind === 'workflow_run' ? 'a workflow_run' : undefined,
-    run.kind === 'other' && missing.includes('event name')
+    run.kind === 'other' && isActionsOnly(run.eventName)
       ? 'an Actions-only event'
       : undefined,
-    run.kind === 'other' && missing.includes('ref')
+    run.kind === 'other' && !isActionsOnly(run.eventName)
       ? 'another webhook event'
+      : undefined,
+    run.kind === 'other' && run.eventName === 'code_scanning_alert'
+      ? 'a code scanning alert'
       : undefined,
     faults.includes('head ref unset') && missing.length === 0
       ? 'a local pull_request run'
       : undefined,
-    missing.length > 1 ? 'several pieces missing' : undefined,
+    faults.length > 1 && missing.length > 1
+      ? 'several faults, several pieces missing'
+      : undefined,
+    missing.length === 1 && missing[0] === 'commit'
+      ? 'only the commit malformed'
+      : undefined,
+    /^refs\/(?:heads|tags)\//.test(branchOf(run) ?? '')
+      ? 'a name that starts like a ref'
+      : undefined,
+    faults.includes('pushed ref has no name')
+      ? 'a pushed ref with no name'
+      : undefined,
+    faults.includes('payload ref missing') && missing.length === 1
+      ? 'a payload with no ref'
+      : undefined,
+    run.kind === 'pull_request' &&
+    run.action === 'closed' &&
+    run.merged &&
+    run.base !== undefined
+      ? 'merged into another branch'
+      : undefined,
     history.debug ? 'step debug on' : undefined,
     history.faults?.includes('repository malformed') && history.variant === 5
       ? 'GITHUB_REPOSITORY unset'
@@ -463,6 +531,24 @@ const reachOf = (history: History, missing: ReadonlyArray<Piece>) => {
   ].filter(state => state !== undefined)
 }
 
+const UNDECODABLE = new Set<Fault>([
+  'event name unset',
+  'event path unset',
+  'event file missing',
+  'event file not JSON',
+  'payload object missing'
+])
+
+const eventLogOf = (history: History): EventLog => {
+  const {run} = history
+  const decodes =
+    !faultsOf(history).some(fault => UNDECODABLE.has(fault)) &&
+    !(run.kind === 'other' && isActionsOnly(run.eventName))
+  // Hoisted: the driver's staging is a pure function of the history.
+  const {contents} = stagedOf(history)
+  return {decodes, written: decodes ? JSON.parse(contents) : undefined}
+}
+
 const model = (history: History): Expected => {
   const missing = missingOf(history)
   const {run} = history
@@ -475,21 +561,24 @@ const model = (history: History): Expected => {
       badSha: badShaOf(history),
       eventName,
       debug: history.debug,
+      log: eventLogOf(history),
       reach
     }
   }
-  const judged = !faultsOf(history).includes('head ref unset')
-  const branch = judged ? branchOf(run) : undefined
+  // Another event always misses a piece, so a run that builds has a branch.
+  const branch = branchOf(run) ?? ''
   return {
     ok: true,
     eventName,
     branch,
     refPrefix: refPrefixOf(run),
+    fullRefOnly: run.kind === 'push' || run.kind === 'workflow_dispatch',
     sha: run.kind === 'workflow_run' ? run.headSha : history.sha,
     repo: {owner: history.owner, repo: history.repo, node_id: history.nodeId},
     graphqlEndpoint: history.graphqlUrl || 'https://api.github.com/graphql',
     apiUrl: history.apiUrl || 'https://api.github.com',
     debug: history.debug,
+    log: eventLogOf(history),
     reach
   }
 }
@@ -528,6 +617,17 @@ interface Payload {
   repository?: {node_id: string}
 }
 
+/**
+ * The `GITHUB_REF` of the other events that don't run on the default branch,
+ * from the "Events that trigger workflows" table.
+ */
+const OTHER_REFS: Partial<Record<string, string>> = {
+  release: 'refs/tags/v1.0.0',
+  merge_group: 'refs/heads/gh-readonly-queue/main/pr-7-abc',
+  pull_request_review: 'refs/pull/7/merge',
+  pull_request_review_comment: 'refs/pull/7/merge'
+}
+
 const fullRef = (type: RefType, name: string) =>
   `refs/${type === 'tag' ? 'tags' : 'heads'}/${name}`
 
@@ -547,14 +647,15 @@ const runnerOf = (history: History): {env: Env; payload: Payload} => {
     case 'pull_request': {
       // A merged pull request's run is on the branch it was merged into.
       const merged = run.action === 'closed' && run.merged
+      const into = run.base ?? defaultBranch
       return {
         env: {
           GITHUB_HEAD_REF: run.head,
-          GITHUB_BASE_REF: defaultBranch,
+          GITHUB_BASE_REF: into,
           GITHUB_REF: merged
-            ? `refs/heads/${defaultBranch}`
+            ? `refs/heads/${into}`
             : `refs/pull/${run.number}/merge`,
-          GITHUB_REF_NAME: merged ? defaultBranch : `${run.number}/merge`,
+          GITHUB_REF_NAME: merged ? into : `${run.number}/merge`,
           GITHUB_SHA: tip
         },
         payload: {
@@ -607,8 +708,29 @@ const runnerOf = (history: History): {env: Env; payload: Payload} => {
       return {env: onDefault, payload: {ref: run.name, ref_type: run.refType}}
     }
     case 'other': {
-      return {env: onDefault, payload: {}}
+      const ref = OTHER_REFS[run.eventName]
+      return {
+        env: ref
+          ? {
+              GITHUB_REF: ref,
+              GITHUB_REF_NAME: ref.split('/').slice(2).join('/'),
+              GITHUB_SHA: tip
+            }
+          : onDefault,
+        // A code scanning alert names the branch it was found on.
+        payload:
+          run.eventName === 'code_scanning_alert'
+            ? {ref: `refs/heads/${defaultBranch}`}
+            : {}
+      }
     }
+  }
+}
+
+/** Empties the head's name, if the payload still has a pull request. */
+const emptyHead = (payload: Payload) => {
+  if (payload.pull_request) {
+    payload.pull_request = {...payload.pull_request, head: {ref: ''}}
   }
 }
 
@@ -618,7 +740,7 @@ const dropRefNames = (run: Run, env: Env, payload: Payload) => {
   if (run.kind === 'pull_request') {
     env.GITHUB_REF = undefined
     env.GITHUB_REF_NAME = undefined
-    payload.pull_request = {node_id: 'PR_kwDO', head: {ref: ''}}
+    emptyHead(payload)
   } else if (run.kind === 'workflow_run') {
     // The webhook schema types head_branch as string or null.
     if (payload.workflow_run) {
@@ -686,19 +808,31 @@ const applyFault = (
       dropRefNames(history.run, env, payload)
       return
     }
+    case 'payload ref missing': {
+      // As in a workflow_dispatch payload written by hand, or by `act`.
+      delete payload.ref
+      return
+    }
+    case 'pushed ref has no name': {
+      // Its prefix only, so the ref is there but names nothing.
+      if (payload.ref !== undefined && 'refType' in history.run) {
+        payload.ref = fullRef(history.run.refType, '')
+      }
+      return
+    }
     case 'head ref unset': {
       env.GITHUB_HEAD_REF = undefined
       return
     }
     case 'pull request head empty': {
-      payload.pull_request = {node_id: 'PR_kwDO', head: {ref: ''}}
+      emptyHead(payload)
       return
     }
   }
 }
 
-/** Writes the run's variables and event file, with its faults applied. */
-const stage = (history: History) => {
+/** The run's variables and event file, with its faults applied. */
+const stagedOf = (history: History) => {
   const runner = runnerOf(history)
   const payload: Payload = {
     ...runner.payload,
@@ -719,7 +853,13 @@ const stage = (history: History) => {
   for (const fault of faultsOf(history)) {
     contents = applyFault(fault, history, env, payload) ?? contents
   }
-  writeFileSync(file, contents ?? JSON.stringify(payload))
+  return {file, env, contents: contents ?? JSON.stringify(payload)}
+}
+
+/** Writes the run's variables and event file. */
+const stage = (history: History) => {
+  const {file, env, contents} = stagedOf(history)
+  writeFileSync(file, contents)
   for (const key of KEYS) {
     const value = env[key]
     // A runner leaves a variable it doesn't set empty; a local run, unset.
@@ -787,7 +927,7 @@ const driver = async (
   const loaded = await loadContext()
   if (!loaded.ok) {
     observe('outcome', {ok: false, tag: 'load', message: loaded.message})
-    observe('context debug lines', [])
+    observe('debug lines', [])
     return
   }
   stage(history)
@@ -801,11 +941,8 @@ const driver = async (
   )
   observe('outcome', outcomeOf(exit))
   observe(
-    'context debug lines',
-    vi
-      .mocked(debug)
-      .mock.calls.map(([message]) => String(message))
-      .filter(message => message.startsWith('context: '))
+    'debug lines',
+    vi.mocked(debug).mock.calls.map(([message]) => String(message))
   )
 }
 
@@ -818,8 +955,8 @@ const outcomeIn = (trace: Trace) =>
     ?.value as Outcome
 
 const debugLinesIn = (trace: Trace) =>
-  (trace.find(observation => observation.checkpoint === 'context debug lines')
-    ?.value ?? []) as ReadonlyArray<string>
+  (trace.find(observation => observation.checkpoint === 'debug lines')?.value ??
+    []) as ReadonlyArray<string>
 
 const LAW_BRANCH = 'run-context/branch'
 const LAW_REF = 'run-context/ref'
@@ -841,7 +978,7 @@ const built = (expected: Expected, trace: Trace) => {
 
 const checkBranch = (_history: History, trace: Trace, expected: Expected) => {
   const both = built(expected, trace)
-  if (!both || both.expected.branch === undefined) {
+  if (!both) {
     return pass
   }
   return (
@@ -852,13 +989,14 @@ const checkBranch = (_history: History, trace: Trace, expected: Expected) => {
 
 const checkRef = (_history: History, trace: Trace, expected: Expected) => {
   const both = built(expected, trace)
-  if (!both || both.expected.branch === undefined) {
+  if (!both) {
     return pass
   }
   // Against the branch the context gave, so a wrong branch with a ref that
   // follows it passes here and fails only the branch law.
   const {branch, ref} = both.outcome
-  const named = [branch, `${both.expected.refPrefix}${branch}`]
+  const full = `${both.expected.refPrefix}${branch}`
+  const named = both.expected.fullRefOnly ? [full] : [branch, full]
   return named.includes(ref)
     ? pass
     : violated(LAW_REF, `ref '${ref}' does not name branch '${branch}'`, {
@@ -877,6 +1015,97 @@ const checkCommit = (_history: History, trace: Trace, expected: Expected) => {
   )
 }
 
+/** Whether every value `logged` holds is in `written` too. */
+const within = (logged: unknown, written: unknown): boolean => {
+  if (typeof logged !== 'object' || logged === null) {
+    return Object.is(logged, written)
+  }
+  if (typeof written !== 'object' || written === null) {
+    return false
+  }
+  const source = written as Record<string, unknown>
+  return Object.entries(logged).every(
+    ([key, value]) => key in source && within(value, source[key])
+  )
+}
+
+const parsedAfter = (prefix: string, line: string | undefined): unknown => {
+  if (!line?.startsWith(prefix)) {
+    return undefined
+  }
+  try {
+    return JSON.parse(line.slice(prefix.length))
+  } catch {
+    return undefined
+  }
+}
+
+/** L4: the event lines, when the event decoded: its name, then its payload. */
+const eventLinesDifference = (
+  lines: ReadonlyArray<string>,
+  expected: Expected
+): string | undefined => {
+  const [name, payloadLine] = lines
+  if (name !== `eventName: ${expected.eventName}`) {
+    return `the first debug line is '${name}', not the event name`
+  }
+  const logged = parsedAfter('payload: ', payloadLine)
+  const written = expected.log.written as {repository?: unknown} | undefined
+  if (logged === undefined || !within(logged, written)) {
+    return 'the payload line holds what the event file does not'
+  }
+  const repository = (logged as {repository?: unknown}).repository
+  return written?.repository === undefined ||
+    within(written.repository, repository)
+    ? undefined
+    : 'the payload line leaves out the repository'
+}
+
+/** L4: the context line, the context's own fields with the event as a note. */
+const contextLineDifference = (
+  line: string | undefined,
+  outcome: Extract<Outcome, {ok: true}>
+): string | undefined => {
+  const logged = parsedAfter('context: ', line) as
+    | Record<string, unknown>
+    | undefined
+  const {event, ...others} = logged ?? {}
+  const owed = {
+    repo: outcome.repo,
+    branch: outcome.branch,
+    sha: outcome.sha,
+    graphqlEndpoint: outcome.graphqlEndpoint,
+    apiUrl: outcome.apiUrl,
+    ref: outcome.ref
+  }
+  return typeof event === 'string' &&
+    within(others, owed) &&
+    within(owed, others)
+    ? undefined
+    : `the context line '${line}' is not the context without its event`
+}
+
+const debugDifference = (
+  lines: ReadonlyArray<string>,
+  expected: Expected,
+  outcome: Outcome
+): string | undefined => {
+  if (!expected.debug || !expected.log.decodes) {
+    return lines.length === 0 ? undefined : 'logged with nothing to log'
+  }
+  if (!expected.ok || !outcome.ok) {
+    // A failure after the event decoded may log the event, never a context.
+    return lines.length === 0
+      ? undefined
+      : (eventLinesDifference(lines, expected) ??
+          (lines.length === 2 ? undefined : 'a failed context was logged'))
+  }
+  return lines.length === 3
+    ? (eventLinesDifference(lines, expected) ??
+        contextLineDifference(lines[2], outcome))
+    : `${lines.length} debug lines, not the event name, payload and context`
+}
+
 const checkRepository = (
   _history: History,
   trace: Trace,
@@ -884,63 +1113,33 @@ const checkRepository = (
 ) => {
   const lines = debugLinesIn(trace)
   const both = built(expected, trace)
-  if (!both) {
-    return lines.length === 0
-      ? pass
-      : violated(LAW_REPOSITORY, 'a failed context was logged', {
-          actual: lines,
-          expected: []
-        })
-  }
-  const {outcome} = both
-  const fields = {
-    repo: outcome.repo,
-    graphqlEndpoint: outcome.graphqlEndpoint,
-    apiUrl: outcome.apiUrl
-  }
-  const owed = {
-    repo: both.expected.repo,
-    graphqlEndpoint: both.expected.graphqlEndpoint,
-    apiUrl: both.expected.apiUrl
-  }
-  const wrong = differs('outcome', LAW_REPOSITORY, fields, owed)
-  if (wrong) {
-    return wrong
-  }
-  if (!both.expected.debug) {
-    return lines.length === 0
-      ? pass
-      : violated(LAW_REPOSITORY, 'logged the context with debug off', {
-          actual: lines,
-          expected: []
-        })
-  }
-  // One line: the context's own fields, the event replaced by a note.
-  const [line, ...rest] = lines
-  const logged =
-    line === undefined || rest.length > 0
-      ? undefined
-      : (JSON.parse(line.slice('context: '.length)) as Record<string, unknown>)
-  const {event, ...others} = logged ?? {}
-  return (
-    differs(
-      'context debug lines',
+  if (both) {
+    const {outcome} = both
+    const wrong = differs(
+      'outcome',
       LAW_REPOSITORY,
-      {count: lines.length, eventIsText: typeof event === 'string', others},
       {
-        count: 1,
-        eventIsText: true,
-        others: {
-          repo: outcome.repo,
-          branch: outcome.branch,
-          sha: outcome.sha,
-          graphqlEndpoint: outcome.graphqlEndpoint,
-          apiUrl: outcome.apiUrl,
-          ref: outcome.ref
-        }
+        repo: outcome.repo,
+        graphqlEndpoint: outcome.graphqlEndpoint,
+        apiUrl: outcome.apiUrl
+      },
+      {
+        repo: both.expected.repo,
+        graphqlEndpoint: both.expected.graphqlEndpoint,
+        apiUrl: both.expected.apiUrl
       }
-    ) ?? pass
-  )
+    )
+    if (wrong) {
+      return wrong
+    }
+  }
+  const difference = debugDifference(lines, expected, outcomeIn(trace))
+  return difference === undefined
+    ? pass
+    : violation('debug lines', difference, LAW_REPOSITORY, {
+        actual: lines,
+        expected: expected.log
+      })
 }
 
 /** Whether `message` names `piece`, as a user reading the annotation sees it. */
@@ -951,7 +1150,9 @@ const names = (
 ): boolean => {
   switch (piece) {
     case 'event name': {
-      return /^eventName .* is not supported$/.test(message)
+      return /^(eventName .* is not supported|GitHub Action event name '.*' not supported\.)$/.test(
+        message
+      )
     }
     case 'event file': {
       return /^GITHUB_EVENT_PATH (is not set|.+ does not exist|.+ is not valid JSON)$/.test(
@@ -1042,7 +1243,8 @@ const constructed = [
           head: 'feature/x',
           number: 7,
           action: 'closed',
-          merged: true
+          merged: true,
+          base: undefined
         }
       })
   },
@@ -1094,6 +1296,12 @@ const constructed = [
     build: (): History => base({run: {kind: 'other', eventName: 'schedule'}})
   },
   {
+    name: 'a code scanning alert',
+    enters: ['a code scanning alert', 'another webhook event'],
+    build: (): History =>
+      base({run: {kind: 'other', eventName: 'code_scanning_alert'}})
+  },
+  {
     name: 'a release',
     enters: ['another webhook event'],
     build: (): History => base({run: {kind: 'other', eventName: 'release'}})
@@ -1108,7 +1316,8 @@ const constructed = [
           head: 'feature/x',
           number: 7,
           action: 'opened',
-          merged: false
+          merged: false,
+          base: undefined
         },
         unsetAsEmpty: false,
         faults: ['head ref unset']
@@ -1116,7 +1325,7 @@ const constructed = [
   },
   {
     name: 'no branch and a bad commit',
-    enters: ['several pieces missing'],
+    enters: ['several faults, several pieces missing'],
     build: (): History =>
       base({faults: ['ref name missing', 'GITHUB_SHA malformed'], variant: 1})
   },
@@ -1133,7 +1342,7 @@ const constructed = [
   },
   {
     name: 'a bad commit',
-    enters: [],
+    enters: ['only the commit malformed'],
     build: (): History => base({faults: ['GITHUB_SHA malformed'], variant: 2})
   },
   {
@@ -1146,19 +1355,67 @@ const constructed = [
           head: 'feature/x',
           number: 7,
           action: 'opened',
-          merged: false
+          merged: false,
+          base: undefined
         },
         unsetAsEmpty: false,
         faults: ['head ref unset', 'pull request head empty']
+      })
+  },
+  {
+    name: 'a push to a branch named refs/heads/x',
+    enters: ['a name that starts like a ref'],
+    build: (): History =>
+      base({
+        run: {
+          kind: 'push',
+          refType: 'branch',
+          name: 'refs/heads/x',
+          deleted: true
+        }
+      })
+  },
+  {
+    name: 'a dispatch whose payload has no ref',
+    enters: ['a payload with no ref'],
+    build: (): History =>
+      base({
+        run: {
+          kind: 'workflow_dispatch',
+          refType: 'branch',
+          name: 'feature/x',
+          deleted: false
+        },
+        faults: ['payload ref missing']
+      })
+  },
+  {
+    name: 'a push whose ref names nothing',
+    enters: ['a pushed ref with no name'],
+    build: (): History => base({faults: ['pushed ref has no name']})
+  },
+  {
+    name: 'a pull request merged into release/1',
+    enters: ['merged into another branch', 'a merged pull request'],
+    build: (): History =>
+      base({
+        run: {
+          kind: 'pull_request',
+          head: 'feature/x',
+          number: 7,
+          action: 'closed',
+          merged: true,
+          base: 'release/1'
+        }
       })
   }
 ]
 
 const LIMITS =
-  'A pull_request run without GITHUB_HEAD_REF, which only a local run has, must build, but its branch and ref are not judged. code_scanning_alert runs are not generated: the docs give no GITHUB_REF for them. The decoded event is checked only for its name, and the eventName and payload debug lines are not checked. Endpoint variables are unset, empty or a valid URL. A short ref naming both a branch and a tag is resolved by GitHub, not here.'
+  'The decoded event is checked only for its name and, in the debug lines, for holding nothing the event file lacks. A fork\'s pull request from a branch named like the base repository\'s default branch is about that name: the head repository is not read. What a runner sets for a branch-deleting push is taken from the docs (it "reverts to the default branch"), not seen in a run; a tag-deleting push is assumed to be written the same way. Endpoint variables are unset, empty or a valid URL. A short ref naming both a branch and a tag is resolved by GitHub, not here.'
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the delete action runs only on pull_request, push, create, delete, workflow_dispatch, workflow_run and code_scanning_alert, and fails on every other event.'
+  "Decisions by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the context builds only for pull_request, push, create, delete, workflow_dispatch and workflow_run, and fails on every other event, code_scanning_alert included, since it is not a workflow trigger; a pull_request's branch is its payload's head, with or without GITHUB_HEAD_REF; a push's and a dispatch's ref is fully formed; the event debug lines are judged; a fork head named like the default branch, and the unverified deleting-push premises, are limits."
 
 const common = {
   histories: {
@@ -1208,6 +1465,12 @@ oracleProperty({
       law: LAW_BRANCH,
       history: {constructed: 'a delete of feature/x, run on main'},
       corrupt: withField('branch', 'main')
+    },
+    {
+      name: "takes a local pull request's merge ref as its branch",
+      law: LAW_BRANCH,
+      history: {constructed: 'a local pull_request run'},
+      corrupt: withField('branch', '7/merge')
     }
   ]
 })
@@ -1222,8 +1485,8 @@ oracleProperty({
   id: LAW_REF,
   law: {
     statement:
-      'For every such run, ref names the same branch or tag as branch: branch itself, refs/heads/<branch>, or refs/tags/<branch>.',
-    authority: `src/common/github/context.ts, getGitHubContextRef: "Keep ref aligned with branch … so this action resolves a consistent source branch/commit pair for deployments and comments". ${DECISION}`,
+      'For every such run, ref names the same branch or tag as branch: on push and workflow_dispatch the fully formed refs/heads/<branch> or refs/tags/<branch>, on the others that or branch itself.',
+    authority: `src/common/github/context.ts, getGitHubContextRef: "The ref of branch, fully formed when the payload carries it … so deployments and comments get a consistent source branch/commit pair"; .claude/rules/action-runtime.md, Branch and sha. ${DECISION}`,
     limits: LIMITS
   },
   check: checkRef,
@@ -1233,6 +1496,12 @@ oracleProperty({
       law: LAW_REF,
       history: {constructed: 'a merged pull request closes'},
       corrupt: withField('ref', 'refs/pull/7/merge')
+    },
+    {
+      name: 'records a pushed tag by its short name',
+      law: LAW_REF,
+      history: {constructed: 'a push to tag v1.0.0'},
+      corrupt: withField('ref', 'v1.0.0')
     }
   ]
 })
@@ -1272,7 +1541,7 @@ oracleProperty({
   id: LAW_REPOSITORY,
   law: {
     statement:
-      "For every run that builds, repo is the owner and name GITHUB_REPOSITORY holds and the payload's repository.node_id; graphqlEndpoint and apiUrl are GITHUB_GRAPHQL_URL and GITHUB_API_URL, or api.github.com's when unset or empty; with step debug on, one debug line holds the context's fields with the event left out, and with it off, or when the context fails, none.",
+      "For every run that builds, repo is the owner and name GITHUB_REPOSITORY holds and the payload's repository.node_id; graphqlEndpoint and apiUrl are GITHUB_GRAPHQL_URL and GITHUB_API_URL, or api.github.com's when unset or empty; with step debug on, the debug lines are the event name, the decoded payload (holding nothing the event file lacks, and its repository) and the context's fields with the event left out, a failure after the event decoded logging at most the first two; with step debug off, or no event to decode, none.",
     authority: `__tests__/common/github/context.test.ts: "fails when GITHUB_REPOSITORY has more than one slash", "falls back to api.github.com without the API URL variables", "logs the context but not the event with step debug logging on". ${DECISION}`,
     limits: LIMITS
   },
@@ -1283,6 +1552,22 @@ oracleProperty({
       law: LAW_REPOSITORY,
       history: {constructed: 'empty endpoint variables'},
       corrupt: withField('apiUrl', 'https://ghe.example.com/api/v3')
+    },
+    {
+      name: 'leaves the payload out of the debug log',
+      law: LAW_REPOSITORY,
+      history: {constructed: 'a workflow_run whose head is feature/x'},
+      corrupt: (trace: Trace): Trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'debug lines'
+            ? {
+                ...observation,
+                value: (observation.value as ReadonlyArray<string>).filter(
+                  line => !line.startsWith('payload: ')
+                )
+              }
+            : observation
+        )
     }
   ]
 })
