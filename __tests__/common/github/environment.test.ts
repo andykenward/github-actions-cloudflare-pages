@@ -28,7 +28,7 @@ describe('environment', () => {
           owner: 'andykenward',
           repo: 'github-actions-cloudflare-pages',
           environmentName: 'mock-github-environment',
-          qualifiedName: 'mock-github-head-ref'
+          qualifiedName: 'changes'
         }
       },
       {

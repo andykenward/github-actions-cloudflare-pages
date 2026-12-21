@@ -14,7 +14,9 @@ const base = {
   /** The repository the run is in; its `node_id` is the GraphQL id. */
   repository: Schema.optional(Schema.Struct({node_id: Schema.String})),
   /** The fully-formed ref, e.g. `refs/heads/main`, on `push` and a few others. */
-  ref: Schema.optional(Schema.NullOr(Schema.String))
+  ref: Schema.optional(Schema.NullOr(Schema.String)),
+  /** What `create` and `delete` made or removed. */
+  ref_type: Schema.optional(Schema.Literals(['branch', 'tag']))
 }
 
 const PullRequestEvent = Schema.Struct({

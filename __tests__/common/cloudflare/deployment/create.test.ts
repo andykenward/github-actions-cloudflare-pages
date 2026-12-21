@@ -148,7 +148,7 @@ describe('createCloudflareDeployment', () => {
 
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENTS,
-          onBranch(RESPONSE_DEPLOYMENTS, 'mock-github-head-ref'),
+          onBranch(RESPONSE_DEPLOYMENTS, 'changes'),
           200
         )
 
@@ -168,7 +168,7 @@ describe('createCloudflareDeployment', () => {
             'deploy',
             'mock-directory',
             '--project-name=mock-cloudflare-project-name',
-            '--branch=mock-github-head-ref',
+            '--branch=changes',
             '--commit-dirty=true',
             '--commit-hash=ffac537e6cbbf934b08745a378932722df287a53'
           ],
@@ -248,7 +248,7 @@ describe('createCloudflareDeployment', () => {
           ['Environment:', `production`],
           [
             'Branch:',
-            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/mock-github-head-ref'><code>mock-github-head-ref</code></a>`
+            `<a href='https://github.com/andykenward/github-actions-cloudflare-pages/tree/changes'><code>changes</code></a>`
           ],
           [
             'Commit Hash:',

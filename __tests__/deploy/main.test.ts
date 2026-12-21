@@ -68,7 +68,7 @@ describe('deploy', () => {
       })
       mockApi.interceptCloudflare(
         MOCK_API_PATH_DEPLOYMENTS,
-        onBranch(RESPONSE_DEPLOYMENTS, 'mock-github-head-ref'),
+        onBranch(RESPONSE_DEPLOYMENTS, 'changes'),
         200
       )
       mockApi.interceptGithub(
@@ -78,7 +78,7 @@ describe('deploy', () => {
             owner: 'andykenward',
             repo: 'github-actions-cloudflare-pages',
             environmentName: 'mock-github-environment',
-            qualifiedName: 'mock-github-head-ref'
+            qualifiedName: 'changes'
           }
         },
         {
@@ -230,20 +230,46 @@ describe('deploy', () => {
       it.effect(
         'fails for an unsupported event before starting wrangler',
         () => {
-          // The context accepts any webhook event (and only reads the payload's
-          // repository), so the pull_request payload stands in for a release.
+          // The context rejects it when the layer is built, before wrangler.
           vi.stubEnv('GITHUB_EVENT_NAME', 'release')
 
           return Effect.gen(function* () {
             expect.assertions(2)
 
-            const error = yield* Effect.flip(run)
+            const error = yield* Effect.flip(
+              run.pipe(Effect.provide(DeployLayer))
+            )
 
             expect(error.message).toBe(
               "GitHub Action event name 'release' not supported."
             )
             expect(execFileAsync).not.toHaveBeenCalled()
-          }).pipe(Effect.provide(DeployLayer))
+          })
+        }
+      )
+
+      it.effect(
+        'fails for an event the context supports but the deploy does not',
+        () => {
+          // The context builds for `delete`; `runDeploy` rejects it.
+          vi.stubEnv('GITHUB_EVENT_NAME', 'delete')
+          vi.stubEnv(
+            'GITHUB_EVENT_PATH',
+            '__fixtures__/payloads/delete.payload.json'
+          )
+
+          return Effect.gen(function* () {
+            expect.assertions(2)
+
+            const error = yield* Effect.flip(
+              run.pipe(Effect.provide(DeployLayer))
+            )
+
+            expect(error.message).toBe(
+              "GitHub Action event name 'delete' not supported."
+            )
+            expect(execFileAsync).not.toHaveBeenCalled()
+          })
         }
       )
     })

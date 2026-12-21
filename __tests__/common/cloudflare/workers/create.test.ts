@@ -58,7 +58,7 @@ describe('createWorkersDeployment', () => {
 
       expect(wranglerArguments()).toStrictEqual([
         'preview',
-        '--name=mock-github-head-ref',
+        '--name=changes',
         `--tag=${SHA}`
       ])
       expect(deployment).toStrictEqual({
