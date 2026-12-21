@@ -176,7 +176,7 @@ sequenceDiagram
     Action->>Wrangler: pages deploy (token in the child env only, 30 min limit)
     Wrangler->>Cloudflare: upload
     Wrangler-->>Action: stdout, deployment id in the output file
-    loop every 1s, up to 10 min and 1000 polls
+    loop every 1s or Retry-After, up to 10 min and 1000 requests, 30s each
       Action->>Cloudflare: get deployment
       Cloudflare-->>Action: latest stage
     end
@@ -232,24 +232,26 @@ A Worker with no name in the config or the `cloudflare-worker-name` input fails 
 
 ### Deployment polling
 
-`statusCloudflareDeployment` (`src/common/cloudflare/deployment/status.ts`) polls the deployment wrangler created — by the id from wrangler's output file, or, for a wrangler too old to write one, the newest deployment for the commit (`src/common/cloudflare/deployment/get.ts`).
+`statusCloudflareDeployment` (`src/common/cloudflare/deployment/status.ts`) polls the deployment wrangler created — by the id from wrangler's output file, or, for a wrangler too old to write one, the newest deployment for the commit and branch (`src/common/cloudflare/deployment/get.ts`).
 
 ```mermaid
 stateDiagram-v2
   [*] --> Polling
-  Polling --> Polling: stage pending, or a transient error. Wait 1s
+  Polling --> Polling: stage pending, or a transient error. Wait 1s, or Retry-After
   Polling --> Success: deploy stage is success
   Polling --> BuildEnded: any stage is failure, canceled or skipped
-  Polling --> TimedOut: 10 minutes or 1000 polls passed
+  Polling --> TimedOut: 10 minutes or 1000 requests passed, a reply at 10 minutes too
+  Polling --> Mismatch: by id, a reply for another deployment
   Polling --> RequestFailed: any other CloudflareApiError
 
   Success --> [*]: outputs and summary, then the comment and GitHub Deployment
   BuildEnded --> [*]: outputs and summary, then CreateDeploymentError
   TimedOut --> [*]: DeploymentPollTimeoutError
+  Mismatch --> [*]: DeploymentMismatchError
   RequestFailed --> [*]: CloudflareApiError
 ```
 
-A transient error is one the next poll may not repeat: no response at all, a 429, or a 5xx. Not yet finding the deployment counts as pending.
+A transient error is one the next poll may not repeat: no response at all, no reply within 30s, a 429, a 5xx, or, polling by id, a 404 with code `8000009` (Cloudflare at times doesn't find a deployment created a moment before). Not yet finding the deployment counts as pending. Any retried failure's `Retry-After` can lengthen the wait. The timeout message names the last transient error. A reply due at the 10-minute mark is too late; a request that reaches its own 30s at that mark has finished, and is named.
 
 ### Pull request to comment on
 
@@ -287,7 +289,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  list["getGitHubDeployments<br/>REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
+  tag{"common/github/deployment/get.ts<br/>getGitHubDeployments<br/>context tag?"}
+  tag -- "yes: warn, list none" --> keep
+  tag -- no --> list
+  list["REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
   keep --> product["Keep only cloudflare-product's, if set"]
   product --> cap["Take the oldest 500<br/>warn if there were more"]
   cap --> any{"Any left?"}

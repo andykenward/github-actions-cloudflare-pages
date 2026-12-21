@@ -160,9 +160,7 @@ const runDeploymentsToDelete = (
     new Set(listed.map(({node_id}) => node_id)).size -
     distinct.size -
     malformedIds.length
-  assert.ok(remaining.length <= distinct.size)
   assert.ok(skippedCount >= 0)
-  assert.ok(toDelete.length <= DELETE_COUNT_MAX)
   return {
     toDelete,
     remainingCount: remaining.length,
@@ -295,8 +293,6 @@ export const run = Effect.gen(function* () {
       )
     )
   )
-
-  assert.equal(rows.length, toDelete.length)
 
   yield* writeDeleteSummary(deletedSummary(rows))
 

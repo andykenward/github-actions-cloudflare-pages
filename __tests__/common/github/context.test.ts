@@ -33,11 +33,12 @@ describe(GitHubContext, () => {
       /** Event */
       expect(event.eventName).toBe('pull_request')
 
-      expect(branch).toBe(`mock-github-head-ref`)
+      // The pull request's `head.ref` in the payload fixture.
+      expect(branch).toBe(`changes`)
       expect(sha).toBe(`ffac537e6cbbf934b08745a378932722df287a53`)
       expect(graphqlEndpoint).toBe(`https://api.github.com/graphql`)
       expect(apiUrl).toBe(`https://api.github.com`)
-      expect(ref).toBe(`mock-github-head-ref`)
+      expect(ref).toBe(`changes`)
     })
   )
 
@@ -147,7 +148,7 @@ describe(GitHubContext, () => {
 
       // The delete action lists deployments by branch; without one GitHub
       // would list the whole repository's.
-      vi.stubEnv('GITHUB_HEAD_REF', '')
+      stubTestEnvVars('workflow_dispatch')
       vi.stubEnv('GITHUB_REF_NAME', '')
 
       const error = yield* Effect.flip(context)
@@ -195,6 +196,63 @@ describe(GitHubContext, () => {
     })
   )
 
+  it.effect(
+    'takes the branch of a branch-deleting `push` from its payload',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(2)
+
+        // GitHub runs it on the default branch, which `GITHUB_REF_NAME` names.
+        vi.stubEnv('GITHUB_EVENT_NAME', 'push')
+        vi.stubEnv('GITHUB_HEAD_REF', '')
+        vi.stubEnv('GITHUB_REF_NAME', 'main')
+        vi.stubEnv(
+          'GITHUB_EVENT_PATH',
+          '__fixtures__/payloads/push.deleted.payload.json'
+        )
+
+        const {branch, ref} = yield* context
+
+        expect(branch).toBe('feature/deleted-branch')
+        expect(ref).toBe('refs/heads/feature/deleted-branch')
+      })
+  )
+
+  it.effect('says a tag-deleting `push` is about a tag', () =>
+    Effect.gen(function* () {
+      expect.assertions(2)
+
+      vi.stubEnv('GITHUB_EVENT_NAME', 'push')
+      vi.stubEnv('GITHUB_REF_NAME', 'main')
+      vi.stubEnv(
+        'GITHUB_EVENT_PATH',
+        '__fixtures__/payloads/push.deleted-tag.payload.json'
+      )
+
+      const {branch, tag} = yield* context
+
+      expect(branch).toBe('release-1')
+      expect(tag).toBe(true)
+    })
+  )
+
+  it.effect('fails on a `push` whose ref names no branch', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      // An empty branch would list every branch's deployments to delete.
+      vi.stubEnv('GITHUB_EVENT_NAME', 'push')
+      vi.stubEnv(
+        'GITHUB_EVENT_PATH',
+        '__fixtures__/payloads/push.no-name.payload.json'
+      )
+
+      const error = yield* Effect.flip(context)
+
+      expect(error.message).toBe('context: no branch')
+    })
+  )
+
   it.effect('returns context for `workflow_run`', () =>
     Effect.gen(function* () {
       expect.assertions(7)
@@ -215,7 +273,7 @@ describe(GitHubContext, () => {
   )
 
   it.effect(
-    'takes the ref of a `pull_request` from its payload without GITHUB_HEAD_REF',
+    'takes the branch and ref of a `pull_request` from its payload without GITHUB_HEAD_REF',
     () =>
       Effect.gen(function* () {
         expect.assertions(2)
@@ -224,9 +282,9 @@ describe(GitHubContext, () => {
 
         const {branch, ref} = yield* context
 
-        // The pull request's `head.ref` in the payload fixture.
+        // A local run has no GITHUB_HEAD_REF; GITHUB_REF_NAME is `7/merge`.
         expect(ref).toBe('changes')
-        expect(branch).toBe('mock-github-ref-name')
+        expect(branch).toBe('changes')
       })
   )
 
@@ -241,13 +299,15 @@ describe(GitHubContext, () => {
           vi.mocked(isDebug).mockReturnValue(false)
         })
 
-        const {repo, branch, sha, graphqlEndpoint, apiUrl, ref} = yield* context
+        const {repo, branch, tag, sha, graphqlEndpoint, apiUrl, ref} =
+          yield* context
 
         expect(debug).toHaveBeenCalledWith(
           `context: ${JSON.stringify({
             event: 'will debug itself as output is large',
             repo,
             branch,
+            tag,
             sha,
             graphqlEndpoint,
             apiUrl,
