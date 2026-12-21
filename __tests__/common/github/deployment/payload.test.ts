@@ -361,6 +361,14 @@ describe(isMalformedPayload, () => {
       expected: true
     },
     {
+      name: 'a V2 payload whose cloudflare has another key',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, branch: 'main'}
+      },
+      expected: true
+    },
+    {
       name: 'a V2 payload with an empty id',
       payload: {
         ...PAYLOAD_V2,

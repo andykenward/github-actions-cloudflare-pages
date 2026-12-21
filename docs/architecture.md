@@ -329,7 +329,7 @@ flowchart TD
   class rowFail,deleteError bad
 ```
 
-Payload versions are in `src/common/github/deployment/types.ts`: Pages V2 embeds the Cloudflare account and project, legacy V1 only the deployment id, and a Workers payload the account, Worker and, for a preview, the Preview id. Both deploy actions write through the same `Payload` schema `getPayload` (`src/common/github/deployment/payload.ts`) reads. A V1 payload doesn't tolerate `8000007`: its project comes from an input, where a typo gives the same error.
+Payload versions are in `src/common/github/deployment/types.ts`: Pages V2 embeds the Cloudflare account and project, legacy V1 only the deployment id, and a Workers payload the account, Worker and, for a preview, the Preview id. Both deploy actions write through the same `Payload` schema `getPayload` (`src/common/github/deployment/payload.ts`) reads. Each `cloudflare` holds exactly its product's keys, on write and on read, so no payload fits both Pages and Workers. A V1 payload doesn't tolerate `8000007`: its project comes from an input, where a typo gives the same error.
 
 ### Workers delete
 

@@ -47,20 +47,20 @@ type PayloadShape =
 
 /**
  * The one shape a payload decodes as, or `undefined` when it decodes as none.
- * A payload that fits a Workers shape and a Pages one (V2 or V1) records no
+ * A `cloudflare` holds exactly its product's keys, so V2 and Workers never
+ * both fit; a Workers `cloudflare` beside a V1 `cloudflareId` records no
  * product either: it can't tell which Cloudflare deployment it records, and
  * deleting it as one product while counting it as the other would remove a
  * deployment the run never selected.
  */
 const payloadShape = (payload: unknown): PayloadShape | undefined => {
   const workers = decodeWorkers(payload)
-  const v2 = decodeV2(payload)
   if (Option.isSome(workers)) {
-    if (Option.isSome(v2) || Option.isSome(decodeV1(payload))) {
-      return undefined
-    }
-    return {product: 'workers', payload: workers.value}
+    return Option.isSome(decodeV1(payload))
+      ? undefined
+      : {product: 'workers', payload: workers.value}
   }
+  const v2 = decodeV2(payload)
   if (Option.isSome(v2)) {
     return {product: 'pages', payload: v2.value}
   }

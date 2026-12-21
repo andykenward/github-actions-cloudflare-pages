@@ -9,24 +9,30 @@
  * ```ts
  * getPayload(written(deployment)) // → its url, commentId and cloudflare, with its product and legacy: false
  * written(workersDeployment) // → {url, commentId?, cloudflare: {id, accountId, workerName, environment, previewId?}}, no projectName
+ * written({...workersDeployment, cloudflare: {...cloudflare, projectName}}) // → nothing written: createGitHubDeployment fails
  * payloadProduct(payload) // → getPayload(payload)'s product, or undefined when it fails with PayloadError
  * getPayload({url, cloudflareId: 'd1'}) // → account and project from the inputs, legacy: true
  * getPayload({url, cloudflare: {id, accountId, projectName, workerName, environment: 'production'}}) // → PayloadError: malformed
+ * getPayload({url, cloudflare: {id, accountId, workerName, environment: 'preview'}, cloudflareId}) // → PayloadError: malformed
  * ```
  *
  * Which deployment does `{cloudflare: {id: 'x', accountId, projectName: 'p',
- * workerName: 'w', environment: 'production'}}` record? It fits the Pages
- * shape and the Workers shape. When `payloadProduct` reads it as Workers and
- * `getPayload` as Pages, a run with `cloudflare-product: workers` selects it,
- * counts it in Workers' `keep-latest`, and then sends a Pages DELETE for
- * project `p`. A payload that fits both a Pages shape (V2's `cloudflare`, or
- * V1's `cloudflareId`) and a Workers shape records no product: it is
- * malformed, and the delete action skips it with its warning.
+ * workerName: 'w', environment: 'production'}}` record? Read by the Pages
+ * keys it is Pages, by the Workers keys Workers. When `payloadProduct` reads
+ * it as Workers and `getPayload` as Pages, a run with `cloudflare-product:
+ * workers` selects it, counts it in Workers' `keep-latest`, and then sends a
+ * Pages DELETE for project `p`. A `cloudflare` holds exactly its shape's
+ * keys, so it records neither: it is malformed, and the delete action skips
+ * it with its warning. The writer refuses such an object too, rather than
+ * dropping the keys that would make it a Workers deployment. A V1
+ * `cloudflareId` beside a Workers `cloudflare` records nothing either.
  *
  * Three parts decide every answer. The shapes: V1 (`cloudflareId`), V2
- * (`cloudflare` with `projectName`), and Workers (`cloudflare` with
- * `workerName` and `environment`, plus `previewId` for a preview), each with
- * a string `url`, an optional string `commentId`, and non-empty names. The
+ * (`cloudflare` of `id`, `accountId` and `projectName`), and Workers
+ * (`cloudflare` of `id`, `accountId`, `workerName` and `environment`, plus
+ * `previewId` for a preview and only then), each with a string `url`, an
+ * optional string `commentId`, and non-empty names; a `cloudflare` with any
+ * other key fits no shape. The
  * storage: GitHub hands a payload back as the object it stored or as its
  * JSON string. The fallback: a V1 payload's account and project are the
  * `cloudflare-account-id` and `cloudflare-project-name` inputs.
@@ -38,7 +44,8 @@
  * effect.md). Written shape: the payload is a JSON string of exactly `{url,
  * commentId?, cloudflare}`, `cloudflare` holding the documented keys of its
  * product and no others, so a Workers payload never carries a `projectName`
- * an older delete action would send to Pages (types.ts). Readers agree: for
+ * an older delete action would send to Pages (types.ts); a deployment whose
+ * `cloudflare` has another key writes nothing. Readers agree: for
  * every stored value, the four readers say what the shapes say it records;
  * `payloadProduct` is `getPayload`'s product, `workersDeploymentId` is its id
  * exactly when it is Workers, `payloadProduct` is undefined exactly when
@@ -55,13 +62,14 @@
  * built from the shapes' keys with valid and broken values, or any JSON
  * value, each with the V1 inputs. The driver writes through the real
  * `createGitHubDeployment` against a GitHub API stub that keeps the
- * mutation's payload, then calls each reader. The model reads the shapes'
+ * mutation's payload, then calls each reader; a refused write is observed as
+ * refused, with the number of payloads the stub was sent. The model reads the shapes'
  * rules, never a schema. The check compares every reader's answer.
  *
  * Limits: a payload that fits both V1 and V2 may record either Pages
  * deployment; the readers must agree, but which one is not decided. The key
- * order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare's id formats, and no
- * stored object has a `__proto__` key.
+ * order of the written JSON is not checked. Names are any non-empty strings,
+ * not Cloudflare's id formats, and no stored object has a `__proto__` key.
  */
 
 import {differs, oracleProperty, pass, violation} from '@tanstack/oracles'
@@ -103,10 +111,21 @@ type InputValue = string | undefined
 /** The V1 fallback inputs, `cloudflare-account-id` and `cloudflare-project-name`. */
 type Inputs = {accountId: InputValue; projectName: InputValue}
 
+/**
+ * A deployment's `cloudflare`: its product's keys, and sometimes one more
+ * that a wider object passed to the writer would carry.
+ */
+type WrittenCloudflare = PayloadCloudflare & {
+  projectName?: string
+  workerName?: string
+  previewId?: string
+  note?: string
+}
+
 /** A deployment either deploy action records, and how GitHub hands it back. */
 type Written = {
   kind: 'written'
-  cloudflare: PayloadCloudflare
+  cloudflare: WrittenCloudflare
   url: string
   commentId?: string
   form: 'object' | 'string'
@@ -147,21 +166,36 @@ const name = fc.oneof(
   fc.string({unit: 'binary', minLength: 1, maxLength: 6})
 )
 
-const writtenCloudflare: fc.Arbitrary<PayloadCloudflare> = fc.oneof(
-  fc.record({id: name, accountId: name, projectName: name}),
-  fc.record({
-    id: name,
-    accountId: name,
-    workerName: name,
-    environment: fc.constant('production' as const)
-  }),
-  fc.record({
-    id: name,
-    accountId: name,
-    workerName: name,
-    environment: fc.constant('preview' as const),
-    previewId: name
-  })
+const pagesKeys = {id: name, accountId: name, projectName: name}
+const productionKeys = {
+  id: name,
+  accountId: name,
+  workerName: name,
+  environment: fc.constant('production' as const)
+}
+const previewKeys = {
+  id: name,
+  accountId: name,
+  workerName: name,
+  environment: fc.constant('preview' as const),
+  previewId: name
+}
+
+/**
+ * Each product's keys, and less often those keys plus one from outside them:
+ * another product's (the case the writer must not turn into that product),
+ * or an unknown one.
+ */
+const writtenCloudflare: fc.Arbitrary<WrittenCloudflare> = fc.oneof(
+  {weight: 3, arbitrary: fc.record(pagesKeys)},
+  {weight: 3, arbitrary: fc.record(productionKeys)},
+  {weight: 3, arbitrary: fc.record(previewKeys)},
+  fc.record({...pagesKeys, workerName: name}),
+  fc.record({...pagesKeys, note: name}),
+  fc.record({...productionKeys, projectName: name}),
+  fc.record({...productionKeys, previewId: name}),
+  fc.record({...previewKeys, projectName: name}),
+  fc.record({...previewKeys, note: name})
 )
 
 const inputValue: fc.Arbitrary<InputValue> = fc.constantFrom(
@@ -201,17 +235,46 @@ const storedName = fc.oneof(
   {weight: 1, arbitrary: fc.constantFrom('', 0, JSON_NULL)}
 )
 
+const storedEnvironment = fc.constantFrom('production', 'preview', 'staging', 1)
+
+/**
+ * A stored `cloudflare`: one product's keys, or any of every product's keys
+ * and an unknown one, or not an object. The shapes are exact, so the first
+ * is how a valid one is drawn often.
+ */
 const storedCloudflare = fc.oneof(
   {
-    weight: 6,
+    weight: 2,
+    arbitrary: fc.record({
+      id: storedName,
+      accountId: storedName,
+      projectName: storedName
+    })
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record(
+      {
+        id: storedName,
+        accountId: storedName,
+        workerName: storedName,
+        environment: storedEnvironment,
+        previewId: storedName
+      },
+      {requiredKeys: ['id', 'accountId', 'workerName', 'environment']}
+    )
+  },
+  {
+    weight: 3,
     arbitrary: fc.record(
       {
         id: storedName,
         accountId: storedName,
         projectName: storedName,
         workerName: storedName,
-        environment: fc.constantFrom('production', 'preview', 'staging', 1),
-        previewId: storedName
+        environment: storedEnvironment,
+        previewId: storedName,
+        note: fc.constant('another key')
       },
       {requiredKeys: []}
     )
@@ -283,14 +346,17 @@ const storedValue = (history: Stored | Raw): unknown => {
 
 type Product = 'pages' | 'workers'
 
+/** The writer's answer to a `cloudflare` with a key outside its product's. */
+const REFUSED = 'refused'
+
 /** What `getPayload` gives: a record, or a failure by tag (and message). */
 type Outcome =
   | {ok: true; value: Loose}
   | {ok: false; tag: string; message: string}
 
 type Expected = {
-  /** The JSON object the writer owes, for a written history. */
-  written: Record<string, unknown> | undefined
+  /** The JSON object the writer owes, or that it refuses, for a written history. */
+  written: Record<string, unknown> | typeof REFUSED | undefined
   /** The outcomes `getPayload` may give: one, or the two Pages readings. */
   outcomes: ReadonlyArray<Outcome>
   /** Whether a V1 reading is among them: the legacy law judges those. */
@@ -342,8 +408,12 @@ const parsedValue = (value: unknown): unknown => {
   }
 }
 
-/** The V2 shape's `cloudflare`, with only its keys. */
-const pagesShape = (cloudflare: unknown) =>
+/** Whether `cloudflare` has no key beyond `shape`'s: the shapes are exact. */
+const only = (cloudflare: Loose, shape: object) =>
+  Object.keys(cloudflare).every(key => Object.hasOwn(shape, key))
+
+/** The V2 keys in `cloudflare`, whatever else it holds. */
+const pagesFields = (cloudflare: unknown) =>
   isRecord(cloudflare) &&
   isName(cloudflare.id) &&
   isName(cloudflare.accountId) &&
@@ -355,8 +425,8 @@ const pagesShape = (cloudflare: unknown) =>
       }
     : undefined
 
-/** The Workers shape's `cloudflare`: a production version, or a preview's deployment. */
-const workersShape = (cloudflare: unknown) => {
+/** The Workers keys in `cloudflare`, whatever else it holds: a production version, or a preview's deployment. */
+const workersFields = (cloudflare: unknown) => {
   if (
     !isRecord(cloudflare) ||
     !isName(cloudflare.id) ||
@@ -378,6 +448,34 @@ const workersShape = (cloudflare: unknown) => {
   }
   return
 }
+
+/** The V2 shape's `cloudflare`: its keys and no others. */
+const pagesShape = (cloudflare: unknown) => {
+  const fields = pagesFields(cloudflare)
+  return fields && isRecord(cloudflare) && only(cloudflare, fields)
+    ? fields
+    : undefined
+}
+
+/** The Workers shape's `cloudflare`: its keys and no others. */
+const workersShape = (cloudflare: unknown) => {
+  const fields = workersFields(cloudflare)
+  return fields && isRecord(cloudflare) && only(cloudflare, fields)
+    ? fields
+    : undefined
+}
+
+/** The keys a written `cloudflare` holds beyond its product's. */
+const extraKeys = (cloudflare: WrittenCloudflare) =>
+  Object.keys(cloudflare).filter(
+    key =>
+      !Object.hasOwn(
+        'environment' in cloudflare
+          ? (workersFields(cloudflare) ?? {})
+          : (pagesFields(cloudflare) ?? {}),
+        key
+      )
+  )
 
 const INPUT_MISSING = 'Input required and not supplied: '
 
@@ -432,9 +530,9 @@ const NOTHING: Omit<Expected, 'written' | 'reach' | 'malformed'> = {
 }
 
 /**
- * What a stored value records, by the shapes alone. A Workers shape beside a
- * Pages one (V2 or V1) records nothing: the decision that makes it
- * malformed.
+ * What a stored value records, by the shapes alone. A `cloudflare` with a
+ * key outside its shape fits none, and a Workers shape beside a V1
+ * `cloudflareId` records nothing: the decisions that make them malformed.
  */
 const reading = (
   value: unknown,
@@ -516,7 +614,7 @@ const STATE_PREVIEW_WRITTEN = 'a Workers preview payload written'
 const STATE_NO_COMMENT = 'a payload written without a comment'
 const STATE_EMPTY_COMMENT = 'an empty comment id written'
 const STATE_WRITTEN_STRING = 'a written payload read as its JSON string'
-const STATE_BOTH = 'a payload of both Pages and Workers shapes'
+const STATE_BOTH = 'a cloudflare with Pages and Workers keys'
 const STATE_LEGACY_WORKERS = 'a legacy payload with a Workers shape'
 const STATE_BOTH_PAGES = 'a payload of both Pages shapes'
 const STATE_LEGACY_READ = 'a legacy payload read with its inputs'
@@ -526,6 +624,10 @@ const STATE_FOREIGN = "another tool's payload"
 const STATE_NOT_JSON = 'a payload that is not JSON'
 const STATE_PRODUCTION_PREVIEW_ID =
   'a stored production payload with a previewId'
+const STATE_UNKNOWN_KEY = 'a stored cloudflare with an unknown key'
+const STATE_WORKERS_PROJECT_REFUSED =
+  'a Workers deployment with a projectName refused'
+const STATE_OTHER_KEY_REFUSED = 'a deployment with another key refused'
 const STATE_STORED_PREVIEW = 'a stored Workers preview payload'
 
 const WRITTEN_WORKERS_STATES = {
@@ -538,9 +640,17 @@ const reachOf = (history: History): Array<string> => {
   if (history.kind === 'written') {
     const {cloudflare} = history
     const product =
-      'projectName' in cloudflare
-        ? STATE_PAGES_WRITTEN
-        : WRITTEN_WORKERS_STATES[cloudflare.environment]
+      'environment' in cloudflare
+        ? WRITTEN_WORKERS_STATES[cloudflare.environment]
+        : STATE_PAGES_WRITTEN
+    const extra = extraKeys(cloudflare)
+    const workersProject =
+      'environment' in cloudflare && extra.includes('projectName')
+    if (extra.length > 0) {
+      return [
+        workersProject ? STATE_WORKERS_PROJECT_REFUSED : STATE_OTHER_KEY_REFUSED
+      ]
+    }
     return [
       product,
       ...(history.commentId === undefined ? [STATE_NO_COMMENT] : []),
@@ -556,9 +666,16 @@ const reachOf = (history: History): Array<string> => {
   if (!isRecord(payload) || typeof payload.url !== 'string') {
     return states
   }
-  const pages = pagesShape(payload.cloudflare)
-  const workers = workersShape(payload.cloudflare)
+  const pages = pagesFields(payload.cloudflare)
+  const workers = workersFields(payload.cloudflare)
   const legacy = isName(payload.cloudflareId)
+  if (
+    pages &&
+    isRecord(payload.cloudflare) &&
+    Object.hasOwn(payload.cloudflare, 'note')
+  ) {
+    states.push(STATE_UNKNOWN_KEY)
+  }
   if (workers && pages) {
     states.push(STATE_BOTH)
   }
@@ -568,7 +685,7 @@ const reachOf = (history: History): Array<string> => {
   if (pages && legacy) {
     states.push(STATE_BOTH_PAGES)
   }
-  if (workers?.environment === 'preview') {
+  if (workersShape(payload.cloudflare)?.environment === 'preview') {
     states.push(STATE_STORED_PREVIEW)
   }
   if (
@@ -583,6 +700,14 @@ const reachOf = (history: History): Array<string> => {
 
 const model = (history: History): Expected => {
   if (history.kind === 'written') {
+    if (extraKeys(history.cloudflare).length > 0) {
+      return {
+        written: REFUSED,
+        ...NOTHING,
+        malformed: false,
+        reach: reachOf(history)
+      }
+    }
     const payload = writtenPayload(history)
     const value = history.form === 'string' ? JSON.stringify(payload) : payload
     return {
@@ -617,7 +742,7 @@ const ENVIRONMENT = {id: 'EN_1', name: 'preview', refId: 'REF_1'}
 /** The deployment `createGitHubDeployment` records, as the deploy actions build it. */
 const deploymentOf = (history: Written): Deployment => {
   const {cloudflare, url} = history
-  const pages = 'projectName' in cloudflare
+  const pages = !('environment' in cloudflare)
   return {
     product: pages ? 'Cloudflare Pages' : 'Cloudflare Workers',
     id: cloudflare.id,
@@ -677,11 +802,11 @@ type Owned = {
   payload: typeof PayloadModule
 }
 
-/** The payload the real writer sends, or why it sent none. */
+/** The payloads the real writer sent, and whether it failed. */
 const writePayload = async (
   {client, create}: Owned,
   history: Written
-): Promise<unknown> => {
+): Promise<{payloads: Array<unknown>; failed: boolean}> => {
   const payloads: Array<unknown> = []
   const exit = await Effect.runPromiseExit(
     Effect.suspend(() =>
@@ -696,7 +821,7 @@ const writePayload = async (
       )
     )
   )
-  return Exit.isSuccess(exit) ? payloads[0] : {failed: Cause.pretty(exit.cause)}
+  return {payloads, failed: Exit.isFailure(exit)}
 }
 
 /** An object's entries without the `undefined` ones, as JSON would drop them. */
@@ -755,13 +880,22 @@ const stubInput = (key: string, value: InputValue) => {
   vi.stubEnv(`INPUT_${key.toUpperCase()}`, value)
 }
 
-/** A written history's payload as GitHub hands it back, after observing what was written. */
+/**
+ * A written history's payload as GitHub hands it back, after observing what
+ * was written; `REFUSED` when the writer failed, observed with how many
+ * payloads it sent.
+ */
 const writtenValue = async (
   owned: Owned,
   history: Written,
   observe: (checkpoint: string, value: unknown) => void
 ) => {
-  const payload = await writePayload(owned, history)
+  const {payloads, failed} = await writePayload(owned, history)
+  if (failed) {
+    observe('written', {refused: true, sent: payloads.length})
+    return REFUSED
+  }
+  const [payload] = payloads
   const parsed =
     typeof payload === 'string' ? answer(() => JSON.parse(payload)) : undefined
   const object = parsed && 'value' in parsed ? parsed.value : undefined
@@ -785,6 +919,9 @@ const driver = async (
     history.kind === 'written'
       ? await writtenValue(owned, history, observe)
       : storedValue(history)
+  if (history.kind === 'written' && value === REFUSED) {
+    return
+  }
 
   observe('getPayload', await readPayload(owned, value))
   const {payload} = owned
@@ -830,19 +967,23 @@ const checkOutcome = (law: string, trace: Trace, expected: Expected) => {
 }
 
 const checkRoundTrip = (history: History, trace: Trace, expected: Expected) =>
-  history.kind === 'written'
+  history.kind === 'written' && expected.written !== REFUSED
     ? checkOutcome(LAW_ROUND_TRIP, trace, expected)
     : pass
 
 const checkWritten = (history: History, trace: Trace, expected: Expected) =>
   history.kind === 'written'
-    ? (differs('written', LAW_WRITTEN, observed(trace, 'written'), {
-        type: 'string',
-        value: expected.written
-      }) ?? pass)
+    ? (differs(
+        'written',
+        LAW_WRITTEN,
+        observed(trace, 'written'),
+        expected.written === REFUSED
+          ? {refused: true, sent: 0}
+          : {type: 'string', value: expected.written}
+      ) ?? pass)
     : pass
 
-const checkAgree = (_history: History, trace: Trace, expected: Expected) =>
+const checkAgreeRead = (trace: Trace, expected: Expected) =>
   differs('payloadProduct', LAW_AGREE, observed(trace, 'payloadProduct'), {
     value: expected.product
   }) ??
@@ -861,6 +1002,10 @@ const checkAgree = (_history: History, trace: Trace, expected: Expected) =>
     }
   ) ??
   (expected.legacy ? pass : checkOutcome(LAW_AGREE, trace, expected))
+
+/** A refused write leaves nothing to read. */
+const checkAgree = (_history: History, trace: Trace, expected: Expected) =>
+  expected.written === REFUSED ? pass : checkAgreeRead(trace, expected)
 
 const checkLegacy = (_history: History, trace: Trace, expected: Expected) => {
   if (expected.legacy) {
@@ -886,13 +1031,16 @@ const SYNC_READERS = [
   'isMalformedPayload'
 ]
 
-const checkNoThrow = (_history: History, trace: Trace) => {
+const checkNoThrow = (_history: History, trace: Trace, expected: Expected) => {
   const load = observed(trace, 'load')
   if (load !== undefined) {
     return violation('load', 'an owned module failed to load', LAW_NO_THROW, {
       actual: load,
       expected: 'the module loads'
     })
+  }
+  if (expected.written === REFUSED) {
+    return pass
   }
   for (const checkpoint of SYNC_READERS) {
     const actual = observed(trace, checkpoint)
@@ -989,7 +1137,7 @@ const constructed = [
     build: (): History => writtenHistory({commentId: ''})
   },
   {
-    name: 'a payload of both Pages and Workers shapes',
+    name: 'a cloudflare with Pages and Workers keys',
     enters: [STATE_BOTH, STATE_MALFORMED],
     build: (): History => storedHistory({cloudflare: {...PAGES, ...PRODUCTION}})
   },
@@ -1047,12 +1195,30 @@ const constructed = [
   },
   {
     name: 'a stored production payload with a previewId',
-    enters: [STATE_PRODUCTION_PREVIEW_ID],
+    enters: [STATE_PRODUCTION_PREVIEW_ID, STATE_MALFORMED],
     build: (): History =>
       storedHistory(
         {cloudflare: {...PRODUCTION, previewId: 'pv'}},
         {form: 'string'}
       )
+  },
+  {
+    name: 'a stored cloudflare with an unknown key',
+    enters: [STATE_UNKNOWN_KEY, STATE_MALFORMED],
+    build: (): History =>
+      storedHistory({cloudflare: {...PAGES, note: 'another key'}})
+  },
+  {
+    name: 'a Workers deployment with a projectName refused',
+    enters: [STATE_WORKERS_PROJECT_REFUSED],
+    build: (): History =>
+      writtenHistory({cloudflare: {...PRODUCTION, projectName: 'proj'}})
+  },
+  {
+    name: 'a deployment with another key refused',
+    enters: [STATE_OTHER_KEY_REFUSED],
+    build: (): History =>
+      writtenHistory({cloudflare: {...PAGES, workerName: 'w'}})
   },
   {
     name: 'a stored Workers preview payload',
@@ -1066,7 +1232,7 @@ const constructed = [
 // ---------------------------------------------------------------------------
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it).'
+  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it.'
 
 const LIMITS =
   'A payload that fits both V1 and V2 may record either Pages deployment: the readers must agree, but which one is not decided. The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key.'
@@ -1158,12 +1324,23 @@ oracleProperty({
   id: LAW_WRITTEN,
   law: {
     statement:
-      'For every deployment either deploy action records, the payload is a JSON string of exactly {url, commentId?, cloudflare}: cloudflare is {id, accountId, projectName} for Pages and {id, accountId, workerName, environment, previewId?} for Workers, with no other keys, so a Workers payload never carries a projectName.',
+      'For every deployment either deploy action records, the payload is a JSON string of exactly {url, commentId?, cloudflare}: cloudflare is {id, accountId, projectName} for Pages and {id, accountId, workerName, environment, previewId?} for Workers, with no other keys, so a Workers payload never carries a projectName; for a deployment whose cloudflare holds any other key, createGitHubDeployment fails and sends no payload.',
     authority: `.claude/rules/action-runtime.md, Deploy step 6 (the payload shapes); src/common/github/deployment/types.ts, WorkersCloudflare: "It has no projectName, so a delete action released before Workers support rejects it as invalid instead of sending its id to the Pages API". ${DECISION}`,
     limits: LIMITS
   },
   check: checkWritten,
   calibrations: [
+    {
+      name: 'writes a Workers deployment with a projectName as Pages',
+      law: LAW_WRITTEN,
+      history: {
+        constructed: 'a Workers deployment with a projectName refused'
+      },
+      corrupt: observationAs('written', () => ({
+        type: 'string',
+        value: {url: URLS[0], commentId: 'IC_kwDO1', cloudflare: PAGES}
+      }))
+    },
     {
       name: 'writes a Workers payload with a projectName',
       law: LAW_WRITTEN,
@@ -1203,7 +1380,7 @@ oracleProperty({
   id: LAW_AGREE,
   law: {
     statement:
-      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A payload that fits a Workers shape and a Pages shape records nothing.',
+      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a Workers shape beside a V1 cloudflareId records nothing.',
     authority: `src/common/github/deployment/payload.ts: payloadProduct, "The product a payload records"; workersDeploymentId, "The Workers deployment id a payload records"; getPayload, "The Cloudflare deployment, URL and comment a GitHub Deployment's payload records"; isMalformedPayload, "it can't tell which Cloudflare deployment it records". ${DECISION}`,
     limits: LIMITS
   },
@@ -1218,7 +1395,7 @@ oracleProperty({
     {
       name: 'reads a payload of both shapes as Pages',
       law: LAW_AGREE,
-      history: {constructed: 'a payload of both Pages and Workers shapes'},
+      history: {constructed: 'a cloudflare with Pages and Workers keys'},
       corrupt: observationAs('getPayload', () => ({
         ok: true,
         value: {
@@ -1228,6 +1405,12 @@ oracleProperty({
           legacy: false
         }
       }))
+    },
+    {
+      name: 'reads a cloudflare with an unknown key as Pages',
+      law: LAW_AGREE,
+      history: {constructed: 'a stored cloudflare with an unknown key'},
+      corrupt: observationAs('payloadProduct', () => ({value: 'pages'}))
     },
     {
       name: "warns about another tool's payload",
@@ -1321,7 +1504,7 @@ oracleProperty({
     {
       name: 'dies on a payload of both shapes',
       law: LAW_NO_THROW,
-      history: {constructed: 'a payload of both Pages and Workers shapes'},
+      history: {constructed: 'a cloudflare with Pages and Workers keys'},
       corrupt: observationAs('getPayload', () => ({
         ok: false,
         tag: 'defect',
