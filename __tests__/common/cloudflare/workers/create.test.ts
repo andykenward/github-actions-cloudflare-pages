@@ -58,7 +58,7 @@ describe('createWorkersDeployment', () => {
 
       expect(wranglerArguments()).toStrictEqual([
         'preview',
-        '--name=mock-github-head-ref',
+        '--name=changes',
         `--tag=${SHA}`
       ])
       expect(deployment).toStrictEqual({
@@ -184,6 +184,27 @@ describe('createWorkersDeployment', () => {
       output: wranglerOutput({...PREVIEW_ENTRY, deployment_urls: []}),
       message:
         'Workers Deployment: the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.'
+    },
+    {
+      title: 'wrangler reports an empty deployment id',
+      branch: undefined,
+      output: wranglerOutput({...PREVIEW_ENTRY, deployment_id: ''}),
+      message:
+        'Workers Deployment: wrangler preview reported no deployment. Use wrangler-version 4.135.0 or newer.'
+    },
+    {
+      title: 'wrangler reports an empty Preview id',
+      branch: undefined,
+      output: wranglerOutput({...PREVIEW_ENTRY, preview_id: ''}),
+      message:
+        'Workers Deployment: wrangler preview reported no deployment. Use wrangler-version 4.135.0 or newer.'
+    },
+    {
+      title: 'wrangler reports an empty Worker name and the input names none',
+      branch: undefined,
+      output: wranglerOutput({...PREVIEW_ENTRY, worker_name: ''}),
+      message:
+        "Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name."
     },
     {
       title: 'neither wrangler nor the input names the Worker',

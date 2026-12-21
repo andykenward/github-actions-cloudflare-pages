@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import {debug, info, warning} from '@actions/core'
+import {info, warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
@@ -11,11 +11,15 @@ import type {Product} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
 import {batchDelete, PREFIX} from '@/common/batch-delete.js'
-import {DeletingDeploymentIds} from '@/common/cloudflare/workers/delete.js'
+import {
+  DeleteWholePreviews,
+  DeletingDeploymentIds
+} from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
 import {
+  isMalformedPayload,
   payloadProduct,
   workersDeploymentId
 } from '@/common/github/deployment/payload.js'
@@ -95,33 +99,121 @@ const deletedSummary =
 /**
  * Which of the `listed` deployments (newest first) this run deletes: those
  * of `product` (both when `undefined`), all but the newest `keepLatest` of
- * each product, and of those only the oldest `DELETE_COUNT_MAX`, so repeated
- * runs converge on `keepLatest`. `remainingCount` is how many were
- * eligible before that cap.
+ * each product in each GitHub Environment, and of those only the oldest
+ * `DELETE_COUNT_MAX`, so repeated runs converge on `keepLatest`.
+ * `remainingCount` is how many were eligible before that cap.
  *
- * Counting each product apart matters on the default branch, where
- * `keep-latest` is the only cleanup: Workers deploys never push out the live
- * Pages deployment, nor the reverse.
+ * Environment names compare ignoring case, as GitHub's do.
+ *
+ * Counting each product and environment apart matters on the default branch,
+ * where `keep-latest` is the only cleanup: a Workers deploy never pushes out
+ * the live Pages deployment, nor a preview recorded on `main` (a fork pull
+ * request deployed by `workflow_run`) the live production one. Another
+ * tool's deployments aren't this action's to count or delete
+ * (`skippedCount`). A deployment listed twice — a deploy landing between
+ * two pages shifts the later ones — counts and is deleted once.
  */
 const runDeploymentsToDelete = (
   listed: ReadonlyArray<GitHubDeployment>,
   keepLatest: number,
   product: Product | undefined
-): {toDelete: ReadonlyArray<GitHubDeployment>; remainingCount: number} => {
+): {
+  toDelete: ReadonlyArray<GitHubDeployment>
+  remainingCount: number
+  skippedCount: number
+  malformedIds: ReadonlyArray<string>
+} => {
   assert.ok(keepLatest >= 0)
-  const seenCount: Record<Product, number> = {pages: 0, workers: 0}
-  const remaining = listed.filter(deployment => {
+  const owned = listed.flatMap(deployment => {
     const listedProduct = payloadProduct(deployment.payload)
-    seenCount[listedProduct] += 1
-    return (
-      seenCount[listedProduct] > keepLatest &&
-      (product === undefined || listedProduct === product)
-    )
+    return listedProduct === undefined ? [] : [{deployment, listedProduct}]
   })
+  // Keyed by id, so a deployment listed twice is counted once, where it was
+  // first listed.
+  const distinct = new Map(
+    owned.map(entry => [entry.deployment.node_id, entry] as const)
+  )
+  const seenCount = new Map<string, number>()
+  const remaining = [...distinct.values()]
+    .filter(({deployment, listedProduct}) => {
+      const group = `${listedProduct} ${deployment.environment.toLowerCase()}`
+      const count = (seenCount.get(group) ?? 0) + 1
+      seenCount.set(group, count)
+      return (
+        count > keepLatest &&
+        (product === undefined || listedProduct === product)
+      )
+    })
+    .map(({deployment}) => deployment)
   const toDelete = remaining.slice(-DELETE_COUNT_MAX)
-  assert.ok(remaining.length <= listed.length)
-  assert.ok(toDelete.length <= DELETE_COUNT_MAX)
-  return {toDelete, remainingCount: remaining.length}
+  // A payload of the deploy actions' shape that doesn't decode is skipped
+  // too, but named in a warning rather than counted as another tool's.
+  const malformedIds = [
+    ...new Set(
+      listed
+        .filter(({payload}) => isMalformedPayload(payload))
+        .map(({node_id}) => node_id)
+    )
+  ]
+  // Distinct ids, so a deployment listed twice is skipped once too.
+  const skippedCount =
+    new Set(listed.map(({node_id}) => node_id)).size -
+    distinct.size -
+    malformedIds.length
+  assert.ok(skippedCount >= 0)
+  return {
+    toDelete,
+    remainingCount: remaining.length,
+    skippedCount,
+    malformedIds
+  }
+}
+
+/**
+ * The ids a malformed-payload warning names at most: enough to find them on
+ * the Deployments page, without one annotation listing a whole branch.
+ */
+const MALFORMED_ID_COUNT_MAX = 10
+
+/**
+ * Says what the selection kept, skipped and left for a later run: the
+ * window, another tool's deployments, malformed payloads, and those past the
+ * cap.
+ */
+const runLogSelection = (
+  listedCount: number,
+  keepLatest: number,
+  {
+    remainingCount,
+    skippedCount,
+    malformedIds
+  }: {
+    remainingCount: number
+    skippedCount: number
+    malformedIds: ReadonlyArray<string>
+  }
+): void => {
+  if (listedCount > 0 && keepLatest) {
+    info(
+      `${PREFIX} Keeping latest ${keepLatest} deployments of each Cloudflare product in each GitHub Environment`
+    )
+  }
+  if (skippedCount > 0) {
+    info(
+      `${PREFIX} Skipping ${skippedCount} deployments the deploy actions didn't make`
+    )
+  }
+  if (malformedIds.length > 0) {
+    const more = malformedIds.length > MALFORMED_ID_COUNT_MAX ? ', …' : ''
+    warning(
+      `${PREFIX} Skipping ${malformedIds.length} deployments whose payload looks like the deploy actions' but isn't valid: ${malformedIds.slice(0, MALFORMED_ID_COUNT_MAX).join(', ')}${more}`
+    )
+  }
+  if (remainingCount > DELETE_COUNT_MAX) {
+    warning(
+      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${remainingCount} deployments; re-run to delete the rest`
+    )
+  }
 }
 
 /**
@@ -135,6 +227,24 @@ export const DeleteLayer = Layer.mergeAll(
 )
 
 /**
+ * `batchDelete` reports per-deployment failures as rows rather than failing,
+ * so the rest still get deleted. `run` fails the step with this once the
+ * summary is written, so it still lists every row.
+ */
+const runFailure = (
+  rows: ReadonlyArray<BatchDeleteItem>
+): Effect.Effect<void, DeleteError> => {
+  const failedCount = rows.filter(row => !row.success).length
+  return failedCount > 0
+    ? Effect.fail(
+        new DeleteError({
+          message: `${PREFIX} ${failedCount} of ${rows.length} deployments failed to delete; see the job summary for details`
+        })
+      )
+    : Effect.void
+}
+
+/**
  * List, select, delete, summarise, then fail if any deletion did. See the note
  * on `run` in `src/deploy/main.ts` on why this is an Effect value.
  */
@@ -145,22 +255,13 @@ export const run = Effect.gen(function* () {
     environment: gitHubEnvironment
   })
 
-  if (deploymentsListed.length > 0 && keepLatest) {
-    info(
-      `${PREFIX} Keeping latest ${keepLatest} deployments of each Cloudflare product`
-    )
-  }
-  const {toDelete, remainingCount} = runDeploymentsToDelete(
+  const selected = runDeploymentsToDelete(
     deploymentsListed,
     keepLatest,
     cloudflareProduct
   )
-
-  if (remainingCount > DELETE_COUNT_MAX) {
-    warning(
-      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${remainingCount} deployments; re-run to delete the rest`
-    )
-  }
+  runLogSelection(deploymentsListed.length, keepLatest, selected)
+  const {toDelete} = selected
 
   if (toDelete.length === 0) {
     info(`${PREFIX} No deployments to delete`)
@@ -179,6 +280,12 @@ export const run = Effect.gen(function* () {
     deployment => batchDelete(deployment),
     {concurrency: DELETE_CONCURRENCY}
   ).pipe(
+    // Only a run that deletes every deployment of the branch, in every
+    // environment, may take a Preview with what else is in it.
+    Effect.provideService(
+      DeleteWholePreviews,
+      keepLatest === 0 && gitHubEnvironment === undefined
+    ),
     Effect.provideService(
       DeletingDeploymentIds,
       new Set(
@@ -187,20 +294,7 @@ export const run = Effect.gen(function* () {
     )
   )
 
-  assert.equal(rows.length, toDelete.length)
-  debug(`${PREFIX} Deleted deployments: ${JSON.stringify(rows)}`)
-
   yield* writeDeleteSummary(deletedSummary(rows))
 
-  /**
-   * `batchDelete` reports per-deployment failures as rows rather than
-   * failing, so the rest still get deleted. Fail the step once the summary is
-   * written, so it still lists every row.
-   */
-  const failedCount = rows.filter(row => !row.success).length
-  if (failedCount > 0) {
-    return yield* new DeleteError({
-      message: `${PREFIX} ${failedCount} of ${rows.length} deployments failed to delete; see the job summary for details`
-    })
-  }
+  yield* runFailure(rows)
 })

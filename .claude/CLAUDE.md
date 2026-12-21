@@ -18,24 +18,25 @@ GitHub Actions for Cloudflare: **deploy** runs `wrangler pages deploy` and **wor
 
 The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
-| Command                       | Purpose                                                                                                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build |
-| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                       |
-| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                              |
-| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                        |
-| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                 |
-| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                     |
-| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                               |
-| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                        |
-| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                      |
-| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                          |
-| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing           |
-| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                     |
+| Command                       | Purpose                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build       |
+| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                             |
+| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                                    |
+| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                              |
+| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                       |
+| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                           |
+| `pnpm run test:oracle`        | `@tanstack/oracles` property suites (`__tests__/**/*.oracle.ts`, `vitest.oracle.config.ts`); a failure prints its replay command |
+| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                                     |
+| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                              |
+| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                            |
+| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                                |
+| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing                 |
+| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                           |
 
 ## Before you finish
 
-- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, format (`prek.yml`), `gql` codegen drift and `dist/`, but not knip or the events and Cloudflare codegen.
+- Run `pnpm run all` before opening a PR — CI covers lint, types, tests, oracles, format (`prek.yml`), `gql` and Cloudflare codegen drift and `dist/`, but not knip or the events codegen.
 - Added or changed `src/` code → check its uncovered lines with `pnpm run test:coverage --coverage.include=<file> --coverage.reporter=text` (see the testing rule).
 - User-visible change (input, output, behavior) → update `README.md` (deploy), `workers/README.md` (workers) or `delete/README.md` (delete).
 - Changed a flow, service, layer or module in `src/` → update the matching mermaid diagram and the module index in `docs/architecture.md` (see the docs rule).
@@ -50,6 +51,82 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 - `docs/architecture.md` — mermaid diagrams of the module map, layers, deploy and delete flows, and an index of every `src/` module. Read it before changing a flow.
 - `__tests__/` mirrors `src/` with `.test.ts` files; `__fixtures__/` is hand-maintained test data; `input-keys.ts` names every action input.
 - `bin/` — dev scripts (codegen, payload download, version sync). `example/` — the static site + Pages Function this repo's workflows deploy (dogfooding); `example-workers/` — the Wrangler config that deploys `example/dist` (without its Pages Function) as a Worker. `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
+
+<!-- BEGIN @tanstack/oracles (template 4) -->
+
+## Oracle tests
+
+This repository tests its design with `@tanstack/oracles`. An oracle
+captures the code's design as laws and enforces them against an independent
+model. Work oracle first, production second.
+
+**Who owns what.** The laws belong to the people who maintain this
+repository: what the code promises, the authority for each promise, and its
+limits. Propose a law, but do not adopt or change one without their
+approval. The production code that the oracles own is yours. Whenever you
+change it, do a good job, not a minimal or lazy one: the fast, small,
+elegant version, as an optimizing compiler for the oracle would write it.
+Anything that keeps every oracle passing is allowed, so a big refactor is
+fine when it makes the code better; the oracle is the review. Keep it in
+proportion to the task: improve the code the work touches, and when you see
+a larger win elsewhere, offer it instead of turning the task into a long
+optimization project.
+
+**How the work goes.**
+
+- **Probe first.** Before you propose anything, call the real code with
+  small scripts and show what they print. Every law and every finding comes
+  with a probe that can be rerun.
+- **Propose the laws, then build only the approved ones.** Each law is a
+  "For every …" sentence with where its promise is written: the docs, a
+  test, or a maintainer's decision. A question nobody has decided is fine:
+  state it as a limit.
+- **Red first, like TDD, but the oracle goes red.** A bug becomes a law and
+  a history that fail on the unchanged code. Then fix production at once,
+  and show the run going green.
+- **Never weaken or quarantine an oracle:** no skip, no `test.fails`, no
+  loosened expectation, no switch that turns a check off.
+- **Build the strongest model the laws need.** Compare every observable
+  result they speak about. The model states the rule a user relies on,
+  never the code's algorithm, even when the docs describe that algorithm.
+  Give each law a calibration: a wrong answer the check must reject.
+- **Run the oracles only through the gap check, never Vitest alone.** It
+  prints each test file's result first, then each gap as it is judged, and
+  ends with one `oracle-gaps: done` line. A run
+  can take minutes: start it in the background with output to a log at a
+  path of its own (never a fixed path under `/tmp`), and read the new lines
+  every few seconds, acting on a failure first. Stop a
+  run only by the process ID you recorded, never by name.
+- **Green is not done.** A gap is a change to the owned code that no law
+  notices. There are no equivalent mutants: never call one equivalent.
+  Widen the histories or the check until the oracle sees it, and keep going
+  until a bug or a design question turns up.
+- **Report classes of bugs:** the rule broken, and the measured share of
+  generated inputs that break it. Never call one minor.
+
+**Skills.**
+
+- To explore an area of the code (or the whole repository), find where an
+  oracle would help, or propose a new one, read
+  `node_modules/@tanstack/oracles/skills/oracles-explore/SKILL.md` in full
+  and follow it.
+- Before you create or change an oracle, or change production code that an
+  oracle owns, read `node_modules/@tanstack/oracles/skills/oracles-design/SKILL.md`
+  in full and follow it.
+- Before you review oracle work, read
+  `node_modules/@tanstack/oracles/skills/oracles-review/SKILL.md` in full.
+- Before you act on review findings, read
+  `node_modules/@tanstack/oracles/skills/oracles-evaluate-review/SKILL.md` in
+  full.
+- Lint: not available here (`@tanstack/eslint-plugin-oracles` needs
+  typescript-eslint, which does not support TypeScript 7). `pnpm run lint`
+  still applies this repository's own rules to oracle files.
+- Typecheck each oracle file after you edit it (Vitest strips types without
+  checking them): `pnpm run tsc:check`.
+- Oracle files: `__tests__/**/*.oracle.ts` (config `vitest.oracle.config.ts`).
+  Gap check: `pnpm run test:oracle:gaps` (add `--seed 1` for a repeatable run).
+
+<!-- END @tanstack/oracles -->
 
 ## Effect
 

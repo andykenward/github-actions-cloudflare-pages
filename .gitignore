@@ -29,3 +29,6 @@ coverage
 
 # custom cache
 .cache
+
+# @tanstack/oracles gap check scratch (.oracle-gaps-<pid>), removed when a run ends
+/.oracle-*/

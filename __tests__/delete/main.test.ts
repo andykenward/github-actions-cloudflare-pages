@@ -7,11 +7,18 @@ import {describe, expect, vi} from 'vitest'
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 
 import {batchDelete} from '@/common/batch-delete.js'
-import {DeletingDeploymentIds} from '@/common/cloudflare/workers/delete.js'
+import {
+  DeleteWholePreviews,
+  DeletingDeploymentIds
+} from '@/common/cloudflare/workers/delete.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {DeleteLayer, run} from '@/delete/main.js'
 import {DEPLOYMENT, WORKERS_PREVIEW} from '@/fixtures/github-deployment.js'
-import {INPUT_KEY_CLOUDFLARE_PRODUCT, INPUT_KEY_KEEP_LATEST} from '@/input-keys'
+import {
+  INPUT_KEY_CLOUDFLARE_PRODUCT,
+  INPUT_KEY_GITHUB_ENVIRONMENT,
+  INPUT_KEY_KEEP_LATEST
+} from '@/input-keys'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
 
 vi.mock(import('@actions/core'))
@@ -87,7 +94,7 @@ describe('delete', () => {
 
         expect(batchDelete).toHaveBeenCalledTimes(2)
       }).pipe(
-        Effect.provide(listing([DEPLOYMENT, DEPLOYMENT])),
+        Effect.provide(listing([withId('DE_1'), withId('DE_2')])),
         Effect.provide(DeleteLayer)
       )
     )
@@ -111,7 +118,7 @@ describe('delete', () => {
         expect(batchDelete).toHaveBeenCalledTimes(2)
         expect(summary.write).toHaveBeenCalledTimes(1)
       }).pipe(
-        Effect.provide(listing([DEPLOYMENT, DEPLOYMENT])),
+        Effect.provide(listing([withId('DE_1'), withId('DE_2')])),
         Effect.provide(DeleteLayer)
       )
     )
@@ -181,7 +188,7 @@ describe('delete', () => {
         yield* run
 
         expect(info).toHaveBeenCalledWith(
-          'delete - Keeping latest 1 deployments of each Cloudflare product'
+          'delete - Keeping latest 1 deployments of each Cloudflare product in each GitHub Environment'
         )
         // Listed newest first, so the first is kept.
         expect(
@@ -290,6 +297,38 @@ describe('delete', () => {
         )
     )
 
+    it.effect.each([
+      {keepLatest: '0', environment: '', expected: [true, true]},
+      {keepLatest: '0', environment: 'preview', expected: [false, false]},
+      {keepLatest: '1', environment: '', expected: [false]}
+    ])(
+      'tells every deletion whether Previews go whole, at keep-latest $keepLatest and github-environment "$environment"',
+      ({keepLatest, environment, expected}) => {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, keepLatest)
+        stubInputEnv(INPUT_KEY_GITHUB_ENVIRONMENT, environment)
+        return Effect.gen(function* () {
+          expect.assertions(1)
+
+          const seen: Array<boolean> = []
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.gen(function* () {
+              seen.push(yield* DeleteWholePreviews)
+              return {...ROW, success: true}
+            })
+          )
+
+          yield* run
+
+          expect(seen).toStrictEqual(expected)
+        }).pipe(
+          Effect.provide(
+            listing([withWorkersId('WO_1'), withWorkersId('WO_2')])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
     it.effect('deletes at most 500 of the oldest, and says so', () =>
       Effect.gen(function* () {
         expect.assertions(3)
@@ -314,6 +353,148 @@ describe('delete', () => {
           listing(
             Array.from({length: 501}, (_unused, index) => withId(`DE_${index}`))
           )
+        ),
+        Effect.provide(DeleteLayer)
+      )
+    )
+
+    it.effect(
+      "skips another tool's deployments, without counting them toward keep-latest",
+      () => {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+
+        return Effect.gen(function* () {
+          expect.assertions(2)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          // GitHub Pages' deployment is newest, yet PA_2 is still kept.
+          expect(deletedIds()).toStrictEqual(['PA_1'])
+          expect(info).toHaveBeenCalledWith(
+            "delete - Skipping 1 deployments the deploy actions didn't make"
+          )
+        }).pipe(
+          Effect.provide(
+            listing([
+              {...DEPLOYMENT, node_id: 'GH_PAGES', payload: {}},
+              withId('PA_2'),
+              withId('PA_1')
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect(
+      "skips a malformed payload of the action's shape, with a warning naming it",
+      () => {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, '0')
+
+        return Effect.gen(function* () {
+          expect.assertions(3)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          expect(deletedIds()).toStrictEqual(['PA_1'])
+          expect(warning).toHaveBeenCalledWith(
+            "delete - Skipping 1 deployments whose payload looks like the deploy actions' but isn't valid: BAD_1"
+          )
+          expect(info).not.toHaveBeenCalledWith(
+            expect.stringContaining("the deploy actions didn't make")
+          )
+        }).pipe(
+          Effect.provide(
+            listing([
+              {...DEPLOYMENT, node_id: 'BAD_1', payload: {cloudflare: {}}},
+              withId('PA_1')
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect(
+      'keeps the newest keep-latest of each GitHub Environment apart',
+      () => {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+
+        return Effect.gen(function* () {
+          expect.assertions(1)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          // A preview recorded on main never pushes out the live production one.
+          expect(deletedIds()).toStrictEqual(['PROD_1'])
+        }).pipe(
+          Effect.provide(
+            listing([
+              {...withId('PREVIEW_1'), environment: 'preview'},
+              {...withId('PROD_2'), environment: 'production'},
+              {...withId('PROD_1'), environment: 'production'}
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect(
+      'counts GitHub Environment names that differ only in case as one',
+      () => {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+
+        return Effect.gen(function* () {
+          expect.assertions(1)
+
+          vi.mocked(batchDelete).mockReturnValue(
+            Effect.succeed({...ROW, success: true})
+          )
+
+          yield* run
+
+          // GitHub Environment names are case-insensitive.
+          expect(deletedIds()).toStrictEqual(['PROD_1'])
+        }).pipe(
+          Effect.provide(
+            listing([
+              {...withId('PROD_2'), environment: 'Production'},
+              {...withId('PROD_1'), environment: 'production'}
+            ])
+          ),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect('deletes a deployment listed twice once', () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(batchDelete).mockReturnValue(
+          Effect.succeed({...ROW, success: true})
+        )
+
+        yield* run
+
+        // A deploy landing between two pages repeats the last of the first.
+        expect(deletedIds()).toStrictEqual(['DE_2', 'DE_1'])
+      }).pipe(
+        Effect.provide(
+          listing([withId('DE_2'), withId('DE_2'), withId('DE_1')])
         ),
         Effect.provide(DeleteLayer)
       )

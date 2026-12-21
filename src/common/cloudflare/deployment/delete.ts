@@ -4,8 +4,8 @@ import * as Effect from 'effect/Effect'
 import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
 
 /**
- * Cloudflare's "deployment does not exist" code. Treated as success: the
- * deployment may have been deleted manually already.
+ * Cloudflare's "deployment does not exist" code. A delete treats it as
+ * success: the deployment may have been deleted manually already.
  *
  * ```json
  * {
@@ -14,7 +14,7 @@ import {CloudflareApi, WITH_RESPONSE} from '../api/client.js'
  * }
  * ```
  */
-const DEPLOYMENT_NOT_FOUND_CODE = 8_000_009
+export const DEPLOYMENT_NOT_FOUND_CODE = 8_000_009
 
 /**
  * Cloudflare's "project does not exist" code, with HTTP 404: the project was
