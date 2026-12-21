@@ -75,7 +75,7 @@
     "fast-check": "4.11.0",
     "graphql": "17.1.0",
     "graphql-tag": "2.13.0",
-    "knip": "6.53.0",
+    "knip": "6.56.0",
     "oxfmt": "0.82.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
