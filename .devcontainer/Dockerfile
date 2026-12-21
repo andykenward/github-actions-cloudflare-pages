@@ -1,3 +1,3 @@
 # Shared dev container image (zsh, mise, gh, git, devcontainer-post-create),
 # pinned by digest. Project tools come from mise.toml and package.json.
-FROM ghcr.io/andykenward/devcontainer-dev:1.4.0-2026-12-12@sha256:1ed0f97eb713d860dbf09a3825e852f651a188186e94d9b7e95a3927b724b21a
+FROM ghcr.io/andykenward/devcontainer-dev:1.4.0-2026-12-14@sha256:f64119c33f3ec8f9a69085f4d1c3faedbb904eb04b282f9c43062a3e509b41f7
