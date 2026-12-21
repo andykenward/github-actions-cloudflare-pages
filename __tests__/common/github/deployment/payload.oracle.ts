@@ -70,6 +70,9 @@
  * deployment; the readers must agree, but which one is not decided. The key
  * order of the written JSON is not checked. Names are any non-empty strings,
  * not Cloudflare's id formats, and no stored object has a `__proto__` key.
+ * A payload encoded as JSON twice is a JSON string of a JSON string: the
+ * readers parse a string once, so it reads as another tool's payload, and no
+ * history encodes one twice, because no deploy action writes one.
  */
 
 import {differs, oracleProperty, pass, violation} from '@tanstack/oracles'
@@ -1235,7 +1238,7 @@ const DECISION =
   'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it.'
 
 const LIMITS =
-  'A payload that fits both V1 and V2 may record either Pages deployment: the readers must agree, but which one is not decided. The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key.'
+  "A payload that fits both V1 and V2 may record either Pages deployment: the readers must agree, but which one is not decided. The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key. A payload encoded as JSON twice reads as another tool's (a string is parsed once), and no history encodes one twice: no deploy action writes one."
 
 const common = {
   histories: {
