@@ -1,7 +1,6 @@
 import * as Config from 'effect/Config'
 import * as ConfigProvider from 'effect/ConfigProvider'
 import * as Effect from 'effect/Effect'
-import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as SchemaTransformation from 'effect/SchemaTransformation'
 
@@ -25,18 +24,28 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
  * the record on every lookup (only its index of child keys, used for list and
  * record configs, is built once).
  *
- * Empty strings are treated as missing (the provider default), which reproduces
- * both `getInput(..., {required: true})` throwing and the `|| undefined` idiom
- * used for optional inputs.
+ * An empty or whitespace-only value is missing, as `getInput(..., {required:
+ * true})` treats an empty one. That is stricter than `getInput` for a blank
+ * one (it checks before it trims, and returns `''`), but otherwise a blank
+ * value would reach the schema, trim to `''`, and pass: a project name of
+ * `''`, say, or a token of spaces. So no schema ever sees a blank value.
+ *
+ * Every action input is a flat string, so a path segment is never an index.
  */
+const environment = ConfigProvider.fromEnvRecord(process.env)
+
 export const actionInputProvider: ConfigProvider.ConfigProvider =
-  ConfigProvider.fromEnvRecord(process.env).pipe(
-    ConfigProvider.mapInput((path: ReadonlyArray<string | number>) =>
-      path.map(segment =>
-        Predicate.isNumber(segment)
-          ? segment
-          : segment.replaceAll(' ', '_').toUpperCase()
+  ConfigProvider.make(path =>
+    environment
+      .load(path)
+      .pipe(
+        Effect.map(node =>
+          node?._tag === 'Value' && node.value.trim() === '' ? undefined : node
+        )
       )
+  ).pipe(
+    ConfigProvider.mapInput((path: ReadonlyArray<string | number>) =>
+      path.map(segment => String(segment).replaceAll(' ', '_').toUpperCase())
     ),
     ConfigProvider.nested('INPUT')
   )
@@ -55,23 +64,21 @@ export const readInputs = <A>(
 
 /**
  * A required string input. `Schema.Trim` reproduces `getInput`'s default
- * whitespace trimming; absent and empty inputs both fail as missing.
+ * whitespace trimming; absent, empty and whitespace-only inputs all fail as
+ * missing.
  */
 export const input = (key: string): Config.Config<string> =>
   Config.schema(Schema.Trim, key)
 
 /**
- * An optional string input: `undefined` when absent, empty or only whitespace
- * (which trims to empty, as `getInput(...) || undefined` did). `undefined` is
- * the meaningful absent value — callers treat it as "not supplied" — and
- * `unicorn/no-null` rules out the alternative.
+ * An optional string input: `undefined` when absent, empty or only whitespace,
+ * as `getInput(...) || undefined` did. `undefined` is the meaningful absent
+ * value — callers treat it as "not supplied" — and `unicorn/no-null` rules
+ * out the alternative.
  */
 export const optionalInput = (key: string): Config.Config<string | undefined> =>
-  input(key).pipe(
-    Config.map(value => value || undefined),
-    // oxlint-disable-next-line unicorn/no-useless-undefined
-    Config.withDefault(undefined)
-  )
+  // oxlint-disable-next-line unicorn/no-useless-undefined
+  input(key).pipe(Config.withDefault(undefined))
 
 const BooleanLiteral = Schema.Literals([
   'true',

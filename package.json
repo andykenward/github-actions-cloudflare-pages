@@ -43,7 +43,7 @@
     "test:ci": "vitest run --reporter=github-actions",
     "test:coverage": "vitest run --coverage",
     "test:oracle": "vitest run --config vitest.oracle.config.ts",
-    "test:oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --source src/delete/main.ts,src/common/github/deployment/payload.ts,src/common/github/deployment/types.ts,src/common/cloudflare/workers/delete.ts,src/common/cloudflare/deployment/status.ts,src/common/cloudflare/deployment/get.ts,src/common/cloudflare/api/fetch-result.ts,src/common/github/context.ts,src/common/github/workflow-event/workflow-event.ts,src/common/github/workflow-event/types.ts",
+    "test:oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --source src/delete/main.ts,src/common/github/deployment/payload.ts,src/common/github/deployment/types.ts,src/common/github/deployment/create.ts,src/common/config/provider.ts,src/common/inputs.ts,src/common/cloudflare/workers/delete.ts,src/common/cloudflare/deployment/status.ts,src/common/cloudflare/deployment/get.ts,src/common/cloudflare/api/fetch-result.ts,src/common/github/context.ts,src/common/github/workflow-event/workflow-event.ts,src/common/github/workflow-event/types.ts",
     "test:watch": "vitest",
     "tsc:check": "tsc --noEmit --checkJs",
     "tsc:ls": "pnpm run tsc:check --listFilesOnly",

@@ -8,6 +8,24 @@ const CommentId = Schema.optional(Schema.String)
  */
 const CloudflareName = Schema.NonEmptyString
 
+/**
+ * A struct that holds exactly `fields`. `Schema.Struct` drops any other key,
+ * so a `cloudflare` holding both products' keys would read, and be written,
+ * as whichever union member comes first. Here a decode fails on another key
+ * in the input, and an encode on one in the value. A key whose value is
+ * `undefined` is no key: JSON drops it, so it is never written.
+ */
+const ExactStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) => {
+  const onlyFields = Schema.makeFilter((value: object) =>
+    Object.entries(value).every(
+      ([key, entry]) => entry === undefined || Object.hasOwn(fields, key)
+    )
+  )
+  return Schema.Record(Schema.String, Schema.Unknown)
+    .check(onlyFields)
+    .pipe(Schema.decodeTo(Schema.Struct(fields).check(onlyFields)))
+}
+
 /** Payloads written before the Cloudflare account/project were embedded. */
 export const PayloadV1 = Schema.Struct({
   url: Schema.String,
@@ -16,7 +34,7 @@ export const PayloadV1 = Schema.Struct({
 })
 
 /** The Pages deployment a V2 payload records. */
-const PagesCloudflare = Schema.Struct({
+const PagesCloudflare = ExactStruct({
   id: CloudflareName,
   accountId: CloudflareName,
   projectName: CloudflareName
@@ -36,13 +54,13 @@ export const PayloadV2 = Schema.Struct({
  * instead of sending its id to the Pages API.
  */
 const WorkersCloudflare = Schema.Union([
-  Schema.Struct({
+  ExactStruct({
     id: CloudflareName,
     accountId: CloudflareName,
     workerName: CloudflareName,
     environment: Schema.Literal('production')
   }),
-  Schema.Struct({
+  ExactStruct({
     id: CloudflareName,
     accountId: CloudflareName,
     workerName: CloudflareName,

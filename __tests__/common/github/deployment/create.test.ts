@@ -1,5 +1,6 @@
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
@@ -241,5 +242,35 @@ describe('createGitHubDeployment', () => {
         })
       ).toBeUndefined()
     }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect(
+    'refuses a Workers deployment whose cloudflare has a projectName',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        // No interceptor: the payload fails to encode before any request, so
+        // it is never written as the Pages deployment its projectName fits.
+        const cloudflare = {...WORKERS_PREVIEW, projectName: 'project'}
+        const exit = yield* Effect.exit(
+          createGitHubDeployment({
+            deployment: {
+              product: 'Cloudflare Workers',
+              id: MOCK_WORKERS_DEPLOYMENT_ID,
+              url: 'https://3bf3e78f-worker.example.workers.dev',
+              alias: 'https://feature-x-worker.example.workers.dev',
+              environment: 'preview',
+              name: 'worker',
+              logUrl: 'https://dash.cloudflare.com/mock-cloudflare-account-id',
+              cloudflare
+            },
+            commentId: undefined,
+            environment: ENVIRONMENT
+          })
+        )
+
+        expect(Exit.hasDies(exit)).toBe(true)
+      }).pipe(Effect.provide(CommonLayer))
   )
 })

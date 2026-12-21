@@ -300,7 +300,26 @@ describe('payloadProduct', () => {
       payload: {invalidData: 'invalid'},
       expected: undefined
     },
-    {name: 'a malformed JSON payload', payload: '{', expected: undefined}
+    {name: 'a malformed JSON payload', payload: '{', expected: undefined},
+    {
+      name: 'a payload of both a Pages and a Workers shape',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {
+          ...PAYLOAD_V2.cloudflare,
+          ...PAYLOAD_WORKERS_PRODUCTION.cloudflare
+        }
+      },
+      expected: undefined
+    },
+    {
+      name: 'a V1 payload with a Workers shape',
+      payload: {
+        ...PAYLOAD_WORKERS_PREVIEW,
+        cloudflareId: PAYLOAD_V1.cloudflareId
+      },
+      expected: undefined
+    }
   ])('counts $name as $expected', ({payload, expected}) => {
     expect.assertions(1)
 
@@ -339,6 +358,14 @@ describe(isMalformedPayload, () => {
     {
       name: 'a V1 payload with an empty id',
       payload: {...PAYLOAD_V1, cloudflareId: ''},
+      expected: true
+    },
+    {
+      name: 'a V2 payload whose cloudflare has another key',
+      payload: {
+        ...PAYLOAD_V2,
+        cloudflare: {...PAYLOAD_V2.cloudflare, branch: 'main'}
+      },
       expected: true
     },
     {
