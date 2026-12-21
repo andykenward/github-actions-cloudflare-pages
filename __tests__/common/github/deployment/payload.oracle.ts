@@ -48,13 +48,15 @@
  * commentId?, cloudflare}`, `cloudflare` holding the documented keys of its
  * product and no others, so a Workers payload never carries a `projectName`
  * an older delete action would send to Pages (types.ts); a deployment whose
- * `cloudflare` has another key writes nothing. Readers agree: for
+ * `cloudflare` has another key writes nothing, though a key whose value is
+ * `undefined` is no key, as JSON drops it. Readers agree: for
  * every stored value, the four readers say what the shapes say it records;
  * `payloadProduct` is `getPayload`'s product, `workersDeploymentId` is its id
  * exactly when it is Workers, `payloadProduct` is undefined exactly when
  * `getPayload` fails with `PayloadError` (`Payload is not valid`), and
  * `isMalformedPayload` is true exactly for a value with a `cloudflare` or
- * `cloudflareId` key that records nothing. Legacy: a V1 payload takes the
+ * `cloudflareId` key that records nothing. Legacy: a V1 payload (a
+ * `cloudflareId` and no `cloudflare` key) takes the
  * trimmed inputs, `legacy: true`, and with one unset, empty or only spaces
  * fails naming it, `Input required and not supplied: <input>` (README.md,
  * Troubleshooting); no other payload reads them. No throw: every
@@ -115,21 +117,23 @@ type InputValue = string | undefined
 /** The V1 fallback inputs, `cloudflare-account-id` and `cloudflare-project-name`. */
 type Inputs = {accountId: InputValue; projectName: InputValue}
 
-/**
- * A deployment's `cloudflare`: its product's keys, and sometimes one more
- * that a wider object passed to the writer would carry.
- */
-type WrittenCloudflare = PayloadCloudflare & {
-  projectName?: string
-  workerName?: string
-  previewId?: string
-  note?: string
-}
+/** A key outside some product's `cloudflare`: another product's, or an unknown one. */
+type ExtraKey =
+  | 'projectName'
+  | 'workerName'
+  | 'environment'
+  | 'previewId'
+  | 'note'
 
-/** A deployment either deploy action records, and how GitHub hands it back. */
+/**
+ * A deployment either deploy action records, and how GitHub hands it back.
+ * `extra` holds keys outside its product's that a wider object passed to the
+ * writer would carry in its `cloudflare`, with any value, `undefined` too.
+ */
 type Written = {
   kind: 'written'
-  cloudflare: WrittenCloudflare
+  cloudflare: PayloadCloudflare
+  extra?: Partial<Record<ExtraKey, unknown>>
   url: string
   commentId?: string
   form: 'object' | 'string'
@@ -185,21 +189,36 @@ const previewKeys = {
   previewId: name
 }
 
+/** A JSON null, as GitHub hands back a field stored as `null`. */
+const JSON_NULL: unknown = JSON.parse('null')
+
+/** An extra key's value: a name, a broken one, or `undefined`, which JSON drops. */
+const extraValue = fc.oneof(
+  name,
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- an undefined value is the case JSON drops
+  fc.constantFrom('', 0, true, JSON_NULL, undefined)
+)
+
 /**
- * Each product's keys, and less often those keys plus one from outside them:
- * another product's (the case the writer must not turn into that product),
- * or an unknown one.
+ * Any of the keys outside each product's `cloudflare`: another product's (the
+ * case the writer must not turn into that product) or an unknown one.
  */
-const writtenCloudflare: fc.Arbitrary<WrittenCloudflare> = fc.oneof(
-  {weight: 3, arbitrary: fc.record(pagesKeys)},
-  {weight: 3, arbitrary: fc.record(productionKeys)},
-  {weight: 3, arbitrary: fc.record(previewKeys)},
-  fc.record({...pagesKeys, workerName: name}),
-  fc.record({...pagesKeys, note: name}),
-  fc.record({...productionKeys, projectName: name}),
-  fc.record({...productionKeys, previewId: name}),
-  fc.record({...previewKeys, projectName: name}),
-  fc.record({...previewKeys, note: name})
+const pagesExtra = fc.record(
+  {
+    workerName: extraValue,
+    environment: extraValue,
+    previewId: extraValue,
+    note: extraValue
+  },
+  {requiredKeys: []}
+)
+const productionExtra = fc.record(
+  {projectName: extraValue, previewId: extraValue, note: extraValue},
+  {requiredKeys: []}
+)
+const previewExtra = fc.record(
+  {projectName: extraValue, note: extraValue},
+  {requiredKeys: []}
 )
 
 const inputValue: fc.Arbitrary<InputValue> = fc.constantFrom(
@@ -218,20 +237,29 @@ const inputs: fc.Arbitrary<Inputs> = fc.record({
   projectName: inputValue
 })
 
-const written: fc.Arbitrary<Written> = fc.record(
-  {
-    kind: fc.constant('written' as const),
-    cloudflare: writtenCloudflare,
-    url: fc.constantFrom(...URLS),
-    commentId: fc.constantFrom('IC_kwDO1', '', 'IC_ü'),
-    form: fc.constantFrom('object' as const, 'string' as const),
-    inputs
-  },
-  {requiredKeys: ['kind', 'cloudflare', 'url', 'form', 'inputs']}
-)
+/** A deployment of one product, sometimes with keys outside its own. */
+const writtenOf = (
+  cloudflare: fc.Arbitrary<PayloadCloudflare>,
+  extra: fc.Arbitrary<Partial<Record<ExtraKey, unknown>>>
+): fc.Arbitrary<Written> =>
+  fc.record(
+    {
+      kind: fc.constant('written' as const),
+      cloudflare,
+      extra,
+      url: fc.constantFrom(...URLS),
+      commentId: fc.constantFrom('IC_kwDO1', '', 'IC_ü'),
+      form: fc.constantFrom('object' as const, 'string' as const),
+      inputs
+    },
+    {requiredKeys: ['kind', 'cloudflare', 'url', 'form', 'inputs']}
+  )
 
-/** A JSON null, as GitHub hands back a field stored as `null`. */
-const JSON_NULL: unknown = JSON.parse('null')
+const written: fc.Arbitrary<Written> = fc.oneof(
+  writtenOf(fc.record(pagesKeys), pagesExtra),
+  writtenOf(fc.record(productionKeys), productionExtra),
+  writtenOf(fc.record(previewKeys), previewExtra)
+)
 
 /** A stored name: mostly valid, sometimes empty or not a string. */
 const storedName = fc.oneof(
@@ -469,17 +497,14 @@ const workersShape = (cloudflare: unknown) => {
     : undefined
 }
 
-/** The keys a written `cloudflare` holds beyond its product's. */
-const extraKeys = (cloudflare: WrittenCloudflare) =>
-  Object.keys(cloudflare).filter(
-    key =>
-      !Object.hasOwn(
-        'environment' in cloudflare
-          ? (workersFields(cloudflare) ?? {})
-          : (pagesFields(cloudflare) ?? {}),
-        key
-      )
-  )
+/**
+ * The keys a deployment's `cloudflare` holds beyond its product's. One whose
+ * value is `undefined` is no key: JSON drops it, and so must the writer.
+ */
+const extraKeys = (history: Written) =>
+  Object.entries(history.extra ?? {})
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key)
 
 const INPUT_MISSING = 'Input required and not supplied: '
 
@@ -624,7 +649,9 @@ const STATE_WRITTEN_STRING = 'a written payload read as its JSON string'
 const STATE_BOTH = 'a cloudflare with Pages and Workers keys'
 const STATE_LEGACY_WORKERS = 'a legacy payload with a Workers shape'
 const STATE_BOTH_PAGES = 'a payload of both Pages shapes'
-const STATE_LEGACY_NO_SHAPE = 'a legacy payload beside a cloudflare of no shape'
+const STATE_LEGACY_NO_SHAPE =
+  'a legacy payload beside a cloudflare with an extra key'
+const STATE_UNDEFINED_KEY = 'a deployment with an undefined key written'
 const STATE_LEGACY_READ = 'a legacy payload read with its inputs'
 const STATE_LEGACY_MISSING = 'a legacy payload without its inputs'
 const STATE_MALFORMED = 'a malformed payload'
@@ -651,7 +678,7 @@ const reachOf = (history: History): Array<string> => {
       'environment' in cloudflare
         ? WRITTEN_WORKERS_STATES[cloudflare.environment]
         : STATE_PAGES_WRITTEN
-    const extra = extraKeys(cloudflare)
+    const extra = extraKeys(history)
     const workersProject =
       'environment' in cloudflare && extra.includes('projectName')
     if (extra.length > 0) {
@@ -661,6 +688,9 @@ const reachOf = (history: History): Array<string> => {
     }
     return [
       product,
+      ...(Object.values(history.extra ?? {}).includes(undefined)
+        ? [STATE_UNDEFINED_KEY]
+        : []),
       ...(history.commentId === undefined ? [STATE_NO_COMMENT] : []),
       ...(history.commentId === '' ? [STATE_EMPTY_COMMENT] : []),
       ...(history.form === 'string' ? [STATE_WRITTEN_STRING] : [])
@@ -695,7 +725,7 @@ const reachOf = (history: History): Array<string> => {
   }
   if (
     legacy &&
-    Object.hasOwn(payload, 'cloudflare') &&
+    (pages || workers) &&
     !pagesShape(payload.cloudflare) &&
     !workersShape(payload.cloudflare)
   ) {
@@ -716,7 +746,7 @@ const reachOf = (history: History): Array<string> => {
 
 const model = (history: History): Expected => {
   if (history.kind === 'written') {
-    if (extraKeys(history.cloudflare).length > 0) {
+    if (extraKeys(history).length > 0) {
       return {
         written: REFUSED,
         ...NOTHING,
@@ -755,17 +785,27 @@ const model = (history: History): Expected => {
 
 const ENVIRONMENT = {id: 'EN_1', name: 'preview', refId: 'REF_1'}
 
-/** The deployment `createGitHubDeployment` records, as the deploy actions build it. */
+/**
+ * The deployment `createGitHubDeployment` records, as the deploy actions
+ * build it, its `cloudflare` widened by the history's extra keys.
+ */
 const deploymentOf = (history: Written): Deployment => {
-  const {cloudflare, url} = history
-  const pages = !('environment' in cloudflare)
+  const {url} = history
+  // oxlint-disable-next-line prefer-object-spread -- a spread would type the extra keys into the product's own
+  const cloudflare: PayloadCloudflare = Object.assign(
+    {},
+    history.cloudflare,
+    history.extra
+  )
+  const own = history.cloudflare
+  const pages = !('environment' in own)
   return {
     product: pages ? 'Cloudflare Pages' : 'Cloudflare Workers',
-    id: cloudflare.id,
+    id: own.id,
     url,
     alias: url,
-    environment: pages ? 'preview' : cloudflare.environment,
-    name: pages ? cloudflare.projectName : cloudflare.workerName,
+    environment: pages ? 'preview' : own.environment,
+    name: pages ? own.projectName : own.workerName,
     logUrl: 'https://dash.cloudflare.com/acc',
     cloudflare
   }
@@ -1089,166 +1129,279 @@ const checkNoThrow = (_history: History, trace: Trace, expected: Expected) => {
 // ---------------------------------------------------------------------------
 
 const PAGES = {id: 'd1', accountId: 'acc', projectName: 'proj'} as const
-const PRODUCTION = {
-  id: 'v1',
-  accountId: 'acc',
-  workerName: 'w',
-  environment: 'production'
-} as const
-const PREVIEW = {
-  id: 'd1',
-  accountId: 'acc',
-  workerName: 'w',
-  environment: 'preview',
-  previewId: 'pv'
-} as const
 const INPUTS_SET: Inputs = {accountId: 'input-acc', projectName: ' input-proj '}
 
-const writtenHistory = (fields: Partial<Written>): Written => ({
-  kind: 'written',
-  cloudflare: PAGES,
-  url: URLS[0],
-  commentId: 'IC_kwDO1',
-  form: 'object',
-  inputs: INPUTS_SET,
-  ...fields
+/**
+ * What a constructed history takes from its generated base, so each of its
+ * bases differs: the base's names (those the name grammar can draw), url,
+ * comment id, form and inputs. A constructed history forces only what its
+ * state needs.
+ */
+type Varied = {
+  names: ReadonlyArray<string>
+  url: (typeof URLS)[number]
+  commentId: 'IC_kwDO1' | '' | undefined
+  form: 'object' | 'string'
+  inputs: Inputs
+}
+
+const NAMES_DEFAULT = ['d1', 'acc', 'proj', 'pv']
+const NAME_LENGTH_MAX = 6
+
+/** The values a base holds where a name goes. */
+const baseNameValues = (base: History): ReadonlyArray<unknown> => {
+  if (base.kind === 'written') {
+    return Object.values(base.cloudflare)
+  }
+  if (base.kind === 'stored') {
+    const {cloudflare, cloudflareId} = base.payload
+    return [
+      ...(isRecord(cloudflare) ? Object.values(cloudflare) : []),
+      cloudflareId
+    ]
+  }
+  return []
+}
+
+/** The base's url, if it is one the grammars draw. */
+const baseUrl = (base: History): unknown => {
+  if (base.kind === 'written') {
+    return base.url
+  }
+  return base.kind === 'stored' ? base.payload.url : undefined
+}
+
+/** The base's comment id, if both the written and stored grammars draw it. */
+const baseCommentId = (base: History): Varied['commentId'] => {
+  if (base.kind === 'raw') {
+    return undefined
+  }
+  const commentId =
+    base.kind === 'written' ? base.commentId : base.payload.commentId
+  return commentId === 'IC_kwDO1' || commentId === '' ? commentId : undefined
+}
+
+const variedOf = (base: History): Varied => {
+  const names = baseNameValues(base).filter(
+    (value): value is string => isName(value) && value.length <= NAME_LENGTH_MAX
+  )
+  const url = URLS.find(candidate => candidate === baseUrl(base)) ?? URLS[0]
+  const form =
+    base.kind !== 'raw' && base.form !== 'not JSON' ? base.form : 'object'
+  return {names, url, commentId: baseCommentId(base), form, inputs: base.inputs}
+}
+
+/** The base's `index`th name, or a fixed one when it has fewer. */
+const nameAt = (varied: Varied, index: number): string =>
+  varied.names[index] ?? NAMES_DEFAULT[index] ?? 'd1'
+
+const pagesOf = (varied: Varied) => ({
+  id: nameAt(varied, 0),
+  accountId: nameAt(varied, 1),
+  projectName: nameAt(varied, 2)
 })
 
-const storedHistory = (
-  payload: StoredShape,
-  fields: Partial<Stored> = {}
-): Stored => ({
-  kind: 'stored',
-  payload: {url: URLS[0], ...payload},
-  form: 'object',
-  inputs: INPUTS_SET,
-  ...fields
+const productionOf = (varied: Varied) => ({
+  id: nameAt(varied, 0),
+  accountId: nameAt(varied, 1),
+  workerName: nameAt(varied, 2),
+  environment: 'production' as const
 })
+
+const previewOf = (varied: Varied) => ({
+  ...productionOf(varied),
+  environment: 'preview' as const,
+  previewId: nameAt(varied, 3)
+})
+
+const commentOf = (varied: Varied) =>
+  varied.commentId === undefined ? {} : {commentId: varied.commentId}
+
+const writtenHistory = (
+  base: History,
+  fields: (varied: Varied) => Partial<Written>
+): Written => {
+  const varied = variedOf(base)
+  return {
+    kind: 'written',
+    cloudflare: pagesOf(varied),
+    url: varied.url,
+    ...commentOf(varied),
+    form: varied.form,
+    inputs: varied.inputs,
+    ...fields(varied)
+  }
+}
+
+const storedHistory = (
+  base: History,
+  payload: (varied: Varied) => StoredShape,
+  fields: Partial<Stored> = {}
+): Stored => {
+  const varied = variedOf(base)
+  return {
+    kind: 'stored',
+    payload: {url: varied.url, ...commentOf(varied), ...payload(varied)},
+    form: varied.form,
+    inputs: varied.inputs,
+    ...fields
+  }
+}
+
+/** A written history with no comment id, whatever its base had. */
+const withoutComment = ({commentId: _dropped, ...history}: Written): Written =>
+  history
 
 const constructed = [
   {
-    name: 'a Pages payload written',
+    name: 'a Pages payload written with a comment',
     enters: [STATE_PAGES_WRITTEN],
-    build: (): History => writtenHistory({})
+    build: (base: History): History =>
+      writtenHistory(base, varied => ({
+        commentId: varied.commentId || 'IC_kwDO1'
+      }))
   },
   {
     name: 'a Workers production payload written as a string',
     enters: [STATE_PRODUCTION_WRITTEN, STATE_WRITTEN_STRING],
-    build: (): History =>
-      writtenHistory({cloudflare: PRODUCTION, form: 'string'})
+    build: (base: History): History =>
+      writtenHistory(base, varied => ({
+        cloudflare: productionOf(varied),
+        form: 'string'
+      }))
   },
   {
     name: 'a Workers preview payload written without a comment',
     enters: [STATE_PREVIEW_WRITTEN, STATE_NO_COMMENT],
-    build: (): History => {
-      const {commentId: _dropped, ...history} = writtenHistory({
-        cloudflare: PREVIEW
-      })
-      return history
-    }
+    build: (base: History): History =>
+      withoutComment(
+        writtenHistory(base, varied => ({cloudflare: previewOf(varied)}))
+      )
   },
   {
     name: 'an empty comment id written',
     enters: [STATE_PAGES_WRITTEN, STATE_EMPTY_COMMENT],
-    build: (): History => writtenHistory({commentId: ''})
+    build: (base: History): History =>
+      writtenHistory(base, () => ({commentId: ''}))
+  },
+  {
+    name: 'a production deployment with an undefined previewId written',
+    enters: [STATE_PRODUCTION_WRITTEN, STATE_UNDEFINED_KEY],
+    build: (base: History): History =>
+      writtenHistory(base, varied => ({
+        cloudflare: productionOf(varied),
+        extra: {previewId: undefined}
+      }))
   },
   {
     name: 'a cloudflare with Pages and Workers keys',
     enters: [STATE_BOTH, STATE_MALFORMED],
-    build: (): History => storedHistory({cloudflare: {...PAGES, ...PRODUCTION}})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: {...pagesOf(varied), ...productionOf(varied)}
+      }))
   },
   {
     name: 'a legacy payload with a Workers preview shape',
     enters: [STATE_LEGACY_WORKERS, STATE_STORED_PREVIEW, STATE_MALFORMED],
-    build: (): History =>
-      storedHistory({cloudflare: PREVIEW, cloudflareId: 'd0'})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: previewOf(varied),
+        cloudflareId: nameAt(varied, 3)
+      }))
   },
   {
     name: 'a payload of both Pages shapes',
     enters: [STATE_BOTH_PAGES, STATE_MALFORMED],
-    build: (): History => storedHistory({cloudflare: PAGES, cloudflareId: 'd0'})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: pagesOf(varied),
+        cloudflareId: nameAt(varied, 3)
+      }))
   },
   {
     name: 'a legacy payload beside a Workers cloudflare with another key',
     enters: [STATE_LEGACY_NO_SHAPE, STATE_MALFORMED],
-    build: (): History =>
-      storedHistory({
-        cloudflare: {...PRODUCTION, note: 'another key'},
-        cloudflareId: 'd0'
-      })
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: {...productionOf(varied), note: 'another key'},
+        cloudflareId: nameAt(varied, 3)
+      }))
   },
   {
     name: 'a legacy payload read with its inputs',
     enters: [STATE_LEGACY_READ],
-    build: (): History =>
-      storedHistory(
-        {cloudflareId: 'd0', commentId: 'IC_kwDO1'},
-        {form: 'string'}
-      )
+    build: (base: History): History =>
+      storedHistory(base, varied => ({cloudflareId: nameAt(varied, 0)}), {
+        inputs: INPUTS_SET
+      })
   },
   {
     name: 'a legacy payload without its project input',
     enters: [STATE_LEGACY_MISSING],
-    build: (): History =>
-      storedHistory(
-        {cloudflareId: 'd0'},
-        {inputs: {accountId: 'input-acc', projectName: '  '}}
-      )
+    build: (base: History): History =>
+      storedHistory(base, varied => ({cloudflareId: nameAt(varied, 0)}), {
+        inputs: {accountId: 'input-acc', projectName: '  '}
+      })
   },
   {
     name: 'a Workers preview payload with no previewId',
     enters: [STATE_MALFORMED],
-    build: (): History =>
-      storedHistory({
-        cloudflare: {
-          id: 'd1',
-          accountId: 'acc',
-          workerName: 'w',
-          environment: 'preview'
-        }
-      })
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: {...productionOf(varied), environment: 'preview'}
+      }))
   },
   {
     name: "another tool's payload",
     enters: [STATE_FOREIGN],
-    build: (): History => storedHistory({note: 'another key'})
+    build: (base: History): History =>
+      storedHistory(base, () => ({note: 'another key'}))
   },
   {
     name: 'a payload that is not JSON',
     enters: [STATE_NOT_JSON, STATE_FOREIGN],
-    build: (): History => storedHistory({cloudflare: PAGES}, {form: 'not JSON'})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({cloudflare: pagesOf(varied)}), {
+        form: 'not JSON'
+      })
   },
   {
     name: 'a stored production payload with a previewId',
     enters: [STATE_PRODUCTION_PREVIEW_ID, STATE_MALFORMED],
-    build: (): History =>
-      storedHistory(
-        {cloudflare: {...PRODUCTION, previewId: 'pv'}},
-        {form: 'string'}
-      )
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: {...productionOf(varied), previewId: nameAt(varied, 3)}
+      }))
   },
   {
     name: 'a stored cloudflare with an unknown key',
     enters: [STATE_UNKNOWN_KEY, STATE_MALFORMED],
-    build: (): History =>
-      storedHistory({cloudflare: {...PAGES, note: 'another key'}})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({
+        cloudflare: {...pagesOf(varied), note: 'another key'}
+      }))
   },
   {
     name: 'a Workers deployment with a projectName refused',
     enters: [STATE_WORKERS_PROJECT_REFUSED],
-    build: (): History =>
-      writtenHistory({cloudflare: {...PRODUCTION, projectName: 'proj'}})
+    build: (base: History): History =>
+      writtenHistory(base, varied => ({
+        cloudflare: productionOf(varied),
+        extra: {projectName: nameAt(varied, 2)}
+      }))
   },
   {
     name: 'a deployment with another key refused',
     enters: [STATE_OTHER_KEY_REFUSED],
-    build: (): History =>
-      writtenHistory({cloudflare: {...PAGES, workerName: 'w'}})
+    build: (base: History): History =>
+      writtenHistory(base, () => ({extra: {environment: 0, note: ''}}))
   },
   {
     name: 'a stored Workers preview payload',
     enters: [STATE_STORED_PREVIEW],
-    build: (): History => storedHistory({cloudflare: PREVIEW, commentId: ''})
+    build: (base: History): History =>
+      storedHistory(base, varied => ({cloudflare: previewOf(varied)}))
   }
 ]
 
@@ -1257,7 +1410,7 @@ const constructed = [
 // ---------------------------------------------------------------------------
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it; a payload with both a cloudflare and a cloudflareId key records nothing and is malformed, since V1 was written before cloudflare existed.'
+  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it; a payload with both a cloudflare and a cloudflareId key records nothing and is malformed, since V1 was written before cloudflare existed; a cloudflare key whose value is undefined counts as absent, as JSON drops it.'
 
 const LIMITS =
   "The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key. A payload encoded as JSON twice reads as another tool's (a string is parsed once), and no history encodes one twice: no deploy action writes one."
@@ -1317,7 +1470,7 @@ oracleProperty({
     {
       name: 'loses the comment id',
       law: LAW_ROUND_TRIP,
-      history: {constructed: 'a Pages payload written'},
+      history: {constructed: 'a Pages payload written with a comment'},
       corrupt: recordAs(({commentId: _dropped, ...value}) => value)
     },
     {
@@ -1349,7 +1502,7 @@ oracleProperty({
   id: LAW_WRITTEN,
   law: {
     statement:
-      'For every deployment either deploy action records, the payload is a JSON string of exactly {url, commentId?, cloudflare}: cloudflare is {id, accountId, projectName} for Pages and {id, accountId, workerName, environment, previewId?} for Workers, with no other keys, so a Workers payload never carries a projectName; for a deployment whose cloudflare holds any other key, createGitHubDeployment fails and sends no payload.',
+      'For every deployment either deploy action records, the payload is a JSON string of exactly {url, commentId?, cloudflare}: cloudflare is {id, accountId, projectName} for Pages and {id, accountId, workerName, environment, previewId?} for Workers, with no other keys, so a Workers payload never carries a projectName; for a deployment whose cloudflare holds any other key, createGitHubDeployment fails and sends no payload; a key whose value is undefined is no key, as JSON drops it.',
     authority: `.claude/rules/action-runtime.md, Deploy step 6 (the payload shapes); src/common/github/deployment/types.ts, WorkersCloudflare: "It has no projectName, so a delete action released before Workers support rejects it as invalid instead of sending its id to the Pages API". ${DECISION}`,
     limits: LIMITS
   },
@@ -1471,7 +1624,7 @@ oracleProperty({
   id: LAW_LEGACY,
   law: {
     statement:
-      'For every V1 payload (a non-empty cloudflareId), getPayload takes the account and project from the cloudflare-account-id and cloudflare-project-name inputs, trimmed, with legacy: true, and with either input unset or blank fails with ConfigError, "Input required and not supplied: <input>"; it never reads them for any other payload.',
+      'For every V1 payload (a non-empty cloudflareId and no cloudflare key), getPayload takes the account and project from the cloudflare-account-id and cloudflare-project-name inputs, trimmed, with legacy: true, and with either input unset or blank fails with ConfigError, "Input required and not supplied: <input>"; it never reads them for any other payload.',
     authority: `src/common/github/deployment/payload.ts, getPayload: "A legacy V1 payload has no account or project, so those come from the action's inputs — failing with ConfigError when they aren't set"; .claude/rules/action-runtime.md, Payload versions: "Keep V1 decoding"; README.md, Troubleshooting: "Input required and not supplied: <input>". ${DECISION}`,
     limits: LIMITS
   },

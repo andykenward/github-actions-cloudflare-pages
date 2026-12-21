@@ -96,7 +96,6 @@ export const isMalformedPayload = (payload: unknown): boolean => {
   const value = typeof payload === 'string' ? parseJson(payload) : payload
   return (
     payloadProduct(payload) === undefined &&
-    Predicate.isObject(value) &&
     (Predicate.hasProperty(value, 'cloudflare') ||
       Predicate.hasProperty(value, 'cloudflareId'))
   )

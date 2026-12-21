@@ -12,11 +12,14 @@ const CloudflareName = Schema.NonEmptyString
  * A struct that holds exactly `fields`. `Schema.Struct` drops any other key,
  * so a `cloudflare` holding both products' keys would read, and be written,
  * as whichever union member comes first. Here a decode fails on another key
- * in the input, and an encode on one in the value.
+ * in the input, and an encode on one in the value. A key whose value is
+ * `undefined` is no key: JSON drops it, so it is never written.
  */
 const ExactStruct = <Fields extends Schema.Struct.Fields>(fields: Fields) => {
   const onlyFields = Schema.makeFilter((value: object) =>
-    Object.keys(value).every(key => Object.hasOwn(fields, key))
+    Object.entries(value).every(
+      ([key, entry]) => entry === undefined || Object.hasOwn(fields, key)
+    )
   )
   return Schema.Record(Schema.String, Schema.Unknown)
     .check(onlyFields)
