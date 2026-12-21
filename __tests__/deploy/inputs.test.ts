@@ -149,7 +149,9 @@ describe(DeployInputs, () => {
       {value: 'True', expected: true},
       {value: ' TRUE ', expected: true},
       {value: 'False', expected: false},
-      {value: 'FALSE', expected: false}
+      {value: 'FALSE', expected: false},
+      // Blank counts as missing, as an empty value does: the default.
+      {value: '   ', expected: true}
     ])('reads $value as $expected', ({value, expected}) =>
       Effect.gen(function* () {
         expect.assertions(1)
@@ -161,7 +163,7 @@ describe(DeployInputs, () => {
       })
     )
 
-    it.effect.each([{value: 'yes'}, {value: '0'}, {value: '   '}])(
+    it.effect.each([{value: 'yes'}, {value: '0'}])(
       'fails for $value',
       ({value}) =>
         Effect.gen(function* () {

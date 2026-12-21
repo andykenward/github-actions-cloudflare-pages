@@ -42,6 +42,24 @@ describe(input, () => {
       })
   )
 
+  // Stricter than `getInput(key, {required: true})`, which checks before it
+  // trims and so returns '' for a blank value: a blank required input names
+  // nothing, so it is as missing as an empty one.
+  it.effect.each([
+    {supplied: 'empty', value: ''},
+    {supplied: 'only whitespace', value: ' \t '}
+  ])('fails as missing when $supplied', ({value}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      stubInputEnv('name', value)
+
+      expect(errorMessage(yield* Effect.flip(readInputs(input('name'))))).toBe(
+        'Input required and not supplied: name'
+      )
+    })
+  )
+
   it.effect('keeps hyphens rather than reading the constant-case name', () =>
     Effect.gen(function* () {
       expect.assertions(1)

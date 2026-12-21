@@ -25,12 +25,26 @@ import * as SchemaTransformation from 'effect/SchemaTransformation'
  * the record on every lookup (only its index of child keys, used for list and
  * record configs, is built once).
  *
- * Empty strings are treated as missing (the provider default), which reproduces
- * both `getInput(..., {required: true})` throwing and the `|| undefined` idiom
- * used for optional inputs.
+ * Empty and whitespace-only values are treated as missing, which reproduces
+ * `getInput(..., {required: true})` throwing on an empty input and the
+ * `|| undefined` idiom used for optional inputs. A blank one is missing too,
+ * stricter than `getInput` (which checks before it trims, and returns `''`):
+ * the provider default covers only `''`, so a blank value would reach the
+ * schema, trim to `''`, and pass — a project name of `''`, say, or a token of
+ * spaces.
  */
+const environment = ConfigProvider.fromEnvRecord(process.env)
+
 export const actionInputProvider: ConfigProvider.ConfigProvider =
-  ConfigProvider.fromEnvRecord(process.env).pipe(
+  ConfigProvider.make(path =>
+    environment
+      .load(path)
+      .pipe(
+        Effect.map(node =>
+          node?._tag === 'Value' && node.value.trim() === '' ? undefined : node
+        )
+      )
+  ).pipe(
     ConfigProvider.mapInput((path: ReadonlyArray<string | number>) =>
       path.map(segment =>
         Predicate.isNumber(segment)
@@ -55,7 +69,8 @@ export const readInputs = <A>(
 
 /**
  * A required string input. `Schema.Trim` reproduces `getInput`'s default
- * whitespace trimming; absent and empty inputs both fail as missing.
+ * whitespace trimming; absent, empty and whitespace-only inputs all fail as
+ * missing.
  */
 export const input = (key: string): Config.Config<string> =>
   Config.schema(Schema.Trim, key)

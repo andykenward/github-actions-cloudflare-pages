@@ -6,7 +6,10 @@ import * as Schema from 'effect/Schema'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {parseJson} from '@/common/json.js'
 
-import type {PayloadGithubDeploymentV2} from './types.js'
+import type {
+  PayloadGithubDeploymentV1,
+  PayloadGithubDeploymentV2
+} from './types.js'
 
 import {PayloadV1, PayloadV2, PayloadWorkers} from './types.js'
 
@@ -36,19 +39,45 @@ const decodeWorkers = Schema.decodeUnknownOption(
 /** The Cloudflare product a deployment is on. */
 export type Product = 'pages' | 'workers'
 
+/** The one shape a payload decodes as; `legacy` marks a Pages V1 payload. */
+type PayloadShape =
+  | {product: 'workers'; payload: PayloadWorkers}
+  | {product: 'pages'; legacy?: never; payload: PayloadGithubDeploymentV2}
+  | {product: 'pages'; legacy: true; payload: PayloadGithubDeploymentV1}
+
+/**
+ * The one shape a payload decodes as, or `undefined` when it decodes as none.
+ * A payload that fits a Workers shape and a Pages one (V2 or V1) records no
+ * product either: it can't tell which Cloudflare deployment it records, and
+ * deleting it as one product while counting it as the other would remove a
+ * deployment the run never selected.
+ */
+const payloadShape = (payload: unknown): PayloadShape | undefined => {
+  const workers = decodeWorkers(payload)
+  const v2 = decodeV2(payload)
+  if (Option.isSome(workers)) {
+    if (Option.isSome(v2) || Option.isSome(decodeV1(payload))) {
+      return undefined
+    }
+    return {product: 'workers', payload: workers.value}
+  }
+  if (Option.isSome(v2)) {
+    return {product: 'pages', payload: v2.value}
+  }
+  const v1 = decodeV1(payload)
+  if (Option.isSome(v1)) {
+    return {product: 'pages', legacy: true, payload: v1.value}
+  }
+  return undefined
+}
+
 /**
  * The product a payload records, without reading any input, or `undefined`
  * when the deploy actions didn't write it: another tool's deployment on the
  * same branch, such as GitHub Pages' or Vercel's.
  */
-export const payloadProduct = (payload: unknown): Product | undefined => {
-  if (Option.isSome(decodeWorkers(payload))) {
-    return 'workers'
-  }
-  return Option.isSome(decodeV2(payload)) || Option.isSome(decodeV1(payload))
-    ? 'pages'
-    : undefined
-}
+export const payloadProduct = (payload: unknown): Product | undefined =>
+  payloadShape(payload)?.product
 
 /**
  * Whether a payload has the deploy actions' shape (a `cloudflare` or
@@ -68,8 +97,10 @@ export const isMalformedPayload = (payload: unknown): boolean => {
 }
 
 /** The Workers deployment id a payload records, if it records one. */
-export const workersDeploymentId = (payload: unknown): string | undefined =>
-  Option.getOrUndefined(decodeWorkers(payload))?.cloudflare.id
+export const workersDeploymentId = (payload: unknown): string | undefined => {
+  const shape = payloadShape(payload)
+  return shape?.product === 'workers' ? shape.payload.cloudflare.id : undefined
+}
 
 /**
  * A decoded payload. `legacy` marks a Pages V1 payload, whose account and
@@ -92,34 +123,26 @@ export const getPayload = Effect.fn('getPayload')(function* (
   PayloadError | Effect.Error<PayloadV1Inputs['Service']['cloudflare']>,
   PayloadV1Inputs
 > {
-  const payloadV2 = decodeV2(payload)
-  if (Option.isSome(payloadV2)) {
-    return {...payloadV2.value, product: 'pages', legacy: false}
+  const shape = payloadShape(payload)
+  if (shape === undefined) {
+    return yield* new PayloadError({message: 'Payload is not valid'})
+  }
+  if (shape.product === 'workers') {
+    return {...shape.payload, product: 'workers'}
+  }
+  if (shape.legacy !== true) {
+    return {...shape.payload, product: 'pages', legacy: false}
   }
 
-  const payloadWorkers = decodeWorkers(payload)
-  if (Option.isSome(payloadWorkers)) {
-    return {...payloadWorkers.value, product: 'workers'}
+  // V1 didn't embed the account and project; read them from the inputs.
+  const {cloudflare} = yield* PayloadV1Inputs
+  const {accountId, projectName} = yield* cloudflare
+
+  return {
+    url: shape.payload.url,
+    commentId: shape.payload.commentId,
+    cloudflare: {id: shape.payload.cloudflareId, accountId, projectName},
+    product: 'pages',
+    legacy: true
   }
-
-  const payloadV1 = decodeV1(payload)
-  if (Option.isSome(payloadV1)) {
-    // V1 didn't embed the account and project; read them from the inputs.
-    const {cloudflare} = yield* PayloadV1Inputs
-    const {accountId, projectName} = yield* cloudflare
-
-    return {
-      url: payloadV1.value.url,
-      commentId: payloadV1.value.commentId,
-      cloudflare: {
-        id: payloadV1.value.cloudflareId,
-        accountId,
-        projectName
-      },
-      product: 'pages',
-      legacy: true
-    }
-  }
-
-  return yield* new PayloadError({message: 'Payload is not valid'})
 })
