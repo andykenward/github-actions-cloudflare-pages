@@ -91,19 +91,19 @@ Wrangler reads the Worker, its assets and its Preview settings from the config f
 
 ## Inputs
 
-| Input                     | Required | Description                                                                                                                                                                |
-| ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare-api-token`    | yes      | Cloudflare API token with the **Workers Scripts: Edit** permission. Masked in logs, even when it doesn't come from `secrets`.                                              |
-| `cloudflare-account-id`   | yes      | Cloudflare account ID.                                                                                                                                                     |
-| `cloudflare-environment`  | yes      | `production` runs `wrangler deploy`; `preview` runs `wrangler preview` to the Preview named after the branch.                                                              |
-| `github-token`            | yes      | GitHub token with the [required permissions](../README.md#3-permissions), as in the [Quick start](#quick-start). Masked in logs, even when it doesn't come from `secrets`. |
-| `github-environment`      | yes      | [GitHub Environment](../README.md#2-github-environments-required) to record the deployment in. It must already exist.                                                      |
-| `cloudflare-worker-name`  | no       | Worker to deploy. Defaults to `name` in the Wrangler config.                                                                                                               |
-| `pr-number`               | no       | Pull request number to comment on. If not set, it's detected from the event — see [Which pull request gets the comment](../README.md#which-pull-request-gets-the-comment). |
-| `working-directory`       | no       | Directory to run Wrangler from: where the Wrangler config file is. Defaults to `.`, the job's working directory.                                                           |
-| `wrangler-version`        | no       | Exact Wrangler version to run, `4.135.0` or newer, such as `4.160.0`. Defaults to the version this release of the action pins.                                             |
-| `branch`                  | no       | Name of the Preview to deploy to. Defaults to the branch from the GitHub context.                                                                                          |
-| `wrangler-comment-output` | no       | Whether the pull request comment includes the Wrangler CLI output: `true` (default) or `false`. The `wrangler` output and the job summary always have it.                  |
+| Input                     | Required | Description                                                                                                                                                                               |
+| ------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare-api-token`    | yes      | Cloudflare API token with the **Workers Scripts: Edit** permission. Masked in logs, even when it doesn't come from `secrets`.                                                             |
+| `cloudflare-account-id`   | yes      | Cloudflare account ID.                                                                                                                                                                    |
+| `cloudflare-environment`  | yes      | `production` runs `wrangler deploy`; `preview` runs `wrangler preview` to the Preview named after the branch.                                                                             |
+| `github-token`            | yes      | GitHub token with the [required permissions](../README.md#3-permissions), as in the [Quick start](#quick-start). Masked in logs, even when it doesn't come from `secrets`.                |
+| `github-environment`      | yes      | [GitHub Environment](../README.md#2-github-environments-required) to record the deployment in. It must already exist.                                                                     |
+| `cloudflare-worker-name`  | no       | Worker to deploy. Defaults to `name` in the Wrangler config.                                                                                                                              |
+| `pr-number`               | no       | Pull request number to comment on. If not set, it's detected from the event — see [Which pull request gets the comment](../README.md#which-pull-request-gets-the-comment).                |
+| `working-directory`       | no       | Directory to run Wrangler from: where the Wrangler config file is. Defaults to `.`, the job's working directory.                                                                          |
+| `wrangler-version`        | no       | Exact Wrangler version to run, `4.135.0` or newer, such as `4.160.0`. Defaults to the version this release of the action pins, which needs Node.js 22.19 or later on the runner's `PATH`. |
+| `branch`                  | no       | Name of the Preview to deploy to. Defaults to the branch from the GitHub context.                                                                                                         |
+| `wrangler-comment-output` | no       | Whether the pull request comment includes the Wrangler CLI output: `true` (default) or `false`. The `wrangler` output and the job summary always have it.                                 |
 
 ## Outputs
 
