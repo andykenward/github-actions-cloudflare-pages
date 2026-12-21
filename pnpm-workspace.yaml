@@ -16,3 +16,6 @@ overrides:
   'skills>tar': ^8.1.4
   # graphql-config 6.0.0 → minimatch 10 (escape(), globparts DoS; fixed in 11.0.8).
   'graphql-config>minimatch': ^11.0.10
+permissions:
+  '@tanstack/oracles':
+    skills: true
