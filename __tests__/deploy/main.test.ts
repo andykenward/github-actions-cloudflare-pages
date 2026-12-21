@@ -247,6 +247,31 @@ describe('deploy', () => {
           })
         }
       )
+
+      it.effect(
+        'fails for an event the context supports but the deploy does not',
+        () => {
+          // The context builds for `delete`; `runDeploy` rejects it.
+          vi.stubEnv('GITHUB_EVENT_NAME', 'delete')
+          vi.stubEnv(
+            'GITHUB_EVENT_PATH',
+            '__fixtures__/payloads/delete.payload.json'
+          )
+
+          return Effect.gen(function* () {
+            expect.assertions(2)
+
+            const error = yield* Effect.flip(
+              run.pipe(Effect.provide(DeployLayer))
+            )
+
+            expect(error.message).toBe(
+              "GitHub Action event name 'delete' not supported."
+            )
+            expect(execFileAsync).not.toHaveBeenCalled()
+          })
+        }
+      )
     })
   })
 })
