@@ -1,16 +1,18 @@
 # andykenward/github-actions-cloudflare-pages/workers
 
-Deploy a [Cloudflare Worker], static assets included, with [Wrangler], while tracking every release through [GitHub Environments] and [GitHub Deployment]. On a [pull request], it deploys to a Cloudflare [Preview] named after the branch and comments the URL on the PR.
+Deploy a [Cloudflare Worker], static assets included, with [Wrangler], and record every deploy as a [GitHub Deployment] in a [GitHub Environment][GitHub Environments]. On a [pull request], it deploys to a Cloudflare [Preview] named after the branch and comments the URL on the pull request.
+
+Only need a preview URL on each pull request? Cloudflare's [Workers Builds] may be enough — see [This action or Cloudflare's Git integration?](../README.md#this-action-or-cloudflares-git-integration)
 
 > [!NOTE]
 > Workers Previews are in beta at Cloudflare. A Preview's URLs are public unless you put [Cloudflare Access] in front of them.
 
 **Features**
 
-- `production` runs `wrangler deploy`; `preview` runs `wrangler preview`, one Preview per branch, which keeps its URL across pushes.
-- Track releases with [GitHub Environments] & [GitHub Deployment].
-- Comment the deployment URL on pull requests, and write a [job summary] of each deployment.
-- Delete preview deployments with the companion [`/delete`](../delete/README.md) action, which handles Pages and Workers deployments in one run.
+- `production` runs `wrangler deploy`; `preview` runs `wrangler preview`: one Preview per branch, which keeps its URL across pushes.
+- Record each deploy as a [GitHub Deployment] in a [GitHub Environment][GitHub Environments].
+- Comment the deployment URL on the pull request, and write a [job summary].
+- Clean up with the [`/delete`](../delete/README.md) action: it deletes a pull request's Preview, GitHub Deployments and comment when it closes. Production deployments stay on Cloudflare; only their GitHub Deployments go.
 
 ## Quick start
 
@@ -51,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
       # Install dependencies and build here, e.g. `npm ci && npm run build`.
       - name: Deploy to Cloudflare Workers
-        uses: andykenward/github-actions-cloudflare-pages/workers@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+        uses: andykenward/github-actions-cloudflare-pages/workers@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -60,7 +62,15 @@ jobs:
           github-environment: ${{ env.ENVIRONMENT }}
 ```
 
-Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step.
+Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step:
+
+```mermaid
+flowchart LR
+  branch{"Branch"} -- "main" --> production["cloudflare-environment: production<br/>runs wrangler deploy"]
+  branch -- "any other" --> preview["cloudflare-environment: preview<br/>runs wrangler preview,<br/>Preview named after the branch"]
+  production --> ghProduction["GitHub Environment:<br/>production"]
+  preview --> ghPreview["GitHub Environment:<br/>preview"]
+```
 
 ## Wrangler config
 
@@ -130,6 +140,7 @@ Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for break
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/
 [Cloudflare Access]: https://developers.cloudflare.com/cloudflare-one/policies/access/
 [Preview]: https://developers.cloudflare.com/workers/previews/
+[Workers Builds]: https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/
 [Wrangler]: https://developers.cloudflare.com/workers/wrangler/
 [pull request]: https://docs.github.com/en/pull-requests
 [GitHub Environments]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment

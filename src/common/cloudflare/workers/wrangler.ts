@@ -9,16 +9,18 @@ import {runWrangler, wranglerEntry} from '@/common/cloudflare/wrangler.js'
 
 /**
  * The entry `wrangler preview` writes once the Preview deployment is live.
- * Only the fields read are listed. wrangler 4.135.0 leaves out
+ * Only the fields read are listed. Ids go into the GitHub Deployment's
+ * payload and from there into Cloudflare API paths, so an empty one is no
+ * entry. wrangler 4.135.0 leaves out
  * `worker_name`, and the URL lists are empty or absent when the Worker has
  * preview URLs turned off.
  */
 const PreviewEntry = Schema.Struct({
   type: Schema.Literal('preview'),
   worker_name: Schema.optional(Schema.String),
-  preview_id: Schema.String,
+  preview_id: Schema.NonEmptyString,
   preview_urls: Schema.optional(Schema.Array(Schema.String)),
-  deployment_id: Schema.String,
+  deployment_id: Schema.NonEmptyString,
   deployment_urls: Schema.optional(Schema.Array(Schema.String))
 })
 
@@ -30,7 +32,7 @@ const PreviewEntry = Schema.Struct({
 const DeployEntry = Schema.Struct({
   type: Schema.Literal('deploy'),
   worker_name: Schema.optional(Schema.NullOr(Schema.String)),
-  version_id: Schema.String,
+  version_id: Schema.NonEmptyString,
   targets: Schema.optional(Schema.Array(Schema.String))
 })
 

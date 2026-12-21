@@ -22,7 +22,8 @@ const getPayload = (eventName: WebhookEventName): string => {
 const TEST_ENV_VARS = (
   eventName: WebhookEventName = 'pull_request'
 ): NodeJS.ProcessEnv => ({
-  GITHUB_HEAD_REF: 'mock-github-head-ref',
+  // A runner copies the pull request's head here; the context reads the payload.
+  GITHUB_HEAD_REF: 'changes',
   GITHUB_REF: 'refs/heads/mock-github-ref',
   GITHUB_REF_NAME: 'mock-github-ref-name',
   GITHUB_SHA: 'ffac537e6cbbf934b08745a378932722df287a53',

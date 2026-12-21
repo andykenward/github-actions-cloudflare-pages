@@ -7,5 +7,8 @@
     "@octokit/openapi-webhooks",
     "graphql-tag",
     "wrangler"
-  ]
+  ],
+  "vitest": {
+    "config": ["vitest.config.ts", "vitest.oracle.config.ts"]
+  }
 }

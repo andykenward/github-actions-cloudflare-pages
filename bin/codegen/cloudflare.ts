@@ -28,11 +28,21 @@ import * as Effect from 'effect/Effect'
  * deployment has `source: null`) and a strict decode would reject them.
  *
  * There is no npm package for the schema, so it is fetched at codegen time (the
- * same network-at-codegen posture as [`bin/download/`](../download)). Pin a
- * specific revision with `CLOUDFLARE_API_SCHEMAS_REF` for reproducible regens.
+ * same network-at-codegen posture as [`bin/download/`](../download)).
  */
 
-const REF = process.env['CLOUDFLARE_API_SCHEMAS_REF'] ?? 'main'
+/**
+ * The `cloudflare/api-schemas` commit the client is generated from. The repo
+ * has no tags or releases, and `info.version` stays `4.0.0` across commits,
+ * so a commit is the only version there is; `main` changes several times a
+ * day. `.github/workflows/update.yml` moves this weekly in a pull request,
+ * matching the pattern below. `CLOUDFLARE_API_SCHEMAS_REF` overrides it, to
+ * try a newer schema.
+ */
+const CLOUDFLARE_API_SCHEMAS_SHA = '6a738a000723ebf34ad1da187c84edbf0d71cfd2'
+
+const REF =
+  process.env['CLOUDFLARE_API_SCHEMAS_REF'] ?? CLOUDFLARE_API_SCHEMAS_SHA
 // Validate before interpolating into the URL: although the host is hardcoded,
 // an unvalidated REF could smuggle path-traversal segments to reach a different
 // repo/path (CodeQL SSRF). Restrict to characters valid in a git ref/path and
@@ -231,6 +241,21 @@ const PATCHES: OpenApiPatch.JsonPatchDocument = [
     value: {
       anyOf: [{$ref: '#/components/schemas/pages_source'}, {type: 'null'}]
     }
+  },
+  // Effect's JSON Schema import has no `not` ("Cannot import JSON Schema
+  // keyword"). These forbid fields on Google federated-credential bindings,
+  // which nothing here reads; dropping them only widens a type.
+  {
+    op: 'remove',
+    path: '/components/schemas/workers_binding_kind_federated_credential_gcp_access_token/not'
+  },
+  {
+    op: 'remove',
+    path: '/components/schemas/workers_binding_kind_federated_credential_gcp_access_token/anyOf/0/not'
+  },
+  {
+    op: 'remove',
+    path: '/components/schemas/workers_binding_kind_federated_credential_gcp_cloud_run/not'
   }
 ]
 

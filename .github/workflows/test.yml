@@ -55,3 +55,18 @@ jobs:
           json-final-path: .cache/coverage/coverage-final.json
           # A fork PR's token can't comment, so it gets only the step summary
           comment-on: ${{ github.event.pull_request.head.repo.fork && 'none' || 'pr' }}
+  # Property-based oracles (`__tests__/**/*.oracle.ts`, @tanstack/oracles):
+  # each run adds a random seed to the fixed one, and a failure prints the
+  # `ORACLE_SEED=… vitest run` line that replays it.
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-pnpm
+      - name: Oracle tests
+        run: pnpm run test:oracle --reporter=github-actions

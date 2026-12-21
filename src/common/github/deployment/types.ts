@@ -2,18 +2,24 @@ import * as Schema from 'effect/Schema'
 
 const CommentId = Schema.optional(Schema.String)
 
+/**
+ * A Cloudflare id or name: it goes into a Cloudflare API path, where an empty
+ * one would name a different resource (`…/deployments/` is the list).
+ */
+const CloudflareName = Schema.NonEmptyString
+
 /** Payloads written before the Cloudflare account/project were embedded. */
 export const PayloadV1 = Schema.Struct({
   url: Schema.String,
   commentId: CommentId,
-  cloudflareId: Schema.String
+  cloudflareId: CloudflareName
 })
 
 /** The Pages deployment a V2 payload records. */
 const PagesCloudflare = Schema.Struct({
-  id: Schema.String,
-  accountId: Schema.String,
-  projectName: Schema.String
+  id: CloudflareName,
+  accountId: CloudflareName,
+  projectName: CloudflareName
 })
 
 /** The current Pages payload shape, written by `createGitHubDeployment`. */
@@ -31,17 +37,17 @@ export const PayloadV2 = Schema.Struct({
  */
 const WorkersCloudflare = Schema.Union([
   Schema.Struct({
-    id: Schema.String,
-    accountId: Schema.String,
-    workerName: Schema.String,
+    id: CloudflareName,
+    accountId: CloudflareName,
+    workerName: CloudflareName,
     environment: Schema.Literal('production')
   }),
   Schema.Struct({
-    id: Schema.String,
-    accountId: Schema.String,
-    workerName: Schema.String,
+    id: CloudflareName,
+    accountId: CloudflareName,
+    workerName: CloudflareName,
     environment: Schema.Literal('preview'),
-    previewId: Schema.String
+    previewId: CloudflareName
   })
 ])
 

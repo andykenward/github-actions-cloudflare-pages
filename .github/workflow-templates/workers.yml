@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 'Deploy to Cloudflare Workers'
-        uses: andykenward/github-actions-cloudflare-pages/workers@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+        uses: andykenward/github-actions-cloudflare-pages/workers@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

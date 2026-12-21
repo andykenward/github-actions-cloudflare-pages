@@ -1,22 +1,37 @@
 # andykenward/github-actions-cloudflare-pages/delete
 
-Delete deployments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action for the current branch or pull request. When a [pull request] is closed, it removes that PR's deployments from [Cloudflare Pages] or [Cloudflare Workers] and [GitHub Deployment], along with the related comments.
+Delete the deployments that [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action made for a branch or pull request: on Cloudflare, as [GitHub Deployments][GitHub Deployment], and their pull request comments. Run it when a [pull request] closes, or on `main` to keep only the latest few.
 
 > [!IMPORTANT]
-> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Use this release, or a newer one, before adding `/workers`: an older one fails on Workers deployments.
+> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Deployments another tool made on the same branch (GitHub Pages, Vercel) are skipped: never deleted, and never counted toward `keep-latest`. Use this release, or a newer one, before adding `/workers`: an older one fails on Workers deployments.
 
-**Features**
+## What it deletes
 
-- Delete the Cloudflare Pages deployment, or the Cloudflare Workers preview deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview is deleted — but only when the run is deleting every deployment in it. A Preview other branches also deploy to (through the `branch` input) is kept, with a warning. A Workers production deployment stays on Cloudflare, available for rollback; only its GitHub deployment is deleted.
-- Mark the GitHub deployment status `INACTIVE` once the Cloudflare deployment is deleted, or is already gone — including a deleted Pages project, Worker or Preview.
-- Delete the GitHub deployment and its related comment.
-- Delete up to 5 deployments at a time.
-- Write a [job summary] of what was deleted.
-- Fail the step if any deployment could not be deleted. The rest are still deleted, and the job summary lists which failed and why.
+| Deployment         | On Cloudflare                                                                                                                                                                                                                                                                                                                                                                                                                             | On GitHub                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Pages              | The deployment.                                                                                                                                                                                                                                                                                                                                                                                                                           | The Deployment and its comment. |
+| Workers preview    | The deployment. Cloudflare won't delete a Preview's latest deployment alone, so for that one the whole Preview goes — when this run deletes every deployment in it, or always with `keep-latest: 0` and no `github-environment`, taking any deployment GitHub has no record of and any another branch made there through the `branch` input. Otherwise a Preview that holds a deployment this run doesn't delete is kept, with a warning. | The Deployment and its comment. |
+| Workers production | Nothing. Deleting it would change nothing you can see: the dashboard lists the Worker's versions, which Cloudflare has no way to delete, and you roll back to a version, not a deployment.                                                                                                                                                                                                                                                | The Deployment and its comment. |
+
+```mermaid
+flowchart TD
+  list["List the GitHub Deployments<br/>for the branch"] --> keep["Skip other tools' deployments,<br/>and the newest keep-latest<br/>of each product in each environment"]
+  keep --> each["For each, 5 at a time"]
+  each --> cloudflare["Delete it on Cloudflare<br/>(already gone counts as deleted)"]
+  cloudflare -- "deleted" --> github["Mark it INACTIVE, then delete<br/>the GitHub Deployment and comment"]
+  cloudflare -- "failed" --> failed["Row fails, the rest carry on"]
+  github --> summary["Job summary of every row"]
+  failed --> summary
+  summary --> result{"Any row failed?"}
+  result -- "yes" --> fail(["Step fails"])
+  result -- "no" --> pass(["Step passes"])
+```
+
+A run deletes at most 500 deployments, oldest first. With more, it warns and the next run continues.
 
 ## Quick start
 
-Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)). On a `delete` event it deletes the deployments of the deleted branch, read from the event payload:
+Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)). On a `delete` event, or a `push` that deletes a branch, it deletes the deployments of the deleted branch, read from the event payload. For a tag it deletes nothing and warns: GitHub lists a tag's deployments together with those of a branch of the same name. It runs on `pull_request`, `push`, `create`, `delete`, `workflow_dispatch` and `workflow_run`; any other event (`schedule`, `pull_request_target`, `release`, …) fails the step:
 
 ```yaml
 name: Cloudflare Pages Delete
@@ -39,11 +54,37 @@ jobs:
       pull-requests: write
     steps:
       - name: Delete Cloudflare Pages deployment
-        uses: andykenward/github-actions-cloudflare-pages/delete@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+        uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+## Keep only the latest on `main`
+
+Production deploys on `main` are never deleted by a pull request closing. To keep just the newest few, run the action after each deploy with `keep-latest` — for example, as a second job in your deploy workflow:
+
+```yaml
+cleanup:
+  needs: deploy
+  if: github.ref == 'refs/heads/main'
+  runs-on: ubuntu-latest
+  timeout-minutes: 5
+  permissions:
+    actions: read # Only required for a private repo.
+    contents: read
+    deployments: write
+    pull-requests: write
+  steps:
+    - uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+      with:
+        cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        github-environment: production
+        keep-latest: 2
+```
+
+`keep-latest` counts each Cloudflare product in each GitHub Environment separately, so a site running both Pages and Workers keeps the newest 2 of each, and a preview recorded on `main` (for example by a fork pull request's `workflow_run` deploy) never pushes out a production deployment. Environment names are compared ignoring case, as GitHub does, so `Production` and `production` count as one. A deployment GitHub lists twice — a deploy landing while the action pages through the list — is counted and deleted once.
 
 ## Permissions
 
@@ -64,23 +105,25 @@ permissions:
 | `cloudflare-api-token` | yes      | —       | Cloudflare API token with the **Cloudflare Pages: Edit** permission for Pages deployments, and **Workers Scripts: Edit** for Workers ones. Masked in logs, even when it doesn't come from `secrets`. |
 | `github-token`         | yes      | —       | GitHub token with the [required permissions](#permissions). Masked in logs, even when it doesn't come from `secrets`.                                                                                |
 | `github-environment`   | no       | —       | GitHub environment to delete deployments from. Leave undefined to delete all deployments referencing the current branch or pull_request.                                                             |
-| `keep-latest`          | no       | `0`     | Number of the newest deployments of each Cloudflare product (Pages, Workers) to keep, up to 10000. `0` deletes them all; a negative or larger number fails the step.                                 |
+| `keep-latest`          | no       | `0`     | Number of the newest deployments of each Cloudflare product (Pages, Workers) in each GitHub Environment to keep, up to 10000. `0` deletes them all; a negative or larger number fails the step.      |
 | `cloudflare-product`   | no       | —       | `pages` or `workers` to delete only that product's deployments. Leave undefined to delete both.                                                                                                      |
 
-A run deletes at most 500 deployments, oldest first, and lists at most 10 000 from GitHub. With more, it warns and the next run continues.
+A run deletes at most 500 deployments, oldest first; with more, it warns and the next run continues. It lists at most 10 000 from GitHub; with more, the step fails before deleting anything, so set `github-environment` to list fewer.
 
 ## Troubleshooting
 
-| Message                                                                                 | Cause and fix                                                                                                                                                         |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `delete - <n> of <total> deployments failed to delete; see the job summary for details` | Some deletions failed. The job summary's Error column says why for each one — see the rows below.                                                                     |
-| `Payload is not valid` (in the job summary)                                             | The deployment wasn't created by the deploy action, or its payload was changed. This action only deletes its own deployments.                                         |
-| `Deleting Cloudflare deployment failed` (in the job summary)                            | Cloudflare refused the deletion. Check `cloudflare-api-token` has **Cloudflare Pages: Edit** (Pages rows) or **Workers Scripts: Edit** (Workers rows) on the account. |
-| `Updating GitHub deployment status failed` (in the job summary)                         | GitHub refused the status change. Check `github-token` has `deployments: write`.                                                                                      |
-| `Deleting GitHub deployment failed` (in the job summary)                                | GitHub rejected the whole request, e.g. a rate limit, after the Cloudflare deployment was deleted. Re-run the workflow.                                               |
-| `Deleting the GitHub deployment or its comment failed: …` (in the job summary)          | The row succeeded — the status was set — but the deployment or its comment is still there. Delete it by hand, or re-run.                                              |
-| `delete - Deleting the oldest 500 of <n> deployments; re-run to delete the rest`        | A warning, not a failure: more than 500 deployments were due. Re-run until it stops.                                                                                  |
-| `GitHub API listing <path> still had pages after 100; narrow the query`                 | More than 10 000 deployments reference the branch. Set `github-environment` to list fewer, or delete some by hand.                                                    |
+| Message                                                                                                                      | Cause and fix                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delete - <n> of <total> deployments failed to delete; see the job summary for details`                                      | Some deletions failed. The job summary's Error column says why for each one — see the rows below.                                                                                                                                                                                                                                                                                         |
+| `Deleting Cloudflare deployment failed` (in the job summary)                                                                 | Cloudflare refused the deletion. Check `cloudflare-api-token` has **Cloudflare Pages: Edit** (Pages rows) or **Workers Scripts: Edit** (Workers rows) on the account.                                                                                                                                                                                                                     |
+| `Updating GitHub deployment status failed` (in the job summary)                                                              | GitHub refused the status change. Check `github-token` has `deployments: write`.                                                                                                                                                                                                                                                                                                          |
+| `Deleting GitHub deployment failed` (in the job summary)                                                                     | GitHub rejected the whole request, e.g. a rate limit, after the Cloudflare deployment was deleted. Re-run the workflow.                                                                                                                                                                                                                                                                   |
+| `Deleting the GitHub deployment or its comment failed: …` (in the job summary)                                               | The row succeeded — the status was set — but the deployment or its comment is still there. Delete it by hand, or re-run.                                                                                                                                                                                                                                                                  |
+| `delete - '<name>' is a tag: GitHub lists its deployments with those of a branch of the same name, so none are deleted`      | A warning, not a failure: the run is about a tag (pushed, created, deleted or dispatched). GitHub's deployment list can't tell a tag's deployments from those of a branch with the same name, so none are listed or deleted. Delete a tag's deployments by hand from the repository's Deployments page.                                                                                   |
+| `delete - Skipping <n> deployments whose payload looks like the deploy actions' but isn't valid: <ids>`                      | A warning, not a failure, naming the first 10 (newest first), then `, …`: these deployments' payload has this action's shape but doesn't decode, or records an empty Cloudflare id or name (edited by hand, or written by a release this one can't read). They're kept and don't count toward `keep-latest`. Delete them by hand from the repository's Deployments page if they're stale. |
+| `Cloudflare Workers Preview <id> kept: it has deployments this run doesn't delete, so its latest, <id>, stays on Cloudflare` | A warning, not a failure: the Preview holds a deployment this run doesn't delete (one of the newest, another environment's, another branch's through the `branch` input, or one GitHub has no record of). Its GitHub Deployment is still deleted. `keep-latest: 0` without `github-environment` deletes the whole Preview.                                                                |
+| `delete - Deleting the oldest 500 of <n> deployments; re-run to delete the rest`                                             | A warning, not a failure: more than 500 deployments were due. Re-run until it stops.                                                                                                                                                                                                                                                                                                      |
+| `GitHub API listing <path> still had pages after 100; narrow the query`                                                      | More than 10 000 deployments reference the branch. Set `github-environment` to list fewer, or delete some by hand.                                                                                                                                                                                                                                                                        |
 
 Errors about inputs or the GitHub API read the same as the deploy action's — see its [Troubleshooting](../README.md#troubleshooting).
 
@@ -108,7 +151,7 @@ jobs:
       deployments: write
       pull-requests: write
     steps:
-      - uses: andykenward/github-actions-cloudflare-pages/delete@f3b833c8f206f03c6ce74daea7a6fa8ae5c279ff #v3.6.1
+      - uses: andykenward/github-actions-cloudflare-pages/delete@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -126,9 +169,6 @@ A ready-to-use template lives at [.github/workflow-templates/delete.yml](../.git
 Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for breaking changes.
 
 [pull request]: https://docs.github.com/en/pull-requests
-[Cloudflare Pages]: https://pages.cloudflare.com/
-[Cloudflare Workers]: https://developers.cloudflare.com/workers/
 [permissions]: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#permissions
 [`GITHUB_TOKEN`]: https://docs.github.com/en/actions/security-guides/automatic-token-authentication
 [GitHub Deployment]: https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment
-[job summary]: https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#adding-a-job-summary
