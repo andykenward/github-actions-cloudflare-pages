@@ -25,7 +25,10 @@
  * keys, so it records neither: it is malformed, and the delete action skips
  * it with its warning. The writer refuses such an object too, rather than
  * dropping the keys that would make it a Workers deployment. A V1
- * `cloudflareId` beside a Workers `cloudflare` records nothing either.
+ * `cloudflareId` beside any `cloudflare` records nothing either: V1 was
+ * written before `cloudflare` existed, so a payload with both was edited or
+ * written by another tool, and reading its `cloudflareId` would delete a
+ * deployment its `cloudflare` may not name.
  *
  * Three parts decide every answer. The shapes: V1 (`cloudflareId`), V2
  * (`cloudflare` of `id`, `accountId` and `projectName`), and Workers
@@ -66,9 +69,7 @@
  * refused, with the number of payloads the stub was sent. The model reads the shapes'
  * rules, never a schema. The check compares every reader's answer.
  *
- * Limits: a payload that fits both V1 and V2 may record either Pages
- * deployment; the readers must agree, but which one is not decided. The key
- * order of the written JSON is not checked. Names are any non-empty strings,
+ * Limits: the key order of the written JSON is not checked. Names are any non-empty strings,
  * not Cloudflare's id formats, and no stored object has a `__proto__` key.
  * A payload encoded as JSON twice is a JSON string of a JSON string: the
  * readers parse a string once, so it reads as another tool's payload, and no
@@ -360,7 +361,7 @@ type Outcome =
 type Expected = {
   /** The JSON object the writer owes, or that it refuses, for a written history. */
   written: Record<string, unknown> | typeof REFUSED | undefined
-  /** The outcomes `getPayload` may give: one, or the two Pages readings. */
+  /** The outcomes `getPayload` may give: one, or either missing-input failure. */
   outcomes: ReadonlyArray<Outcome>
   /** Whether a V1 reading is among them: the legacy law judges those. */
   legacy: boolean
@@ -534,8 +535,9 @@ const NOTHING: Omit<Expected, 'written' | 'reach' | 'malformed'> = {
 
 /**
  * What a stored value records, by the shapes alone. A `cloudflare` with a
- * key outside its shape fits none, and a Workers shape beside a V1
- * `cloudflareId` records nothing: the decisions that make them malformed.
+ * key outside its shape fits none, and a payload with both a `cloudflare`
+ * and a `cloudflareId` key records nothing: the decisions that make them
+ * malformed.
  */
 const reading = (
   value: unknown,
@@ -560,14 +562,14 @@ const reading = (
       ? {commentId: payload.commentId}
       : {})
   }
-  const pages = pagesShape(payload.cloudflare)
-  const workers = workersShape(payload.cloudflare)
-  const legacyId = isName(payload.cloudflareId)
-    ? payload.cloudflareId
-    : undefined
-  if (workers && (pages || legacyId !== undefined)) {
+  if (
+    Object.hasOwn(payload, 'cloudflare') &&
+    Object.hasOwn(payload, 'cloudflareId')
+  ) {
     return {...NOTHING, malformed: true}
   }
+  const pages = pagesShape(payload.cloudflare)
+  const workers = workersShape(payload.cloudflare)
   if (workers) {
     return {
       outcomes: [
@@ -579,29 +581,31 @@ const reading = (
       malformed: false
     }
   }
-  const outcomes: Array<Outcome> = [
-    ...(pages
-      ? [
-          {
-            ok: true as const,
-            value: {...base, cloudflare: pages, product: 'pages', legacy: false}
-          }
-        ]
-      : []),
-    ...(legacyId === undefined
-      ? []
-      : legacyOutcomes(base, legacyId, history.inputs))
-  ]
-  if (outcomes.length === 0) {
-    return {...NOTHING, malformed: keyed}
-  }
-  return {
-    outcomes,
-    legacy: legacyId !== undefined,
+  const pagesReading = {
     product: 'pages',
     workersId: undefined,
     malformed: false
+  } as const
+  if (pages) {
+    return {
+      ...pagesReading,
+      outcomes: [
+        {
+          ok: true,
+          value: {...base, cloudflare: pages, product: 'pages', legacy: false}
+        }
+      ],
+      legacy: false
+    }
   }
+  if (isName(payload.cloudflareId)) {
+    return {
+      ...pagesReading,
+      outcomes: legacyOutcomes(base, payload.cloudflareId, history.inputs),
+      legacy: true
+    }
+  }
+  return {...NOTHING, malformed: keyed}
 }
 
 /** The payload the writer owes: the deployment's url, comment and cloudflare keys. */
@@ -620,6 +624,7 @@ const STATE_WRITTEN_STRING = 'a written payload read as its JSON string'
 const STATE_BOTH = 'a cloudflare with Pages and Workers keys'
 const STATE_LEGACY_WORKERS = 'a legacy payload with a Workers shape'
 const STATE_BOTH_PAGES = 'a payload of both Pages shapes'
+const STATE_LEGACY_NO_SHAPE = 'a legacy payload beside a cloudflare of no shape'
 const STATE_LEGACY_READ = 'a legacy payload read with its inputs'
 const STATE_LEGACY_MISSING = 'a legacy payload without its inputs'
 const STATE_MALFORMED = 'a malformed payload'
@@ -687,6 +692,14 @@ const reachOf = (history: History): Array<string> => {
   }
   if (pages && legacy) {
     states.push(STATE_BOTH_PAGES)
+  }
+  if (
+    legacy &&
+    Object.hasOwn(payload, 'cloudflare') &&
+    !pagesShape(payload.cloudflare) &&
+    !workersShape(payload.cloudflare)
+  ) {
+    states.push(STATE_LEGACY_NO_SHAPE)
   }
   if (workersShape(payload.cloudflare)?.environment === 'preview') {
     states.push(STATE_STORED_PREVIEW)
@@ -1152,8 +1165,17 @@ const constructed = [
   },
   {
     name: 'a payload of both Pages shapes',
-    enters: [STATE_BOTH_PAGES, STATE_LEGACY_READ],
+    enters: [STATE_BOTH_PAGES, STATE_MALFORMED],
     build: (): History => storedHistory({cloudflare: PAGES, cloudflareId: 'd0'})
+  },
+  {
+    name: 'a legacy payload beside a Workers cloudflare with another key',
+    enters: [STATE_LEGACY_NO_SHAPE, STATE_MALFORMED],
+    build: (): History =>
+      storedHistory({
+        cloudflare: {...PRODUCTION, note: 'another key'},
+        cloudflareId: 'd0'
+      })
   },
   {
     name: 'a legacy payload read with its inputs',
@@ -1235,10 +1257,10 @@ const constructed = [
 // ---------------------------------------------------------------------------
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it.'
+  'Decision by Andy Kenward (GitHub andykenward), 2026-12-21: the five laws as stated; a payload that fits a Workers shape and a Pages shape (V2 or V1) records no product: getPayload fails with PayloadError and isMalformedPayload is true, so the delete action skips it with its malformed-payload warning; a payload that records nothing fails with PayloadError, "Payload is not valid"; a V1 fallback input that is only whitespace counts as missing, like an empty one (stricter than getInput, which returns an empty string for it); a cloudflare object holds exactly the keys of its shape, so one with any other key fits no shape: it reads as malformed, and createGitHubDeployment refuses to write it; a payload with both a cloudflare and a cloudflareId key records nothing and is malformed, since V1 was written before cloudflare existed.'
 
 const LIMITS =
-  "A payload that fits both V1 and V2 may record either Pages deployment: the readers must agree, but which one is not decided. The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key. A payload encoded as JSON twice reads as another tool's (a string is parsed once), and no history encodes one twice: no deploy action writes one."
+  "The key order of the written JSON is not checked. Names are any non-empty strings, not Cloudflare id formats; no stored object has a __proto__ key. A payload encoded as JSON twice reads as another tool's (a string is parsed once), and no history encodes one twice: no deploy action writes one."
 
 const common = {
   histories: {
@@ -1383,7 +1405,7 @@ oracleProperty({
   id: LAW_AGREE,
   law: {
     statement:
-      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a Workers shape beside a V1 cloudflareId records nothing.',
+      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a payload with both a cloudflare and a cloudflareId key records nothing.',
     authority: `src/common/github/deployment/payload.ts: payloadProduct, "The product a payload records"; workersDeploymentId, "The Workers deployment id a payload records"; getPayload, "The Cloudflare deployment, URL and comment a GitHub Deployment's payload records"; isMalformedPayload, "it can't tell which Cloudflare deployment it records". ${DECISION}`,
     limits: LIMITS
   },

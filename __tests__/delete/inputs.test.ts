@@ -21,25 +21,54 @@ describe(DeleteInputs, () => {
     vi.unstubAllEnvs()
   })
 
-  it.effect('defaults keep-latest to 0 and github-environment to none', () =>
+  it.effect(
+    "reads the runner's keep-latest default and no github-environment",
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        // The runner sets an omitted input to its action.yml default, '0'.
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, '0')
+
+        expect(yield* deleteInputs).toStrictEqual({
+          keepLatest: 0,
+          gitHubEnvironment: undefined,
+          cloudflareProduct: undefined
+        })
+      })
+  )
+
+  it.effect.each([
+    {supplied: 'unset', value: undefined},
+    {supplied: 'empty', value: ''},
+    {supplied: 'only whitespace', value: '   '}
+  ])('fails as missing when keep-latest is $supplied', ({value}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
-      expect(yield* deleteInputs).toStrictEqual({
-        keepLatest: 0,
-        gitHubEnvironment: undefined,
-        cloudflareProduct: undefined
-      })
+      // A blank value (an unset variable in `keep-latest: ${{ vars.KEEP }}`)
+      // fails rather than meaning 0, which deletes every deployment.
+      if (value !== undefined) {
+        stubInputEnv(INPUT_KEY_KEEP_LATEST, value)
+      }
+
+      expect(errorMessage(yield* Effect.flip(deleteInputs))).toBe(
+        'Input required and not supplied: keep-latest'
+      )
     })
   )
 
-  it.effect('defaults keep-latest to 0 when empty', () =>
+  it.effect.each([
+    {supplied: 'empty', value: ''},
+    {supplied: 'only whitespace', value: ' \t '}
+  ])('reads a cloudflare-product that is $supplied as not set', ({value}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
-      stubInputEnv(INPUT_KEY_KEEP_LATEST, '')
+      stubInputEnv(INPUT_KEY_KEEP_LATEST, '1')
+      stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, value)
 
-      expect((yield* deleteInputs).keepLatest).toBe(0)
+      expect((yield* deleteInputs).cloudflareProduct).toBeUndefined()
     })
   )
 
@@ -63,6 +92,7 @@ describe(DeleteInputs, () => {
     Effect.gen(function* () {
       expect.assertions(1)
 
+      stubInputEnv(INPUT_KEY_KEEP_LATEST, '0')
       stubInputEnv(INPUT_KEY_CLOUDFLARE_PRODUCT, 'functions')
 
       expect(errorMessage(yield* Effect.flip(deleteInputs))).toMatch(

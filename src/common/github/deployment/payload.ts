@@ -48,17 +48,23 @@ type PayloadShape =
 /**
  * The one shape a payload decodes as, or `undefined` when it decodes as none.
  * A `cloudflare` holds exactly its product's keys, so V2 and Workers never
- * both fit; a Workers `cloudflare` beside a V1 `cloudflareId` records no
- * product either: it can't tell which Cloudflare deployment it records, and
- * deleting it as one product while counting it as the other would remove a
- * deployment the run never selected.
+ * both fit. A payload with both a `cloudflare` and a V1 `cloudflareId` key
+ * records no product either: V1 was written before `cloudflare` existed, so
+ * it can't tell which Cloudflare deployment it records, and deleting it as
+ * one while counting it as another would remove a deployment the run never
+ * selected.
  */
 const payloadShape = (payload: unknown): PayloadShape | undefined => {
+  const value = typeof payload === 'string' ? parseJson(payload) : payload
+  if (
+    Predicate.hasProperty(value, 'cloudflare') &&
+    Predicate.hasProperty(value, 'cloudflareId')
+  ) {
+    return undefined
+  }
   const workers = decodeWorkers(payload)
   if (Option.isSome(workers)) {
-    return Option.isSome(decodeV1(payload))
-      ? undefined
-      : {product: 'workers', payload: workers.value}
+    return {product: 'workers', payload: workers.value}
   }
   const v2 = decodeV2(payload)
   if (Option.isSome(v2)) {

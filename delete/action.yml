@@ -16,11 +16,11 @@ inputs:
     description: 'GitHub Environment to delete deployments from. If not set, deletes every deployment for the current branch or pull request.'
     required: false
   keep-latest:
-    description: 'Number of the newest deployments to keep, of each Cloudflare product (Pages and Workers) in each GitHub Environment, counted apart. Deployments another tool made are skipped. Defaults to 0, which deletes them all.'
+    description: 'Number of the newest deployments to keep, of each Cloudflare product (Pages and Workers) in each GitHub Environment, counted apart. Deployments another tool made are skipped. Defaults to 0, which deletes them all; an empty value fails the step.'
     default: '0'
     required: false
   cloudflare-product:
-    description: 'Delete only the deployments of this Cloudflare product: pages or workers. If not set, deletes both.'
+    description: 'Delete only the deployments of this Cloudflare product: pages or workers. If not set or empty, deletes both.'
     required: false
 
 runs:

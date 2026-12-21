@@ -28,12 +28,13 @@ const CloudflareProduct = Schema.Trim.pipe(
 
 const deleteConfig = Config.all({
   /**
-   * How many of the newest deployments to keep. Absent and empty both mean
-   * `0`; a negative number is rejected rather than sliced from the end.
+   * How many of the newest deployments to keep. Required here: the runner
+   * sets an omitted input to action.yml's `'0'`, so only a blank value (an
+   * unset variable in `keep-latest: ${{ vars.KEEP }}`) is missing, and it
+   * fails rather than meaning `0`, which deletes every deployment. A
+   * negative number is rejected rather than sliced from the end.
    */
-  keepLatest: Config.schema(KeepLatest, INPUT_KEY_KEEP_LATEST).pipe(
-    Config.withDefault(0)
-  ),
+  keepLatest: Config.schema(KeepLatest, INPUT_KEY_KEEP_LATEST),
   /** GitHub Environment to limit the deletion to; `undefined` means all. */
   gitHubEnvironment: optionalInput(INPUT_KEY_GITHUB_ENVIRONMENT),
   /** Product to limit the deletion to; `undefined` means both. */
