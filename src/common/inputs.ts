@@ -31,14 +31,13 @@ export const cloudflareProjectNameConfig = input(
 const WRANGLER_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?$/
 
 /**
- * An exact version, or blank. A tag or range (`latest`, `^4`) would run an
+ * An exact version. A tag or range (`latest`, `^4`) would run an
  * unreviewed release, and any other npm spec (`npm:other`, `github:…`, a URL)
  * a different package — either with the Cloudflare token in its environment.
  */
 const WranglerVersion = Schema.Trim.check(
   Schema.makeFilter(
     (version: string) =>
-      version === '' ||
       WRANGLER_VERSION_PATTERN.test(version) ||
       `Expected an exact version such as ${WRANGLER_VERSION_DEFAULT}, got ${version}`
   )
@@ -51,10 +50,7 @@ const WranglerVersion = Schema.Trim.check(
 export const wranglerVersionConfig = Config.schema(
   WranglerVersion,
   INPUT_KEY_WRANGLER_VERSION
-).pipe(
-  Config.withDefault(''),
-  Config.map(version => version || WRANGLER_VERSION_DEFAULT)
-)
+).pipe(Config.withDefault(WRANGLER_VERSION_DEFAULT))
 
 const commonConfig = Config.all({
   /** Cloudflare API token */

@@ -4,7 +4,7 @@
  * the delete action reads any stored payload back with `getPayload`,
  * `payloadProduct`, `workersDeploymentId` and `isMalformedPayload`. It owns
  * `src/common/github/deployment/payload.ts`, `types.ts` and the encoder in
- * `create.ts`.
+ * `create.ts`, and the input provider and V1 inputs a legacy payload reads.
  *
  * ```ts
  * getPayload(written(deployment)) // → its url, commentId and cloudflare, with its product and legacy: false
@@ -73,14 +73,14 @@ import fc from 'fast-check'
 import {vi} from 'vitest'
 
 import type {Deployment} from '@/common/deployment.js'
+import type * as GitHubApiModule from '@/common/github/api/client.js'
 import type * as CreateModule from '@/common/github/deployment/create.js'
 import type * as PayloadModule from '@/common/github/deployment/payload.js'
 import type {PayloadCloudflare} from '@/common/github/deployment/types.js'
+import type * as InputsModule from '@/common/inputs.js'
 
 import {errorMessage} from '@/common/errors.js'
-import {GitHubApi} from '@/common/github/api/client.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CreateGitHubDeploymentDocument} from '@/gql/graphql.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
@@ -97,7 +97,7 @@ const LAW_NO_THROW = 'no throw'
 // Histories
 // ---------------------------------------------------------------------------
 
-/** An input as the runner sets it: unset, empty, blank, or padded. */
+/** An input as the runner sets it: unset, empty, blank (spaces, a tab, a no-break space), or padded. */
 type InputValue = string | undefined
 
 /** The V1 fallback inputs, `cloudflare-account-id` and `cloudflare-project-name`. */
@@ -168,8 +168,11 @@ const inputValue: fc.Arbitrary<InputValue> = fc.constantFrom(
   undefined,
   '',
   '  ',
+  '\t',
+  '\u00A0',
   'input-acc',
-  ' input-proj '
+  ' input-proj ',
+  '\tinput-proj\u00A0'
 )
 
 const inputs: fc.Arbitrary<Inputs> = fc.record({
@@ -632,7 +635,10 @@ const deploymentOf = (history: Written): Deployment => {
  * answers each request with a deployment id. The cast stands in for the
  * generic `request`: every caller here reads only `data`.
  */
-const gitHubApiKeeping = (payloads: Array<unknown>) =>
+const gitHubApiKeeping = (
+  {GitHubApi}: typeof GitHubApiModule,
+  payloads: Array<unknown>
+) =>
   Layer.succeed(
     GitHubApi,
     GitHubApi.of({
@@ -643,15 +649,20 @@ const gitHubApiKeeping = (payloads: Array<unknown>) =>
             payloads.push(input.payload)
           }
           return {data: {createDeployment: {deployment: {id: 'DE_1'}}}}
-        })) as unknown as GitHubApi['Service']['request']
+        })) as unknown as GitHubApiModule.GitHubApi['Service']['request']
     })
   )
 
-/** The owned modules, loaded per history so a module that fails to load is observed. */
+/**
+ * The owned modules, and the GitHub client that imports the input provider,
+ * loaded per history so a module that fails to load is observed.
+ */
 const loadOwned = async () => {
   try {
     return {
+      client: await import('@/common/github/api/client.js'),
       create: await import('@/common/github/deployment/create.js'),
+      inputs: await import('@/common/inputs.js'),
       payload: await import('@/common/github/deployment/payload.js')
     }
   } catch (error) {
@@ -659,11 +670,16 @@ const loadOwned = async () => {
   }
 }
 
-type Owned = {create: typeof CreateModule; payload: typeof PayloadModule}
+type Owned = {
+  client: typeof GitHubApiModule
+  create: typeof CreateModule
+  inputs: typeof InputsModule
+  payload: typeof PayloadModule
+}
 
 /** The payload the real writer sends, or why it sent none. */
 const writePayload = async (
-  {create}: Owned,
+  {client, create}: Owned,
   history: Written
 ): Promise<unknown> => {
   const payloads: Array<unknown> = []
@@ -676,7 +692,7 @@ const writePayload = async (
       })
     ).pipe(
       Effect.provide(
-        Layer.merge(gitHubApiKeeping(payloads), GitHubContext.layer)
+        Layer.merge(gitHubApiKeeping(client, payloads), GitHubContext.layer)
       )
     )
   )
@@ -714,12 +730,12 @@ const answer = (read: () => unknown) => {
 
 /** What `getPayload` gave: its record as data, its failure by tag, or the defect. */
 const readPayload = async (
-  {payload}: Owned,
+  {inputs, payload}: Owned,
   value: unknown
 ): Promise<unknown> => {
   const exit = await Effect.runPromiseExit(
     Effect.suspend(() => payload.getPayload(value)).pipe(
-      Effect.provide(PayloadV1Inputs.layer)
+      Effect.provide(inputs.PayloadV1Inputs.layer)
     )
   )
   if (Exit.isSuccess(exit)) {
@@ -1094,7 +1110,9 @@ oracleProperty({
     'src/common/github/deployment/types.ts#PayloadV2',
     'src/common/github/deployment/types.ts#PayloadWorkers',
     'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload'
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
   ],
   id: LAW_ROUND_TRIP,
   law: {
@@ -1133,7 +1151,9 @@ oracleProperty({
     'src/common/github/deployment/types.ts#PayloadV2',
     'src/common/github/deployment/types.ts#PayloadWorkers',
     'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload'
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
   ],
   id: LAW_WRITTEN,
   law: {
@@ -1176,7 +1196,9 @@ oracleProperty({
     'src/common/github/deployment/types.ts#PayloadV2',
     'src/common/github/deployment/types.ts#PayloadWorkers',
     'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload'
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
   ],
   id: LAW_AGREE,
   law: {
@@ -1234,7 +1256,9 @@ oracleProperty({
     'src/common/github/deployment/types.ts#PayloadV2',
     'src/common/github/deployment/types.ts#PayloadWorkers',
     'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload'
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
   ],
   id: LAW_LEGACY,
   law: {
@@ -1275,7 +1299,9 @@ oracleProperty({
     'src/common/github/deployment/types.ts#PayloadV2',
     'src/common/github/deployment/types.ts#PayloadWorkers',
     'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload'
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
   ],
   id: LAW_NO_THROW,
   law: {
