@@ -109,11 +109,11 @@ const workersDeployment = (
 
 /**
  * The Preview deployment's record. `url` is the deployment's own URL and
- * `alias` the Preview's, which later deploys to it keep.
+ * `alias` the Preview's, which later deploys to it keep. With preview URLs off
+ * it has neither, and both are the Worker's dashboard page.
  */
 const createWorkersDeploymentPreview = (
   entry: PreviewEntry,
-  url: string,
   accountId: string,
   workerName: string
 ): Deployment => {
@@ -124,6 +124,7 @@ const createWorkersDeploymentPreview = (
     environment: 'preview' as const,
     previewId: entry.preview_id
   }
+  const url = entry.deployment_urls?.[0] || getWorkersLogEndpoint(cloudflare)
   return workersDeployment(cloudflare, url, entry.preview_urls?.[0] ?? url)
 }
 
@@ -199,21 +200,10 @@ const createWorkersDeploymentResult = (
       })
     )
   }
-  if (entry.type === 'deploy') {
-    return Result.succeed(
-      createWorkersDeploymentProduction(entry, accountId, workerName)
-    )
-  }
-  const url = entry.deployment_urls?.[0]
-  if (url === undefined) {
-    return Result.fail(
-      new WorkersDeploymentError({
-        message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
-      })
-    )
-  }
   return Result.succeed(
-    createWorkersDeploymentPreview(entry, url, accountId, workerName)
+    entry.type === 'deploy'
+      ? createWorkersDeploymentProduction(entry, accountId, workerName)
+      : createWorkersDeploymentPreview(entry, accountId, workerName)
   )
 }
 
@@ -221,7 +211,7 @@ const createWorkersDeploymentResult = (
  * Tracks the Preview deployment wrangler is about to create. Not a production
  * one: the delete action never deletes those from Cloudflare. The Worker's name
  * is only known here from the input; one in the Wrangler config can't be read
- * without wrangler.
+ * without wrangler, so a run cut short says that it couldn't look.
  */
 const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
   function* ({
@@ -233,7 +223,18 @@ const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
     Parameters<typeof wranglerWorkers>[0],
     'accountId' | 'workerName' | 'previewName' | 'tag'
   >) {
-    if (workerName === undefined || previewName === undefined) {
+    if (previewName === undefined) {
+      return
+    }
+    if (workerName === undefined) {
+      const track = yield* TrackDeployment
+      track(
+        Effect.fail(
+          new WorkersDeploymentError({
+            message: `${PREFIX} a Preview deployment can't be looked up without the Worker's name. Set cloudflare-worker-name.`
+          })
+        )
+      )
       return
     }
     yield* trackCreatedDeployment(
@@ -275,14 +276,11 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
     const {stdout, entry} = yield* wranglerWorkers({
       ...options,
       onEntry: reported => {
-        const result = createWorkersDeploymentResult(
-          reported,
-          accountId,
-          workerName
+        trackDeployment(
+          Effect.fromResult(
+            createWorkersDeploymentResult(reported, accountId, workerName)
+          )
         )
-        if (Result.isSuccess(result)) {
-          trackDeployment(Effect.succeed(result.success))
-        }
       }
     })
     if (entry === undefined) {
@@ -293,6 +291,11 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
     const deployment = yield* Effect.fromResult(
       createWorkersDeploymentResult(entry, accountId, workerName)
     )
+    if (entry.type === 'preview' && !entry.deployment_urls?.[0]) {
+      return yield* new WorkersDeploymentError({
+        message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
+      })
+    }
     return {deployment, stdout}
   }
 )

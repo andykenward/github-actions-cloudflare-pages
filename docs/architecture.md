@@ -189,7 +189,7 @@ sequenceDiagram
     GitHub-->>Action: pull request id, or none
   end
 
-  Note over Action: Any branch failing interrupts the others, which stops wrangler.<br/>A build that ended failure, canceled or skipped fails here,<br/>after the outputs and summary.
+  Note over Action: Any branch failing interrupts the others, which stops wrangler.<br/>What it had deployed is recorded, unless the deploy step itself failed.<br/>A build that ended failure, canceled or skipped fails here,<br/>after the outputs and summary.
 
   opt a pull request was found
     Action->>GitHub: AddPullRequestComment
@@ -204,7 +204,7 @@ sequenceDiagram
 
 The GitHub Deployment is created even when the comment fails: without it the delete action could never find the Cloudflare deployment.
 
-A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `runAction`:
+A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `runAction`. A failed environment check or pull request lookup interrupts only the deploy step, and is then handled the same way (`recordStopped`), except that the step fails with the check's reason:
 
 ```mermaid
 flowchart TD
@@ -214,10 +214,12 @@ flowchart TD
   stop --> reported{"Did wrangler report<br/>a deployment?"}
   reported -- no --> lookup{"Ask Cloudflare: one from this run?<br/>3 tries, 1s apart, 4s in all"}
   lookup -- no --> exit(["Exit 130 or 143"])
-  lookup -- no answer --> warn["Warn"]
+  lookup -- "no answer, or no Worker name" --> warn["Warn: one may be left"]
   warn --> exit
   lookup -- yes --> record
   reported -- yes --> record["CreateGitHubDeployment,<br/>status ERROR, and warn"]
+  record -- refused --> page["Warn with its dashboard page"]
+  page --> exit
   record --> exit
   finish --> exit
 ```
@@ -434,7 +436,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/utils.ts`                                | `logVerbatim`, `raise`, `execFileAsync`                                                                                                                        | all             |
 | `src/common/deploy.ts`                               | `runDeploy`, the product-neutral deploy flow                                                                                                                   | deploy, workers |
 | `src/common/deploy-inputs.ts`                        | `deployConfigShared`, the inputs any deploy action takes                                                                                                       | deploy, workers |
-| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step; `setDeploymentOutputs`, `deploymentSummaryGitRows`; `TrackDeployment`, how a cancelled run finds it | deploy, workers |
+| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step; `setDeploymentOutputs`, `deploymentSummaryGitRows`; `TrackDeployment`, how a run cut short finds it | deploy, workers |
 | `src/common/batch-delete.ts`                         | `batchDelete`: delete one deployment everywhere                                                                                                                | delete          |
 | `src/common/cloudflare/types.ts`                     | `Envelope`, `FetchError`, `PagesDeployment`                                                                                                                    | all             |
 | `src/common/cloudflare/api/client.ts`                | `CloudflareApi`                                                                                                                                                | all             |
@@ -443,7 +445,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/cloudflare/api/endpoints.ts`             | The Cloudflare dashboard log URLs, Pages and Workers                                                                                                           | all             |
 | `src/common/cloudflare/deployment/create.ts`         | `createCloudflareDeployment`, the Pages deploy step                                                                                                            | deploy          |
 | `src/common/cloudflare/wrangler.ts`                  | `runWrangler`, `wranglerEntry`: run wrangler, read its output file                                                                                             | deploy, workers |
-| `src/common/cloudflare/created.ts`                   | `trackCreatedDeployment`: ask Cloudflare what a cancelled run created                                                                                          | deploy, workers |
+| `src/common/cloudflare/created.ts`                   | `trackCreatedDeployment`: ask Cloudflare what a run cut short created                                                                                          | deploy, workers |
 | `src/common/cloudflare/deployment/wrangler.ts`       | `wranglerPagesDeploy`, `deploymentIdFrom`                                                                                                                      | deploy          |
 | `src/common/cloudflare/deployment/status.ts`         | `statusCloudflareDeployment`: poll to a terminal stage                                                                                                         | deploy          |
 | `src/common/cloudflare/deployment/get.ts`            | Get a deployment by id, or the newest for a commit                                                                                                             | deploy          |

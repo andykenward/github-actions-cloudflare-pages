@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema'
 import type {RecordedDeployment} from '@/common/deployment.js'
 import type {DeploymentStatusState} from '@/gql/graphql.js'
 
+import {errorMessage} from '@/common/errors.js'
 import {
   CreateGitHubDeploymentDocument,
   CreateGitHubDeploymentStatusDocument
@@ -23,6 +24,16 @@ class GitHubDeploymentError extends Schema.TaggedError<
   GitHubDeploymentError,
   {readonly brand: unique symbol}
 >()('GitHubDeploymentError', {message: Schema.String}) {}
+
+/** The GitHub Deployment was created, but GitHub didn't take its status. */
+// oxlint-disable-next-line unicorn/throw-new-error
+class GitHubDeploymentStatusError extends Schema.TaggedError<
+  GitHubDeploymentStatusError,
+  {readonly brand: unique symbol}
+>()('GitHubDeploymentStatusError', {
+  message: Schema.String,
+  cause: Schema.Defect()
+}) {}
 
 /**
  * Writes the payload through the same schema `getPayload` decodes it with, so
@@ -83,17 +94,27 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
       })
     }
 
-    yield* github.request({
-      query: CreateGitHubDeploymentStatusDocument,
-      variables: {
-        input: deploymentStatusInput({
-          deploymentId: gitHubDeploymentId,
-          environment: name,
-          url,
-          logUrl,
-          state
-        })
-      }
-    })
+    yield* github
+      .request({
+        query: CreateGitHubDeploymentStatusDocument,
+        variables: {
+          input: deploymentStatusInput({
+            deploymentId: gitHubDeploymentId,
+            environment: name,
+            url,
+            logUrl,
+            state
+          })
+        }
+      })
+      .pipe(
+        Effect.mapError(
+          cause =>
+            new GitHubDeploymentStatusError({
+              message: errorMessage(cause),
+              cause
+            })
+        )
+      )
   }
 )

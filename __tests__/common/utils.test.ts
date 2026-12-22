@@ -1,3 +1,4 @@
+import {spawnSync} from 'node:child_process'
 import {mkdtemp, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
@@ -40,14 +41,21 @@ describe(logVerbatim, () => {
   })
 })
 
-/** Whether `pid` was still running; a failed test leaves nothing behind. */
+/**
+ * Whether `pid` was still running; a failed test leaves nothing behind. One
+ * that has ended stays a zombie (`Z`) until its new parent collects it, and
+ * can still be signalled.
+ */
 const killIfRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 'SIGKILL')
-    return true
-  } catch {
+  const {stdout} = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+    encoding: 'utf8'
+  })
+  const state = stdout.trim()
+  if (state === '' || state.startsWith('Z')) {
     return false
   }
+  process.kill(pid, 'SIGKILL')
+  return true
 }
 
 /**

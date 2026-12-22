@@ -51,6 +51,40 @@ describe(runAction, () => {
     }
   )
 
+  // Without a listener, the runner's second signal would end Node mid-record.
+  test('survives SIGTERM while the finalizers of a SIGINT run', async () => {
+    expect.assertions(2)
+
+    const listenerCount = process.listenerCount('SIGTERM')
+    const listening: Array<number> = []
+    await runAction(
+      Effect.sync(() => {
+        setImmediate(() => process.emit('SIGINT', 'SIGINT'))
+      }).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Effect.sleep('10 millis').pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                listening.push(process.listenerCount('SIGTERM'))
+                process.emit('SIGTERM', 'SIGTERM')
+              })
+            ),
+            Effect.andThen(Effect.sleep('10 millis')),
+            Effect.andThen(
+              Effect.sync(() => {
+                listening.push(process.listenerCount('SIGTERM'))
+              })
+            )
+          )
+        )
+      )
+    )
+
+    expect(listening).toStrictEqual([listenerCount + 1, listenerCount + 1])
+    expect(setFailed).not.toHaveBeenCalled()
+  })
+
   test('does not fail the step when the effect succeeds', async () => {
     expect.assertions(1)
 

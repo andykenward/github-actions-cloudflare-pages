@@ -55,12 +55,15 @@
  * a success status, holding the posted comment's id, or none when GitHub
  * refused it or gave no id. A refusal only warns ("If posting the comment
  * fails, the step warns and carries on", README.md). A deploy step that fails
- * fails the run with its own reason, and neither comments nor records. A
- * cancelled run leaves no orphan: for every cancel, either wrangler is stopped
- * before it uploads, or the deployment it created, reported or not, is recorded
- * so the delete action can find it (Decision by Andy Kenward, 2026-12-22), with
- * a status other than success when the deploy step had not ended. A warning
- * names it, or says where to delete it when GitHub refuses the record.
+ * fails the run with its own reason, and neither comments nor records. A run
+ * cut short leaves no orphan: for every run that the job's cancel or a failed
+ * check ends before the comment, either wrangler is stopped before it uploads,
+ * or the deployment it created, reported or not, even while it was being
+ * stopped, is recorded with an error status, so the delete action can find it,
+ * and one warning names it. When GitHub refuses the record the warning says
+ * where to delete it, when GitHub refuses only the status it says so, and when
+ * nobody knows whether there is a deployment it says why. A cancel once the
+ * comment has begun cuts nothing short (Decisions by Andy Kenward, 2026-12-22).
  *
  * How the oracle knows. A history is this repository's pull requests, those
  * of others that merge its branches, a run, the inputs, wrangler's output and
@@ -68,7 +71,9 @@
  * small schema, so a field production doesn't ask for isn't there to read,
  * and it refuses a comment over the limit as GitHub does. The driver writes
  * the event file a runner would, and its deploy step uploads until every
- * request has been answered, so a failed lookup finds it unfinished. The
+ * request has been answered, so a failed lookup finds it unfinished, unless
+ * GitHub holds its answers to the checks: then they come at the cut, or never.
+ * An upload counts as stopped only once its signal says so. The
  * model reads the head and the candidates off the history, never off the
  * event file. The check reads the code block by CommonMark's rules, and
  * tries one more character to see that a cut one was full.
@@ -77,17 +82,21 @@
  * "characters", so a comment full of emoji may be cut earlier than GitHub
  * needs. A `workflow_run` that neither a push nor a pull request started fails
  * with no candidates, as one a pull request started does. GitHub always accepts
- * the deployment of a run that isn't cancelled. A comment posted without an id
+ * the deployment of a run that isn't cut short. A comment posted without an id
  * isn't judged for a warning. The check reads backtick fences only, and wants
  * the shortest safe one when output is cut. Pull requests come in the order
  * GitHub lists them; a query that asks for another isn't understood. The output
  * is found by its heading, and the line about a cut by the word "cut", in plain
  * words. A `workflow_run` names no ref type, so one started by pushing a tag
- * isn't told from one for a branch of that name. The deploy step never ends,
- * and the job is never cancelled, while a lookup is unanswered. How a product
- * asks Cloudflare for an unreported deployment is in its unit tests. A Workers
- * production deployment is not looked up, nor a Preview's without the Worker's
- * name in the inputs. A branch that moves on after GitHub is asked is not seen.
+ * isn't told from one for a branch of that name. A branch that moves on after
+ * GitHub is asked is not seen. The deploy step is a stand-in: how a product
+ * passes on what wrangler reported, and asks Cloudflare for what it hadn't, is
+ * in its unit tests. There, a Workers production deployment that wrangler
+ * hadn't reported is not looked up, and nothing says so, as the delete action
+ * never deletes one (Decision by Andy Kenward, 2026-12-22); a Preview's is not
+ * without the Worker's name in the inputs, which a warning says; and one that
+ * another run made of the same commit and branch meanwhile can be taken for
+ * this run's. The signals, a second one included, are in run.test.ts.
  */
 
 import type {DocumentNode} from 'graphql'
@@ -116,7 +125,7 @@ const LAW_TARGET = 'deploy-comment/right pull request'
 const LAW_ARRIVES = 'deploy-comment/comment arrives'
 const LAW_OUTPUT = 'deploy-comment/output as is'
 const LAW_RECORD = 'deploy-comment/record matches comment'
-const LAW_CANCEL = 'deploy-comment/cancelled run leaves no orphan'
+const LAW_CUT = 'deploy-comment/run cut short leaves no orphan'
 
 // --- Histories ---------------------------------------------------------------
 
@@ -184,7 +193,7 @@ type History = {
     | 'no payload'
     | 'no edge'
     | 'no node'
-  /** Why GitHub refuses the comment, when it does. */
+  /** Why GitHub refuses the comment, or the record, when it does. */
   refusal: keyof typeof REFUSALS
   output: Output
   commentOutput: boolean
@@ -193,26 +202,35 @@ type History = {
   deploy: 'succeeds' | 'fails'
   environment: 'exists' | 'missing'
   /**
-   * When the runner cancels the job: before the upload ends, once Cloudflare
-   * has the deployment but wrangler hasn't reported it (Cloudflare then says
-   * so when asked, or doesn't answer), once wrangler has
-   * reported its deployment (GitHub then takes the record, or refuses it), or
-   * while the comment or the record is sent.
+   * When the run is cut short, by a check that fails or else by the job's
+   * cancel: before the upload ends (wrangler, being stopped, may still report a
+   * deployment), once Cloudflare has the deployment but wrangler hasn't
+   * reported it, once it has, or once the deploy step is over. A cancel also
+   * comes while the comment or the record is sent, which it doesn't cut short.
    */
-  cancel:
+  cut:
     | 'never'
     | 'uploading'
+    | 'stopping'
     | 'created'
-    | 'unanswered'
     | 'reported'
-    | 'unrecorded'
+    | 'over'
     | 'commenting'
     | 'recording'
+  /**
+   * How long GitHub takes to answer the checks: not beyond the upload, until
+   * the cut, so a check that fails is what cuts the run short, or past it.
+   */
+  held: 'no' | 'until the cut' | 'past the cut'
+  /** Whether Cloudflare says what it has, asked before wrangler's report. */
+  cloudflare: 'answers' | 'gives no answer'
+  /** What GitHub refuses of the record of a run cut short. */
+  record: 'nothing' | 'the deployment' | 'its status' | 'the environment'
   /** Whether this repository is itself a fork of another. */
   ownIsFork: boolean
 }
 
-/** Reasons GitHub refuses a comment, by GraphQL error type: its message. */
+/** Reasons GitHub refuses a comment or a record, by GraphQL error type: its message. */
 const REFUSALS = {
   RATE_LIMITED: 'API rate limit exceeded',
   // A token without `pull-requests: write`.
@@ -431,18 +449,27 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
     'exists',
     'missing'
   ),
-  cancel: fc.constantFrom(
+  cut: fc.constantFrom(
     'never',
     'never',
     'never',
     'never',
     'uploading',
+    'stopping',
     'created',
-    'unanswered',
     'reported',
-    'unrecorded',
+    'over',
     'commenting',
     'recording'
+  ),
+  held: fc.constantFrom('no', 'no', 'until the cut', 'past the cut'),
+  cloudflare: fc.constantFrom('answers', 'answers', 'gives no answer'),
+  record: fc.constantFrom(
+    'nothing',
+    'nothing',
+    'the deployment',
+    'its status',
+    'the environment'
   ),
   ownIsFork: fc.boolean()
 })
@@ -562,13 +589,23 @@ type Target =
   | {is: 'failure'; naming: ReadonlyArray<string>}
   /** The deploy step fails on its own, and the run fails with its reason. */
   | {is: 'deploy failed'}
-  /** The run is cut short: what it left on Cloudflare, and what records that. */
-  | {is: 'cancelled'; left: 'nothing' | 'recorded' | 'refused' | 'unknown'}
+  /** The job's cancel cuts the run short. */
+  | {is: 'cancelled'}
   | {is: 'none'; notice: string | undefined}
   | {is: 'pull request'; id: string}
 
+/** What a run cut short leaves on Cloudflare, and what says so. */
+type Left = {
+  isUploaded: boolean
+  told: 'nothing' | 'recorded' | 'without status' | 'refused' | 'unknown'
+  /** What the warning about it has to say. */
+  naming: ReadonlyArray<string>
+}
+
 type Expected = {
   target: Target
+  /** Set when the run is cut short before the comment. */
+  left: Left | undefined
   details: ReadonlyArray<string>
   output: string | undefined
   /** Whether GitHub posts the comment, refuses it, or answers without an id. */
@@ -578,6 +615,8 @@ type Expected = {
   reach: ReadonlyArray<string>
 }
 
+/** Why Cloudflare can't say whether there is a deployment, when it can't. */
+const NO_ANSWER = 'Cloudflare is unavailable'
 /** The reasons the stand-in GitHub gives for a refused or broken lookup. */
 const REFUSAL = REFUSALS.RATE_LIMITED
 const BREAKAGE = '502'
@@ -737,47 +776,106 @@ const rowTarget = (history: History): Target => {
     : {is: 'pull request', id: first}
 }
 
-/**
- * The run's target. The environment check and the lookup run side by side, so
- * when both fail either may be the reason given. Both are over before the
- * deploy step ends, so its own failure is the reason only when they succeed.
- */
-const targetOf = (history: History): Target => {
-  const target = rowTarget(history)
-  if (target.is === 'refused' || target.is === 'unsupported') {
-    return target
+/** What Cloudflare has, and wrangler has reported, when the run is cut short. */
+const CUTS = {
+  uploading: {isUploaded: false, isReported: false},
+  stopping: {isUploaded: true, isReported: true},
+  created: {isUploaded: true, isReported: false},
+  reported: {isUploaded: true, isReported: true},
+  over: {isUploaded: true, isReported: true}
+} as const
+
+const leftAt = (history: History, cut: keyof typeof CUTS): Left => {
+  const {cloudflare, environment, product, record, refusal: type} = history
+  const {isUploaded, isReported} = CUTS[cut]
+  const {url, logUrl} = DEPLOYMENTS[product]
+  if (!isReported && cloudflare === 'gives no answer') {
+    return {isUploaded, told: 'unknown', naming: [NO_ANSWER]}
   }
+  if (!isUploaded) {
+    return {isUploaded, told: 'nothing', naming: []}
+  }
+  // A GitHub Deployment needs its environment, whatever else GitHub takes.
+  if (environment === 'missing') {
+    return {isUploaded, told: 'refused', naming: [logUrl, NO_ENVIRONMENT]}
+  }
+  switch (record) {
+    case 'nothing': {
+      return {isUploaded, told: 'recorded', naming: [url]}
+    }
+    case 'its status': {
+      return {
+        isUploaded,
+        told: 'without status',
+        naming: [url, REFUSALS[type]]
+      }
+    }
+    case 'the deployment': {
+      return {isUploaded, told: 'refused', naming: [logUrl, REFUSALS[type]]}
+    }
+    case 'the environment': {
+      return {isUploaded, told: 'refused', naming: [logUrl, REFUSAL]}
+    }
+  }
+}
+
+/** The reasons a check fails for without asking GitHub, so without waiting. */
+const UNASKED = new Set([NO_MATCH, SEVERAL_MATCHES])
+
+/** Why the checks fail, if they do: either's reason when both do. */
+const failureOf = (history: History, target: Target): Target | undefined => {
   const naming = target.is === 'failure' ? target.naming : []
   if (history.environment === 'missing') {
     return {is: 'failure', naming: [NO_ENVIRONMENT, ...naming]}
   }
-  if (target.is === 'failure') {
-    return target
-  }
-  // Every lookup has been answered by then, and the deploy step hasn't ended.
-  const left = LEFT[history.cancel]
-  if (left) {
-    return {is: 'cancelled', left}
-  }
-  return history.deploy === 'fails' ? {is: 'deploy failed'} : target
+  return target.is === 'failure' ? target : undefined
 }
 
-/** What a run cancelled before its deploy step ended leaves. */
-const LEFT = {
-  never: undefined,
-  uploading: 'nothing',
-  created: 'recorded',
-  unanswered: 'unknown',
-  reported: 'recorded',
-  unrecorded: 'refused',
-  commenting: undefined,
-  recording: undefined
-} as const satisfies Record<History['cancel'], string | undefined>
+/**
+ * The run's target, and what it leaves when it is cut short. The checks run
+ * beside the deploy step, so what counts is which ends first: a check that
+ * fails, the cancel, or the deploy step, whose own failure leaves nothing to
+ * record.
+ */
+const endingOf = (history: History): Pick<Expected, 'target' | 'left'> => {
+  const target = rowTarget(history)
+  if (target.is === 'refused' || target.is === 'unsupported') {
+    return {target, left: undefined}
+  }
+  const {cut, held, deploy} = history
+  const failure = failureOf(history, target)
+  const isUnasked =
+    target.is === 'failure' && target.naming.some(reason => UNASKED.has(reason))
+  if (failure && (held === 'no' || isUnasked)) {
+    return {target: failure, left: leftAt(history, 'uploading')}
+  }
+  const cancelled = {is: 'cancelled'} as const
+  if (
+    cut === 'uploading' ||
+    cut === 'stopping' ||
+    cut === 'created' ||
+    cut === 'reported'
+  ) {
+    return {
+      target: held === 'past the cut' ? cancelled : (failure ?? cancelled),
+      left: leftAt(history, cut)
+    }
+  }
+  if (deploy === 'fails') {
+    return {target: {is: 'deploy failed'}, left: undefined}
+  }
+  if (cut === 'over' && held === 'past the cut') {
+    return {target: cancelled, left: leftAt(history, 'over')}
+  }
+  return failure
+    ? {target: failure, left: leftAt(history, 'over')}
+    : {target, left: undefined}
+}
 
 /** Whether the cancel arrives once the deploy step is over. */
-const isCancelledLate = ({cancel}: History, target: Target) =>
-  (cancel === 'commenting' && target.is === 'pull request') ||
-  (cancel === 'recording' &&
+const isCancelledLate = ({cut}: History, target: Target) =>
+  (cut === 'commenting' && target.is === 'pull request') ||
+  (cut === 'recording' &&
     (target.is === 'pull request' || target.is === 'none'))
 
 const COMMENTS: Record<History['answer'], 'posted' | 'refused' | 'no id'> = {
@@ -809,7 +907,7 @@ const refusalOf = ({answer, refusal: type}: History): string => {
 /** The states a history entered, named once for the laws' histories. */
 const reachOf = (
   history: History,
-  target: Target,
+  {target, left}: Pick<Expected, 'target' | 'left'>,
   outputFits: boolean
 ): ReadonlyArray<string> => {
   const {run: event, pulls, crowd, foreign, lookup, pullRequestNumber} = history
@@ -822,6 +920,8 @@ const reachOf = (
     event.from === 'own' &&
     pullRequestNumber === undefined
   const commented = target.is === 'pull request'
+  const isCancelled = target.is === 'cancelled'
+  const failsLate = target.is === 'failure' && left?.isUploaded === true
   const failsFor = (reason: string) =>
     target.is === 'failure' && target.naming.includes(reason)
   const states: Record<string, boolean> = {
@@ -930,19 +1030,46 @@ const reachOf = (
     'a dispatch whose list has a null':
       byBranch && commented && history.nullEntry,
     'cancelled before the upload ends':
-      target.is === 'cancelled' && target.left === 'nothing',
+      isCancelled && history.cut === 'uploading' && left?.told === 'nothing',
+    'cancelled, and wrangler reports while it is stopped':
+      isCancelled && history.cut === 'stopping' && left?.told === 'recorded',
     'cancelled before wrangler reports':
-      target.is === 'cancelled' && history.cancel === 'created',
+      isCancelled && history.cut === 'created' && left?.told === 'recorded',
     'cancelled and Cloudflare gives no answer':
-      target.is === 'cancelled' && target.left === 'unknown',
+      isCancelled && left?.told === 'unknown',
     'cancelled once wrangler has reported':
-      target.is === 'cancelled' && history.cancel === 'reported',
+      isCancelled && history.cut === 'reported' && left?.told === 'recorded',
+    'cancelled before GitHub answers the checks':
+      isCancelled &&
+      history.held === 'past the cut' &&
+      left?.told === 'recorded',
+    'cancelled once the deploy step is over':
+      isCancelled && history.cut === 'over',
     'cancelled and GitHub refuses the record':
-      target.is === 'cancelled' && target.left === 'refused',
+      isCancelled &&
+      history.record === 'the deployment' &&
+      left?.told === 'refused',
+    'cancelled and GitHub refuses the environment':
+      isCancelled &&
+      history.environment === 'exists' &&
+      history.record === 'the environment' &&
+      left?.told === 'refused',
+    'cancelled and GitHub refuses the status':
+      isCancelled && left?.told === 'without status',
+    'a check that fails once Cloudflare has the deployment':
+      failsLate && history.cut !== 'over' && left.told === 'recorded',
+    'a check that fails once the deploy step is over':
+      failsLate && history.cut === 'over' && left.told === 'recorded',
+    'a missing environment once Cloudflare has the deployment':
+      failsLate && history.environment === 'missing',
+    'a check that fails and Cloudflare gives no answer':
+      target.is === 'failure' && left?.told === 'unknown',
+    'checks answered once the deploy step is over':
+      history.held !== 'no' && left === undefined && commented,
     'cancelled while the comment is sent':
-      history.cancel === 'commenting' && isCancelledLate(history, target),
+      history.cut === 'commenting' && isCancelledLate(history, target),
     'cancelled while the deployment is recorded':
-      history.cancel === 'recording' && isCancelledLate(history, target),
+      history.cut === 'recording' && isCancelledLate(history, target),
     'an unsupported event': target.is === 'unsupported',
     'a comment with output that just fits':
       commented &&
@@ -964,18 +1091,19 @@ const reachOf = (
 }
 
 const model = (history: History): Expected => {
-  const target = targetOf(history)
+  const ending = endingOf(history)
+  const {target} = ending
   const output = outputOf(history)
   const outputFits =
     beforeBlock(history).length + blockLength(output) <= COMMENT_LIMIT
   return {
-    target,
+    ...ending,
     details: detailLines(history),
     output: history.commentOutput ? output : undefined,
     comment:
       target.is === 'pull request' ? COMMENTS[history.answer] : undefined,
     refusal: refusalOf(history),
-    reach: reachOf(history, target, outputFits)
+    reach: reachOf(history, ending, outputFits)
   }
 }
 
@@ -1050,7 +1178,15 @@ type Sent = {
   comments: Array<{subject: string; body: string}>
   records: Array<DeploymentInput>
   statuses: Array<{state: string; environment: string; environmentUrl: string}>
+  /** Requests GitHub is answering, without those it holds. */
   inFlight: number
+  environmentCount: number
+  /** Whether GitHub answers at once, or holds what it is asked. */
+  isAnswering: boolean
+  /** Whether the history's cut has come. */
+  isCut: boolean
+  /** The requests GitHub holds, each called to answer it. */
+  holding: Array<() => void>
   /** Cancels the run, as the runner's signal does. */
   cancel: () => void
 }
@@ -1151,6 +1287,8 @@ const dataLeft = (
 
 const resolvers = (history: History, sent: Sent) => {
   const nodes = pullNodes(history)
+  // GitHub takes every record of a run that isn't cut short.
+  const refused = endingOf(history).left ? history.record : 'nothing'
   return {
     repository: ({owner, name}: {owner: string; name: string}) => {
       if (`${owner}/${name}` !== 'o/r') {
@@ -1161,6 +1299,10 @@ const resolvers = (history: History, sent: Sent) => {
         environment: ({name: wanted}: {name: string}) => {
           if (history.environment === 'missing' || wanted !== 'preview') {
             throw refusal('NOT_FOUND', `no environment ${wanted}`)
+          }
+          // The check's own answer came first, or is still held.
+          if (refused === 'the environment' && sent.environmentCount > 1) {
+            throw refusal('RATE_LIMITED', REFUSAL)
           }
           return {id: 'EN_1', name: wanted}
         },
@@ -1219,7 +1361,7 @@ const resolvers = (history: History, sent: Sent) => {
     },
     addComment: ({input}: {input: {subjectId: string; body: string}}) => {
       sent.comments.push({subject: input.subjectId, body: input.body})
-      if (history.cancel === 'commenting') {
+      if (history.cut === 'commenting') {
         sent.cancel()
       }
       switch (history.answer) {
@@ -1252,16 +1394,19 @@ const resolvers = (history: History, sent: Sent) => {
       }
     },
     createDeployment: ({input}: {input: DeploymentInput}) => {
-      if (history.cancel === 'unrecorded') {
+      if (refused === 'the deployment') {
         throw refusal(history.refusal, REFUSALS[history.refusal])
       }
       sent.records.push(input)
-      if (history.cancel === 'recording') {
+      if (history.cut === 'recording') {
         sent.cancel()
       }
       return {deployment: {id: 'DE_1'}}
     },
     createDeploymentStatus: ({input}: {input: Sent['statuses'][number]}) => {
+      if (refused === 'its status') {
+        throw refusal(history.refusal, REFUSALS[history.refusal])
+      }
       sent.statuses.push(input)
       return {clientMutationId: 'status'}
     }
@@ -1295,16 +1440,28 @@ const checkedQuery = (query: string): CheckedQuery => {
   return checked
 }
 
+const isEnvironmentCheck = (query: string) => /\benvironment\(/u.test(query)
+
 /** Answers one GraphQL request as GitHub would, by the history. */
 const gitHubFetch =
   (history: History, sent: Sent) =>
   async (_url: unknown, init?: {body?: unknown}): Promise<Response> => {
+    const {query, variables} = JSON.parse(String(init?.body)) as {
+      query: string
+      variables: Record<string, unknown>
+    }
+    sent.environmentCount += isEnvironmentCheck(query) ? 1 : 0
+    // Only the checks are held: the environment is asked again for a record.
+    const isCheck =
+      isLookup(query) ||
+      (isEnvironmentCheck(query) && sent.environmentCount === 1)
+    if (!sent.isAnswering && isCheck) {
+      await new Promise<void>(resolve => {
+        sent.holding.push(resolve)
+      })
+    }
     sent.inFlight += 1
     try {
-      const {query, variables} = JSON.parse(String(init?.body)) as {
-        query: string
-        variables: Record<string, unknown>
-      }
       const checked = checkedQuery(query)
       const {data, errors} =
         'errors' in checked
@@ -1516,26 +1673,57 @@ const turn = () =>
     setImmediate(resolve)
   })
 
-type Upload = 'not started' | 'stopped' | 'finished' | 'failed'
+/** `running` once the run is over is an upload that nobody stopped. */
+type Upload = 'not started' | 'running' | 'stopped' | 'finished' | 'failed'
 
-/** An upload that lasts until every request the deploy sent has been answered. */
+/** Resolves once GitHub has nothing left to answer, or at the abort. */
+const answered = async (sent: Sent, signal: AbortSignal) => {
+  let quietTurns = 0
+  for (
+    let index = 0;
+    index < TURN_COUNT_MAX && quietTurns < QUIET_TURNS && !signal.aborted;
+    index++
+  ) {
+    await turn()
+    quietTurns = sent.inFlight === 0 ? quietTurns + 1 : 0
+  }
+}
+
+/** GitHub answers what it holds, and from now on at once. */
+const release = (sent: Sent) => {
+  sent.isAnswering = true
+  for (const answer of sent.holding.splice(0)) {
+    answer()
+  }
+}
+
+/** Cuts the run short: with a check's failure, if one was held, or a cancel. */
+const cutShort = async ({held}: History, sent: Sent, signal: AbortSignal) => {
+  sent.isCut = true
+  if (held === 'until the cut') {
+    release(sent)
+    await answered(sent, signal)
+  }
+  sent.isAnswering = true
+  if (!signal.aborted) {
+    sent.cancel()
+  }
+}
+
+/** An upload that lasts until every request GitHub doesn't hold is answered. */
 const uploading = (history: History, sent: Sent, upload: {state: Upload}) =>
   Effect.promise(async signal => {
-    upload.state = 'stopped'
-    let quietTurns = 0
-    for (
-      let index = 0;
-      index < TURN_COUNT_MAX && quietTurns < QUIET_TURNS && !signal.aborted;
-      index++
-    ) {
-      await turn()
-      quietTurns = sent.inFlight === 0 ? quietTurns + 1 : 0
-    }
-    if (history.cancel === 'uploading' && !signal.aborted) {
-      const stopped = new Promise(resolve => {
-        signal.addEventListener('abort', resolve)
+    upload.state = 'running'
+    const stopped = new Promise<void>(resolve => {
+      signal.addEventListener('abort', () => {
+        upload.state = 'stopped'
+        resolve()
       })
-      sent.cancel()
+    })
+    await answered(sent, signal)
+    const isCutHere = history.cut === 'uploading' || history.cut === 'stopping'
+    if (isCutHere && !signal.aborted) {
+      await cutShort(history, sent, signal)
       await stopped
     }
     if (!signal.aborted) {
@@ -1545,20 +1733,44 @@ const uploading = (history: History, sent: Sent, upload: {state: Upload}) =>
 
 type Lookup = Effect.Effect<Deployment | undefined, ConnectionBroken>
 
-const NO_ANSWER = 'Cloudflare is unavailable'
-
 /** What Cloudflare answers when asked for the deployment before a report. */
-const lookupOf = ({cancel, product}: History): Lookup => {
-  if (cancel === 'unanswered') {
-    // oxlint-disable-next-line effecttsgo/global-error-in-effect-failure
-    return Effect.fail(new ConnectionBroken(NO_ANSWER))
+const lookupOf = (
+  {cloudflare, product}: History,
+  upload: {state: Upload}
+): Lookup =>
+  Effect.suspend(() => {
+    if (cloudflare === 'gives no answer') {
+      // oxlint-disable-next-line effecttsgo/global-error-in-effect-failure
+      return Effect.fail(new ConnectionBroken(NO_ANSWER))
+    }
+    return Effect.succeed(
+      upload.state === 'finished' ? DEPLOYMENTS[product] : undefined
+    )
+  })
+
+/** Cuts the run short from inside the deploy step, which then never ends. */
+const cutHere = (history: History, sent: Sent) =>
+  Effect.promise(signal => cutShort(history, sent, signal)).pipe(
+    Effect.andThen(Effect.never)
+  )
+
+/** What happens a few turns after the deploy step has ended. */
+const afterwards = async ({cut, held}: History, sent: Sent) => {
+  for (let index = 0; index < QUIET_TURNS; index++) {
+    await turn()
   }
-  return Effect.succeed(cancel === 'created' ? DEPLOYMENTS[product] : undefined)
+  if (cut === 'over' && held === 'past the cut') {
+    sent.isAnswering = true
+    sent.cancel()
+  } else {
+    release(sent)
+  }
 }
 
 /**
  * The deploy step: an upload that reports its deployment, waits for its build,
- * and then succeeds or fails, by the history.
+ * and then succeeds or fails, by the history. One stopped too late to matter
+ * reports its deployment while it is being stopped, as wrangler can.
  */
 const deployStep = (
   history: History,
@@ -1567,18 +1779,34 @@ const deployStep = (
   tracking: Effect.Effect<(find: Lookup) => void>
 ) =>
   tracking.pipe(
-    Effect.tap(track => Effect.sync(() => track(lookupOf(history)))),
-    Effect.tap(() => uploading(history, sent, upload)),
+    Effect.tap(track =>
+      Effect.sync(() => {
+        track(lookupOf(history, upload))
+      })
+    ),
+    Effect.tap(track =>
+      uploading(history, sent, upload).pipe(
+        Effect.onInterrupt(() =>
+          Effect.promise(async () => {
+            await turn()
+            // Only at the cut: a check that failed earlier stopped it in time.
+            if (history.cut === 'stopping' && sent.isCut) {
+              upload.state = 'finished'
+              track(Effect.succeed(DEPLOYMENTS[history.product]))
+            }
+          })
+        )
+      )
+    ),
     Effect.flatMap(track => {
-      if (history.cancel === 'created' || history.cancel === 'unanswered') {
-        sent.cancel()
-        return Effect.never
+      if (history.cut === 'created') {
+        return cutHere(history, sent)
       }
       track(Effect.succeed(DEPLOYMENTS[history.product]))
-      if (history.cancel === 'reported' || history.cancel === 'unrecorded') {
-        sent.cancel()
-        return Effect.never
+      if (history.cut === 'reported') {
+        return cutHere(history, sent)
       }
+      void afterwards(history, sent)
       if (history.deploy === 'fails') {
         upload.state = 'failed'
         return Effect.fail(DEPLOY_FAILURE)
@@ -1652,7 +1880,11 @@ const driver = async (
     comments: [],
     records: [],
     statuses: [],
-    inFlight: 0
+    inFlight: 0,
+    environmentCount: 0,
+    isAnswering: history.held === 'no',
+    isCut: false,
+    holding: []
   }
   const upload: {state: Upload} = {state: 'not started'}
   vi.mocked(info).mockClear()
@@ -1727,7 +1959,7 @@ const endOf = (history: History, {outcome}: Seen, target: Target): Outcome =>
     ? {ok: true}
     : outcome
 
-/** A run that deploys nothing: it failed for `reason` and sent nothing on. */
+/** A run that failed for `reason` before it got to the comment. */
 const checkFailed = (
   law: string,
   seen: Seen,
@@ -1744,9 +1976,10 @@ const checkFailed = (
   if (!uploads.includes(upload)) {
     return violation('upload', `the upload was ${upload}`, law)
   }
+  // What a run cut short once Cloudflare had it records is that law's.
   return (
     differs('comments', law, comments, []) ??
-    differs('records', law, records, []) ??
+    (upload === 'finished' ? pass : differs('records', law, records, [])) ??
     pass
   )
 }
@@ -1785,7 +2018,7 @@ const loggedDiffers = ({infos}: Seen, owed: boolean) =>
     owed ? 1 : 0
   )
 
-const checkTarget: Check = (history, trace, {target}) => {
+const checkTarget: Check = (history, trace, {target, left}) => {
   const seen = seenIn(trace)
   switch (target.is) {
     case 'refused':
@@ -1808,7 +2041,7 @@ const checkTarget: Check = (history, trace, {target}) => {
         LAW_TARGET,
         seen,
         message => target.naming.some(reason => message.includes(reason)),
-        ['not started', 'stopped']
+        left?.isUploaded ? ['finished'] : ['not started', 'stopped']
       )
     }
     default: {
@@ -2004,72 +2237,112 @@ const checkRecord: Check = (history, trace, expected) => {
       )
 }
 
-const checkCancel: Check = (history, trace, {target}) => {
-  const {outcome, upload, records, warnings} = seenIn(trace)
-  const isLate = isCancelledLate(history, target)
-  if (target.is !== 'cancelled' && !isLate) {
+/**
+ * Says that the delete action can't find it. A warning about a deployment that
+ * is recorded must not, and one about any other must.
+ */
+const LOST = /\b(?:never|not|can't|cannot)\b/iu
+
+/** A message without the URLs and GitHub's reasons it quotes. */
+const ownWords = (message: string, quoted: ReadonlyArray<string>) => {
+  let words = message
+  for (const text of quoted) {
+    words = words.replaceAll(text, '')
+  }
+  return words
+}
+
+/** One warning says what was left, and where to delete it when nothing will. */
+const checkLeftWarning = (
+  {warnings}: Seen,
+  {told, naming}: Pick<Left, 'told' | 'naming'>,
+  isCancelled: boolean
+) => {
+  const isLost = told === 'refused' || told === 'unknown'
+  return warnings.length === (told === 'nothing' ? 0 : 1) &&
+    warnings.every(
+      message =>
+        naming.every(text => message.includes(text)) &&
+        LOST.test(ownWords(message, naming)) === isLost &&
+        /\bcancel/iu.test(ownWords(message, naming)) === isCancelled
+    )
+    ? pass
+    : violation(
+        'warnings',
+        'a run cut short does not say what it left deployed',
+        LAW_CUT,
+        {actual: warnings, expected: {told, naming, isCancelled}}
+      )
+}
+
+/** A cancel once the deploy step is over cuts nothing short. */
+const checkCancelledLate = (history: History, {upload, records}: Seen) =>
+  differs('upload', LAW_CUT, upload, 'finished') ??
+  differs(
+    'records',
+    LAW_CUT,
+    records.map(({cloudflare}) => cloudflare),
+    [DEPLOYMENTS[history.product].cloudflare]
+  ) ??
+  pass
+
+const checkCutShort: Check = (history, trace, {target, left}) => {
+  const seen = seenIn(trace)
+  if (isCancelledLate(history, target)) {
+    return checkCancelledLate(history, seen)
+  }
+  if (!left) {
     return pass
   }
-  const left = target.is === 'cancelled' ? target.left : 'recorded'
-  const {url, cloudflare, logUrl} = DEPLOYMENTS[history.product]
-  const verdict =
-    differs(
-      'upload',
-      LAW_CANCEL,
-      upload,
-      left === 'nothing' ? 'stopped' : 'finished'
-    ) ??
-    differs(
-      'records',
-      LAW_CANCEL,
-      records.map(record => ({
-        cloudflare: record.cloudflare,
-        environment: record.environment,
-        refId: record.refId,
-        url: record.url
-      })),
-      left === 'recorded'
-        ? [{cloudflare, environment: 'preview', refId: 'REF_1', url}]
-        : []
-    )
-  if (verdict || isLate) {
-    return verdict ?? pass
-  }
-  if (outcome.ok || outcome.tag !== 'cancelled') {
-    return violation('outcome', 'the run was not cancelled', LAW_CANCEL, {
+  const {outcome, upload, comments, records} = seen
+  if (
+    target.is === 'cancelled' &&
+    (outcome.ok || outcome.tag !== 'cancelled')
+  ) {
+    return violation('outcome', 'the run was not cancelled', LAW_CUT, {
       actual: outcome,
       expected: 'cancelled'
     })
   }
-  // One warning says which deployment was left, and where to delete it when
-  // the delete action can't.
-  const named = {
-    nothing: [],
-    recorded: [url],
-    refused: [logUrl, REFUSALS[history.refusal]],
-    unknown: [NO_ANSWER]
-  }[left]
-  if (
-    warnings.length !== (left === 'nothing' ? 0 : 1) ||
-    !warnings.every(message => named.every(text => message.includes(text)))
-  ) {
-    return violation(
-      'warnings',
-      'a cancelled run does not say what it left deployed',
-      LAW_CANCEL,
-      {actual: warnings, expected: named}
+  // A check that fails at once may do so before the deploy step starts.
+  const isUnstarted = target.is === 'failure' && upload === 'not started'
+  const stopped = isUnstarted ? 'not started' : 'stopped'
+  const {url, cloudflare} = DEPLOYMENTS[history.product]
+  const isRecorded = left.told === 'recorded' || left.told === 'without status'
+  return (
+    differs(
+      'upload',
+      LAW_CUT,
+      upload,
+      left.isUploaded ? 'finished' : stopped
+    ) ??
+    differs('comments', LAW_CUT, comments, []) ??
+    differs(
+      'records',
+      LAW_CUT,
+      records.map(record => ({
+        ...record,
+        status: record.status.replace(/ in .*$/u, '')
+      })),
+      isRecorded
+        ? [
+            {
+              cloudflare,
+              comment: 'no comment',
+              environment: 'preview',
+              refId: 'REF_1',
+              url,
+              status: left.told === 'recorded' ? 'ERROR' : 'no status'
+            }
+          ]
+        : []
+    ) ??
+    checkLeftWarning(
+      seen,
+      isUnstarted ? {told: 'nothing', naming: []} : left,
+      target.is === 'cancelled'
     )
-  }
-  return records.every(({status}) =>
-    /^(?:ERROR|FAILURE|INACTIVE) /u.test(status)
   )
-    ? pass
-    : violation(
-        'records',
-        'a deploy cut short reads as one that succeeded or still runs',
-        LAW_CANCEL,
-        {actual: records.map(({status}) => status), expected: 'an ended status'}
-      )
 }
 
 // --- Properties --------------------------------------------------------------
@@ -2099,7 +2372,10 @@ const on = (seed: History, given: Partial<History>): History => {
     commentOutput: true,
     deploy: 'succeeds',
     environment: 'exists',
-    cancel: 'never',
+    cut: 'never',
+    held: 'no',
+    cloudflare: 'answers',
+    record: 'nothing',
     ...given,
     run: event,
     pulls: [...(given.pulls ?? []), ...others].slice(0, 6),
@@ -2134,6 +2410,66 @@ const foreignPull = (number: number): Foreign => ({
 
 const longOutput = (fill: string, past: number, tail: Array<string> = []) =>
   ({size: 'long', fill, past, tail}) as const
+
+/** Runs cut short, and those a late cancel or a late answer doesn't cut. */
+const cutsShort: ReadonlyArray<{state: string; given: Partial<History>}> = [
+  {state: 'cancelled before the upload ends', given: {cut: 'uploading'}},
+  {
+    state: 'cancelled, and wrangler reports while it is stopped',
+    given: {cut: 'stopping'}
+  },
+  {state: 'cancelled before wrangler reports', given: {cut: 'created'}},
+  {
+    state: 'cancelled and Cloudflare gives no answer',
+    given: {cut: 'created', cloudflare: 'gives no answer'}
+  },
+  {state: 'cancelled once wrangler has reported', given: {cut: 'reported'}},
+  {
+    state: 'cancelled before GitHub answers the checks',
+    given: {cut: 'reported', held: 'past the cut'}
+  },
+  {
+    state: 'cancelled once the deploy step is over',
+    given: {cut: 'over', held: 'past the cut'}
+  },
+  {
+    state: 'cancelled and GitHub refuses the record',
+    given: {cut: 'reported', record: 'the deployment'}
+  },
+  {
+    state: 'cancelled and GitHub refuses the environment',
+    given: {cut: 'reported', record: 'the environment'}
+  },
+  {
+    state: 'cancelled and GitHub refuses the status',
+    given: {cut: 'reported', record: 'its status'}
+  },
+  {
+    state: 'a check that fails once Cloudflare has the deployment',
+    given: {cut: 'created', held: 'until the cut', pullRequestNumber: 9}
+  },
+  {
+    state: 'a check that fails once the deploy step is over',
+    given: {cut: 'over', held: 'until the cut', pullRequestNumber: 9}
+  },
+  {
+    state: 'a missing environment once Cloudflare has the deployment',
+    given: {cut: 'reported', held: 'until the cut', environment: 'missing'}
+  },
+  {
+    state: 'a check that fails and Cloudflare gives no answer',
+    given: {pullRequestNumber: 9, cloudflare: 'gives no answer'}
+  },
+  {
+    state: 'checks answered once the deploy step is over',
+    given: {held: 'until the cut'}
+  },
+  {state: 'cancelled while the comment is sent', given: {cut: 'commenting'}},
+  {
+    state: 'cancelled while the deployment is recorded',
+    given: {cut: 'recording'}
+  }
+]
 
 /** Each names a state and what a history needs to enter it. */
 const situations: ReadonlyArray<{
@@ -2434,21 +2770,11 @@ const situations: ReadonlyArray<{
     enters: ['a GitHub Environment that does not exist'],
     given: {environment: 'missing'}
   },
-  ...(
-    [
-      ['uploading', 'cancelled before the upload ends'],
-      ['created', 'cancelled before wrangler reports'],
-      ['unanswered', 'cancelled and Cloudflare gives no answer'],
-      ['reported', 'cancelled once wrangler has reported'],
-      ['unrecorded', 'cancelled and GitHub refuses the record'],
-      ['commenting', 'cancelled while the comment is sent'],
-      ['recording', 'cancelled while the deployment is recorded']
-    ] as const
-  ).flatMap(([cancel, state]) =>
+  ...cutsShort.flatMap(({state, given}) =>
     (['pages', 'workers'] as const).map(product => ({
-      name: `a ${product} deploy ${state}`,
+      name: `${state} (${product})`,
       enters: [state],
-      given: {cancel, product}
+      given: {...given, product}
     }))
   ),
   {
@@ -2464,7 +2790,7 @@ const constructed = situations.map(({given, ...situation}) => ({
 }))
 
 const LIMITS =
-  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. A branch that moves on after GitHub is asked is not seen. The deploy step never ends, and the job is never cancelled, while a lookup is unanswered. How a product asks Cloudflare for an unreported deployment is in its unit tests; a Workers production deployment is not looked up, nor a Preview's without the Worker's name in the inputs. A runner that kills the action before GitHub answers leaves one unrecorded. That stopping the upload stops every wrangler process is tested in utils.test.ts."
+  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment of a run that isn't cut short. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. A branch that moves on after GitHub is asked is not seen. The deploy step is a stand-in: how a product passes on what wrangler reported, and asks Cloudflare for what it hadn't, is in its unit tests. An unreported Workers production deployment is not looked up, and nothing says so; a Preview's is not without the Worker's name in the inputs, which a warning says. The lookup can take a deployment that another run made of the same commit and branch meanwhile for this run's. The signals are tested in run.test.ts. A runner that kills the action before GitHub answers leaves one unrecorded. That stopping the upload stops every wrangler process is tested in utils.test.ts."
 
 const DECISION = 'Decisions by Andy Kenward (GitHub andykenward), 2026-12-22'
 
@@ -2691,64 +3017,91 @@ oracleProperty({
 oracleProperty({
   ...common,
   owns: ['src/common/deploy.ts'],
-  id: LAW_CANCEL,
+  id: LAW_CUT,
   law: {
     statement:
-      "For every cancel, either wrangler is stopped before it uploads, and nothing is recorded, or the deployment it created, reported or not, is recorded in one GitHub Deployment, with the product's payload, so the delete action can find it. One cancelled before its deploy step ends gets a status that says it ended without success, and a warning names it; when GitHub refuses the record, the warning gives its Cloudflare dashboard page and the reason, and when Cloudflare doesn't say whether there is one, the warning gives the reason.",
-    authority: `${DECISION}: "For every cancel, either Wrangler is stopped before it uploads, or the deployment it reported is recorded so the delete action can find it." The same day, extended to a deployment wrangler created but had not reported: Cloudflare is asked for it.`,
+      "For every run that the job's cancel or a failed check ends before the comment, wrangler is stopped, nothing is commented on, and what it had deployed by then, reported or not, is recorded in one GitHub Deployment, with the product's payload, no comment id and an error status, so the delete action can find it; one warning names it, and speaks of a cancel only when there was one. When GitHub refuses the record, or the environment is missing, the warning gives its Cloudflare dashboard page and the reason; when GitHub refuses only the status, the warning gives the URL and the reason, and doesn't call the deployment lost; when it isn't known whether there is one, the warning gives the reason. When there is none, nothing is recorded or warned about. A cancel once the comment has begun lets the comment and the record finish.",
+    authority: `${DECISION}: "For every cancel, either Wrangler is stopped before it uploads, or the deployment it reported is recorded so the delete action can find it"; a warning names the recorded deployment, or gives its dashboard page and the reason when GitHub refuses the record; Cloudflare is asked for a deployment that wrangler created but had not reported, except a Workers production one; a failed check is treated as a cancel is; a deployment GitHub recorded without its status is said to be recorded. README.md, "How it works": "with an error status".`,
     limits: LIMITS
   },
-  check: checkCancel,
+  check: checkCutShort,
   calibrations: [
     {
       name: 'records nothing once wrangler has reported',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a pages deploy cancelled once wrangler has reported'
+        constructed: 'cancelled once wrangler has reported (pages)'
       },
       corrupt: observationAs('records', () => [])
     },
     {
       name: 'records nothing before wrangler reports',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a pages deploy cancelled before wrangler reports'
+        constructed: 'cancelled before wrangler reports (pages)'
       },
       corrupt: observationAs('records', () => [])
     },
     {
       name: 'says nothing when Cloudflare gives no answer',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a workers deploy cancelled and Cloudflare gives no answer'
+        constructed: 'cancelled and Cloudflare gives no answer (workers)'
       },
       corrupt: observationAs('warnings', () => [])
     },
     {
       name: 'says nothing of a deployment GitHub refused to record',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a pages deploy cancelled and GitHub refuses the record'
+        constructed: 'cancelled and GitHub refuses the record (pages)'
       },
       corrupt: observationAs('warnings', () => [])
     },
     {
       name: 'lets the upload finish',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a workers deploy cancelled before the upload ends'
+        constructed: 'cancelled before the upload ends (workers)'
       },
       corrupt: observationAs('upload', () => 'finished')
     },
     {
       name: 'marks a deploy cut short as a success',
-      law: LAW_CANCEL,
+      law: LAW_CUT,
       history: {
-        constructed: 'a workers deploy cancelled once wrangler has reported'
+        constructed: 'cancelled once wrangler has reported (workers)'
       },
       corrupt: observationAs('records', (records: Seen['records']) =>
         records.map(record => ({...record, status: 'SUCCESS in preview'}))
       )
+    },
+    {
+      name: 'leaves the upload running',
+      law: LAW_CUT,
+      history: {
+        constructed: 'cancelled before the upload ends (pages)'
+      },
+      corrupt: observationAs('upload', () => 'running')
+    },
+    {
+      name: 'says that a recorded deployment is lost',
+      law: LAW_CUT,
+      history: {
+        constructed: 'cancelled once wrangler has reported (pages)'
+      },
+      corrupt: observationAs('warnings', (warnings: Seen['warnings']) =>
+        warnings.map(message => `${message} The delete action can't find it.`)
+      )
+    },
+    {
+      name: 'records nothing when a check fails late',
+      law: LAW_CUT,
+      history: {
+        constructed:
+          'a check that fails once Cloudflare has the deployment (pages)'
+      },
+      corrupt: observationAs('records', () => [])
     }
   ]
 })

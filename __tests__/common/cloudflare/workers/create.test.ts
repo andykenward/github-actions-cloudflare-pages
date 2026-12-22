@@ -54,15 +54,19 @@ const deployed = (id: string, tag: string, created_on: string) => ({
   urls: [`https://${id}.workers.dev`]
 })
 
-/** What a run interrupted with no report from wrangler finds. */
-const interrupted = (options: {
+/** What an interrupted run finds; wrangler writes `output` as it stops. */
+const interrupted = ({
+  output = '',
+  ...options
+}: {
   workerName: string | undefined
   environment: 'preview' | 'production'
+  output?: string
 }) =>
   Effect.gen(function* () {
     const started = Promise.withResolvers<void>()
     vi.mocked(execFileAsync).mockImplementationOnce(
-      wranglerCancelled('', started.resolve, () => {})
+      wranglerCancelled(output, started.resolve, () => {})
     )
     let tracked: Effect.Effect<RecordedDeployment | undefined, Error> =
       Effect.undefined
@@ -133,23 +137,28 @@ describe('createWorkersDeployment', () => {
   )
 
   it.live.each([
-    {title: 'a Preview', entry: PREVIEW_ENTRY, id: PREVIEW_ENTRY.deployment_id},
     {
-      title: 'nothing when wrangler wrote no entry',
-      entry: undefined,
-      id: undefined
+      title: 'a Preview at its URL',
+      entry: PREVIEW_ENTRY,
+      url: PREVIEW_ENTRY.deployment_urls[0]
+    },
+    {
+      title: 'a Preview with no URL at the dashboard',
+      entry: {...PREVIEW_ENTRY, deployment_urls: undefined},
+      url: DASHBOARD
+    },
+    {
+      title: 'a Preview with an empty list of URLs at the dashboard',
+      entry: {...PREVIEW_ENTRY, deployment_urls: []},
+      url: DASHBOARD
     }
-  ])('when interrupted, reports $title', ({entry, id}) =>
+  ])('when interrupted, reports $title', ({entry, url}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
       const started = Promise.withResolvers<void>()
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerCancelled(
-          entry ? wranglerOutput(entry) : '',
-          started.resolve,
-          () => {}
-        )
+        wranglerCancelled(wranglerOutput(entry), started.resolve, () => {})
       )
       let tracked: Effect.Effect<RecordedDeployment | undefined, Error> =
         Effect.undefined
@@ -164,9 +173,10 @@ describe('createWorkersDeployment', () => {
       yield* Effect.promise(() => started.promise)
       yield* Fiber.interrupt(fiber)
 
-      const found = yield* tracked
-
-      expect(found?.id).toBe(id)
+      expect(yield* tracked).toMatchObject({
+        id: PREVIEW_ENTRY.deployment_id,
+        url
+      })
     }).pipe(Effect.provide(CommonLayer))
   )
 
@@ -262,21 +272,37 @@ describe('createWorkersDeployment', () => {
     )
 
     // No interceptor: a request would fail.
-    it.live.each([
-      {
-        title: "without the Worker's name",
-        workerName: undefined,
-        environment: 'preview' as const
-      },
-      {
-        title: 'for production',
-        workerName: 'worker',
-        environment: 'production' as const
-      }
-    ])('asks Cloudflare nothing $title', ({workerName, environment}) =>
+    it.live('asks Cloudflare nothing for production', () =>
       Effect.gen(function* () {
         expect.assertions(1)
-        expect(yield* interrupted({workerName, environment})).toBeUndefined()
+        expect(
+          yield* interrupted({workerName: 'worker', environment: 'production'})
+        ).toBeUndefined()
+      })
+    )
+
+    it.live.each([
+      {
+        title: 'wrangler reported nothing',
+        output: '',
+        message:
+          "Workers Deployment: a Preview deployment can't be looked up without the Worker's name. Set cloudflare-worker-name."
+      },
+      {
+        title: 'wrangler reported a Preview without it',
+        output: wranglerOutput(PREVIEW_ENTRY_4_135_0),
+        message:
+          "Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name."
+      }
+    ])("says the Worker's name is missing when $title", ({output, message}) =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        const error = yield* Effect.flip(
+          interrupted({workerName: undefined, environment: 'preview', output})
+        )
+
+        expect(errorMessage(error)).toBe(message)
       })
     )
   })

@@ -1,4 +1,5 @@
 import {warning} from '@actions/core'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
@@ -27,7 +28,9 @@ const SUPPORTED_EVENT_NAMES = new Set<string>([
   'workflow_run'
 ] as const satisfies ReadonlyArray<WebhookEventName>)
 
+/** Why a run was cut short, as its warning words it. */
 const CANCELLED = 'The run was cancelled'
+const CHECK_FAILED = 'A check failed'
 
 const FORK_MESSAGE =
   'Deploying a commit from a fork is not supported: its code would run with your Cloudflare API token.'
@@ -45,58 +48,73 @@ class DeployError extends Schema.TaggedError<
 }) {}
 
 /** Records it, or says where to delete it by hand. */
-const recordCancelledDeployment = Effect.fn('recordCancelledDeployment')(
-  function* (deployment: RecordedDeployment, gitHubEnvironment: string) {
+const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
+  function* (
+    deployment: RecordedDeployment,
+    gitHubEnvironment: string,
+    why: string
+  ) {
     yield* createGitHubDeployment({
       deployment,
-      // Asked again: the first check may not have been answered yet.
+      // Asked again: the first check may have failed, or not been answered.
       environment: yield* checkEnvironment(gitHubEnvironment),
       state: DeploymentStatusState.Error
     })
     warning(
-      `${CANCELLED} after Wrangler deployed ${deployment.url}. Its GitHub Deployment is marked as an error, and the delete action can find it.`
+      `${why} after Wrangler deployed ${deployment.url}. Its GitHub Deployment is marked as an error, and the delete action can find it.`
     )
   },
-  (effect, {logUrl}) =>
+  (effect, {url, logUrl}, _gitHubEnvironment, why) =>
+    effect.pipe(
+      Effect.catchTag('GitHubDeploymentStatusError', error =>
+        Effect.sync(() => {
+          warning(
+            `${why} after Wrangler deployed ${url}. It has a GitHub Deployment, so the delete action can find it, but marking that as an error failed. Reason: ${errorMessage(error)}`
+          )
+        })
+      ),
+      Effect.catch(error =>
+        Effect.sync(() => {
+          warning(
+            `${why}, and recording what Wrangler deployed failed, so the delete action can't find it. Delete it in Cloudflare: ${logUrl} Reason: ${errorMessage(error)}`
+          )
+        })
+      )
+    )
+)
+
+/**
+ * Records the deployment of a run cut short, if it made one, which no comment
+ * or later step will: without a GitHub Deployment the delete action could
+ * never find it. The run is ending, so a failure can only be a warning.
+ */
+const recordStopped = Effect.fn('recordStopped')(
+  function* (
+    find: Effect.Effect<RecordedDeployment | undefined, Error>,
+    gitHubEnvironment: string,
+    why: string
+  ) {
+    const deployment = yield* find
+    if (deployment) {
+      yield* recordStoppedDeployment(deployment, gitHubEnvironment, why)
+    }
+  },
+  (effect, _find, _gitHubEnvironment, why) =>
     Effect.catch(effect, error =>
       Effect.sync(() => {
         warning(
-          `${CANCELLED}, and recording what Wrangler deployed failed, so the delete action may never find it. Delete it in Cloudflare: ${logUrl} Reason: ${errorMessage(error)}`
+          `${why}, and Wrangler may have left a deployment on Cloudflare that is not recorded, so the delete action can't find it. Reason: ${errorMessage(error)}`
         )
       })
     )
 )
 
 /**
- * Records the deployment of a cancelled run, if it made one, which no comment
- * or later step will: without a GitHub Deployment the delete action could
- * never find it. The run is ending, so a failure can only be a warning.
- */
-const recordCancelled = Effect.fn('recordCancelled')(
-  function* (
-    find: Effect.Effect<RecordedDeployment | undefined, Error>,
-    gitHubEnvironment: string
-  ) {
-    const deployment = yield* find
-    if (deployment) {
-      yield* recordCancelledDeployment(deployment, gitHubEnvironment)
-    }
-  },
-  Effect.catch(error =>
-    Effect.sync(() => {
-      warning(
-        `${CANCELLED}, and Cloudflare didn't say whether Wrangler had deployed. If it had, the delete action can't find that deployment. Reason: ${errorMessage(error)}`
-      )
-    })
-  )
-)
-
-/**
  * Runs the deploy step beside the environment check and the pull request
  * lookup, which don't need the deployment. Either failing interrupts the
- * deploy, which stops wrangler — so a missing environment stops the upload
- * instead of leaving an orphaned Cloudflare deployment behind. A cancel stops
- * all three, and records what wrangler had already deployed.
+ * deploy, which stops wrangler, and a cancel stops all three. What wrangler had
+ * already deployed by then is recorded. A deploy step that fails by itself
+ * records nothing.
  */
 const deployAndCheck = <E, R>({
   deploy,
@@ -115,13 +133,26 @@ const deployAndCheck = <E, R>({
         deploy.pipe(
           Effect.provideService(TrackDeployment, tracked => {
             find = tracked
-          })
+          }),
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              find = Effect.undefined
+            })
+          )
         ),
         checkEnvironment(gitHubEnvironment),
         pullRequestToComment(pullRequestNumber)
       ],
       {concurrency: 'unbounded'}
-    ).pipe(Effect.onInterrupt(() => recordCancelled(find, gitHubEnvironment)))
+    ).pipe(
+      Effect.onError(cause =>
+        recordStopped(
+          find,
+          gitHubEnvironment,
+          Cause.hasInterruptsOnly(cause) ? CANCELLED : CHECK_FAILED
+        )
+      )
+    )
   })
 
 /**
