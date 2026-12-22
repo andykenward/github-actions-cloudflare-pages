@@ -204,7 +204,7 @@ sequenceDiagram
 
 The GitHub Deployment is created even when the comment fails: without it the delete action could never find the Cloudflare deployment.
 
-A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `runAction`. A failed environment check or pull request lookup interrupts only the deploy step, and is then handled the same way (`recordStopped`), except that the step fails with the check's reason. So is a deploy step that crashes, or whose wrangler runs past `WranglerTimeout` (`WranglerTimeoutError`); any other failure of the deploy step records nothing:
+A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `runAction`. A failed environment check or pull request lookup interrupts only the deploy step, and is then handled the same way (`recordStopped`), except that the step fails with the check's reason. So is a deploy step that crashes, or whose wrangler runs past `WranglerTimeout` (`WranglerTimeoutError`); any other failure of the deploy step records nothing. The record uses the environment check's answer, and asks GitHub again only when that check failed or was still waiting:
 
 ```mermaid
 flowchart TD

@@ -53,20 +53,19 @@ class DeployError extends Schema.TaggedError<
 const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
   function* (
     deployment: RecordedDeployment,
-    gitHubEnvironment: string,
+    environment: ReturnType<typeof checkEnvironment>,
     why: string
   ) {
     yield* createGitHubDeployment({
       deployment,
-      // Asked again: the first check may have failed, or not been answered.
-      environment: yield* checkEnvironment(gitHubEnvironment),
+      environment: yield* environment,
       state: DeploymentStatusState.Error
     })
     warning(
       `${why} after Wrangler deployed ${deployment.url}. Its GitHub Deployment is marked as an error, and the delete action can find it.`
     )
   },
-  (effect, {url, logUrl}, _gitHubEnvironment, why) =>
+  (effect, {url, logUrl}, _environment, why) =>
     effect.pipe(
       Effect.catchTag('GitHubDeploymentStatusError', error =>
         Effect.sync(() => {
@@ -93,16 +92,16 @@ const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
 const recordStopped = Effect.fn('recordStopped')(
   function* (
     find: Effect.Effect<RecordedDeployment | undefined, Error>,
-    gitHubEnvironment: string,
+    environment: ReturnType<typeof checkEnvironment>,
     why: string
   ) {
     const deployment = yield* find
     if (deployment) {
-      yield* recordStoppedDeployment(deployment, gitHubEnvironment, why)
+      yield* recordStoppedDeployment(deployment, environment, why)
     }
   },
   // The whole cause: a bug on the way here must not hide what may be left.
-  (effect, _find, _gitHubEnvironment, why) =>
+  (effect, _find, _environment, why) =>
     Effect.catchCause(effect, cause =>
       Effect.sync(() => {
         warning(
@@ -132,6 +131,8 @@ const deployAndCheck = <E, R>({
   Effect.suspend(() => {
     let find: Effect.Effect<RecordedDeployment | undefined, Error> =
       Effect.undefined
+    // Asked again for a record only if the check failed or wasn't answered.
+    let environment = checkEnvironment(gitHubEnvironment)
     let why = CHECK_FAILED
     return Effect.all(
       [
@@ -152,7 +153,13 @@ const deployAndCheck = <E, R>({
             })
           )
         ),
-        checkEnvironment(gitHubEnvironment),
+        environment.pipe(
+          Effect.tap(found =>
+            Effect.sync(() => {
+              environment = Effect.succeed(found)
+            })
+          )
+        ),
         pullRequestToComment(pullRequestNumber)
       ],
       {concurrency: 'unbounded'}
@@ -160,7 +167,7 @@ const deployAndCheck = <E, R>({
       Effect.onError(cause =>
         recordStopped(
           find,
-          gitHubEnvironment,
+          environment,
           Cause.hasInterruptsOnly(cause) ? CANCELLED : why
         )
       )

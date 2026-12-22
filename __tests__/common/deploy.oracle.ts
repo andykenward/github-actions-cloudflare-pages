@@ -77,7 +77,8 @@
  * and it refuses a comment over the limit as GitHub does. The driver writes
  * the event file a runner would, and its deploy step uploads until every
  * request has been answered, so a failed lookup finds it unfinished, unless
- * GitHub holds its answers to the checks: then they come at the cut, or never.
+ * GitHub holds its answers to the checks: then they come at the cut, one after
+ * the other, or never. An environment it gave is not asked for again.
  * An upload counts as stopped only once its signal says so. A step that runs out
  * of time fails with what the real `runWrangler` fails with. The run's moments
  * are in one order, uploading, created, reported, over, and the model asks what
@@ -253,6 +254,8 @@ type History = {
    * the cut, so a check that fails is what cuts the run short, or past it.
    */
   held: 'no' | 'until the cut' | 'past the cut'
+  /** Which check GitHub answers first, of those it holds until the cut. */
+  answersFirst: 'the environment' | 'the lookup'
   /** Whether Cloudflare says what it has, asked before wrangler's report. */
   cloudflare: 'answers' | 'gives no answer' | 'answers nonsense'
   /** What GitHub refuses of the record of a run cut short. */
@@ -532,6 +535,7 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
     'recording'
   ),
   held: fc.constantFrom('no', 'no', 'until the cut', 'past the cut'),
+  answersFirst: fc.constantFrom('the environment', 'the lookup'),
   cloudflare: fc.constantFrom(
     'answers',
     'answers',
@@ -890,6 +894,37 @@ const rowTarget = (history: History): Target => {
     : {is: 'pull request', id: first}
 }
 
+/** The order of the moments a run can end at, before its comment. */
+const MOMENTS = {uploading: 0, stopping: 0, created: 1, reported: 2} as const
+
+const isMoment = (cut: History['cut']): cut is keyof typeof MOMENTS =>
+  cut in MOMENTS
+
+/**
+ * Whether the deploy step ends by itself before the cut. In the same moment the
+ * cut comes first.
+ */
+const endsItself = ({deploy, ends, cut}: History) =>
+  deploy !== 'succeeds' && (!isMoment(cut) || MOMENTS[ends] < MOMENTS[cut])
+
+/**
+ * Whether GitHub answered the environment check before the run ended: not when
+ * it still held the answer then, or when a lookup it answered first failed.
+ */
+const isEnvironmentKnown = (history: History) => {
+  const {held, cut, answersFirst} = history
+  if (held === 'no') {
+    return true
+  }
+  const isCancelledFirst =
+    held === 'past the cut' && (isMoment(cut) || cut === 'over')
+  return (
+    !endsItself(history) &&
+    !isCancelledFirst &&
+    (answersFirst === 'the environment' || rowTarget(history).is !== 'failure')
+  )
+}
+
 /**
  * What Cloudflare has, and wrangler has reported, when the run is cut short, or
  * the deploy step ends by itself.
@@ -940,7 +975,10 @@ const leftAt = (history: History, cut: keyof typeof CUTS): Left => {
       return {isUploaded, told: 'refused', naming: [logUrl, REFUSALS[type]]}
     }
     case 'the environment': {
-      return {isUploaded, told: 'refused', naming: [logUrl, REFUSAL]}
+      // Refused only from the second time on, so an answer in hand is enough.
+      return isEnvironmentKnown(history)
+        ? {isUploaded, told: 'recorded', naming: [url]}
+        : {isUploaded, told: 'refused', naming: [logUrl, REFUSAL]}
     }
     case 'the data':
     case 'the payload':
@@ -961,19 +999,6 @@ const failureOf = (history: History, target: Target): Target | undefined => {
   }
   return target.is === 'failure' ? target : undefined
 }
-
-/** The order of the moments a run can end at, before its comment. */
-const MOMENTS = {uploading: 0, stopping: 0, created: 1, reported: 2} as const
-
-const isMoment = (cut: History['cut']): cut is keyof typeof MOMENTS =>
-  cut in MOMENTS
-
-/**
- * Whether the deploy step ends by itself before the cut. In the same moment the
- * cut comes first.
- */
-const endsItself = ({deploy, ends, cut}: History) =>
-  deploy !== 'succeeds' && (!isMoment(cut) || MOMENTS[ends] < MOMENTS[cut])
 
 /**
  * How a deploy step that ends by itself ends the run. A failure it reports is
@@ -1242,12 +1267,25 @@ const reachOf = (
       history.environment === 'exists' &&
       history.record === 'the environment' &&
       left?.told === 'refused',
+    'cancelled and GitHub refuses the environment it already gave':
+      isCancelled &&
+      history.record === 'the environment' &&
+      left?.told === 'recorded',
     'cancelled and GitHub gives the record no id':
       isCancelled && left?.told === 'refused' && left.naming.includes(NO_ID),
     'cancelled and GitHub refuses the status':
       isCancelled && left?.told === 'without status',
     'a check that fails once Cloudflare has the deployment':
       failsLate && history.cut !== 'over' && left.told === 'recorded',
+    'a lookup that fails after GitHub gave the environment':
+      failsLate &&
+      history.record === 'the environment' &&
+      left.told === 'recorded',
+    'a lookup that fails before GitHub gives the environment':
+      failsLate &&
+      history.environment === 'exists' &&
+      history.record === 'the environment' &&
+      left.told === 'refused',
     'a check that fails once the deploy step is over':
       failsLate && history.cut === 'over' && left.told === 'recorded',
     'a missing environment once Cloudflare has the deployment':
@@ -1393,7 +1431,7 @@ type Sent = {
   /** Whether the history's cut has come. */
   isCut: boolean
   /** The requests GitHub holds, each called to answer it. */
-  holding: Array<() => void>
+  holding: Array<{check: History['answersFirst']; answer: () => void}>
   /** Cancels the run, as the runner's signal does. */
   cancel: () => void
 }
@@ -1679,7 +1717,10 @@ const gitHubFetch =
       (isEnvironmentCheck(query) && sent.environmentCount === 1)
     if (!sent.isAnswering && isCheck) {
       await new Promise<void>(resolve => {
-        sent.holding.push(resolve)
+        sent.holding.push({
+          check: isLookup(query) ? 'the lookup' : 'the environment',
+          answer: resolve
+        })
       })
     }
     sent.inFlight += 1
@@ -1916,20 +1957,31 @@ const answered = async (sent: Sent, signal: AbortSignal) => {
   }
 }
 
-/** GitHub answers what it holds, and from now on at once. */
-const release = (sent: Sent) => {
+/**
+ * GitHub answers what it holds, one check at a time, and from now on at once.
+ */
+const release = async (
+  {answersFirst}: History,
+  sent: Sent,
+  signal: AbortSignal
+) => {
   sent.isAnswering = true
-  for (const answer of sent.holding.splice(0)) {
+  const held = sent.holding.splice(0)
+  const isFirst = ({check}: (typeof held)[number]) => check === answersFirst
+  for (const {answer} of [
+    ...held.filter(request => isFirst(request)),
+    ...held.filter(request => !isFirst(request))
+  ]) {
     answer()
+    await answered(sent, signal)
   }
 }
 
 /** Cuts the run short: with a check's failure, if one was held, or a cancel. */
-const cutShort = async ({held}: History, sent: Sent, signal: AbortSignal) => {
+const cutShort = async (history: History, sent: Sent, signal: AbortSignal) => {
   sent.isCut = true
-  if (held === 'until the cut') {
-    release(sent)
-    await answered(sent, signal)
+  if (history.held === 'until the cut') {
+    await release(history, sent, signal)
   }
   sent.isAnswering = true
   if (!signal.aborted) {
@@ -1993,15 +2045,16 @@ const cutHere = (history: History, sent: Sent) =>
   )
 
 /** What happens a few turns after the deploy step has ended. */
-const afterwards = async ({cut, held}: History, sent: Sent) => {
+const afterwards = async (history: History, sent: Sent) => {
   for (let index = 0; index < QUIET_TURNS; index++) {
     await turn()
   }
-  if (cut === 'over' && held === 'past the cut') {
+  if (history.cut === 'over' && history.held === 'past the cut') {
     sent.isAnswering = true
     sent.cancel()
   } else {
-    release(sent)
+    // The deploy step is over, so nothing aborts it.
+    await release(history, sent, new AbortController().signal)
   }
 }
 
@@ -2724,6 +2777,7 @@ const on = (seed: History, given: Partial<History>): History => {
     environment: 'exists',
     cut: 'never',
     held: 'no',
+    answersFirst: 'the environment',
     cloudflare: 'answers',
     record: 'nothing',
     tracked: 'whole',
@@ -2841,6 +2895,10 @@ const cutsShort: ReadonlyArray<{
   },
   {
     state: 'cancelled and GitHub refuses the environment',
+    given: {cut: 'reported', held: 'past the cut', record: 'the environment'}
+  },
+  {
+    state: 'cancelled and GitHub refuses the environment it already gave',
     given: {cut: 'reported', record: 'the environment'}
   },
   {
@@ -2855,6 +2913,25 @@ const cutsShort: ReadonlyArray<{
     state: 'a check that fails once Cloudflare has the deployment',
     given: {cut: 'created', held: 'until the cut', pullRequestNumber: 9},
     isUnreported: true
+  },
+  {
+    state: 'a lookup that fails after GitHub gave the environment',
+    given: {
+      cut: 'reported',
+      held: 'until the cut',
+      pullRequestNumber: 9,
+      record: 'the environment'
+    }
+  },
+  {
+    state: 'a lookup that fails before GitHub gives the environment',
+    given: {
+      cut: 'reported',
+      held: 'until the cut',
+      answersFirst: 'the lookup',
+      pullRequestNumber: 9,
+      record: 'the environment'
+    }
   },
   {
     state: 'a check that fails once the deploy step is over',
