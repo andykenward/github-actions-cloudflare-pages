@@ -3,14 +3,15 @@ import path from 'node:path'
 
 import {info, setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
-import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 
+import {CreatedLookupInterval} from '@/common/cloudflare/created.js'
 import {createCloudflareDeployment} from '@/common/cloudflare/deployment/create.js'
 import {
   CLOUDFLARE_ACCOUNT_ID,
@@ -22,15 +23,19 @@ import {execFileAsync} from '@/common/utils.js'
 import RESPONSE_NOT_FOUND_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments-not-found.response.json' with {type: 'json'}
 import RESPONSE_DEPLOYMENTS_IDLE from '@/responses/api.cloudflare.com/pages/deployments/deployments.idle.response.json' with {type: 'json'}
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
+import RESPONSE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import {
+  getMockApi,
+  MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENT,
   MOCK_API_PATH_DEPLOYMENTS,
-  onBranch,
   MOCK_DEPLOYMENT_ID,
+  MOCK_PROJECT_NAME,
+  onBranch,
   setMockApi
 } from '@/tests/helpers/api.js'
 import {NoPollDelay} from '@/tests/helpers/layers.js'
-import {wranglerReporting} from '@/tests/helpers/wrangler.js'
+import {interruptedDeploy, wranglerReporting} from '@/tests/helpers/wrangler.js'
 
 const WRANGLER_VERSION = '4.0.0'
 
@@ -457,16 +462,10 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
       expect.assertions(2)
 
       let outputFile = ''
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        (
-          _file: string,
-          _args: ReadonlyArray<string>,
-          {env}: ExecFileOptions
-        ) => {
-          outputFile = env[WRANGLER_OUTPUT_FILE_PATH] ?? ''
-          return Promise.reject(new Error('Command failed'))
-        }
-      )
+      vi.mocked(execFileAsync).mockImplementationOnce((_file, _args, {env}) => {
+        outputFile = env[WRANGLER_OUTPUT_FILE_PATH] ?? ''
+        return Promise.reject(new Error('Command failed'))
+      })
 
       const error = yield* Effect.flip(
         createCloudflareDeployment({
@@ -572,5 +571,101 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
           `<strong>${status.toUpperCase()}</strong>`
         ])
       }).pipe(Effect.provide(TestLayer))
+  )
+})
+
+/** What an interrupted run finds; wrangler writes `contents` as it stops. */
+const interrupted = (contents?: string) =>
+  interruptedDeploy(
+    createCloudflareDeployment({
+      accountId: MOCK_ACCOUNT_ID,
+      projectName: MOCK_PROJECT_NAME,
+      directory: 'dist',
+      branch:
+        RESPONSE_DEPLOYMENTS.result[0]?.deployment_trigger.metadata.branch ??
+        '',
+      wranglerVersion: WRANGLER_VERSION
+    }),
+    contents
+  ).pipe(
+    Effect.provide(CommonLayer),
+    Effect.provideService(CreatedLookupInterval, Duration.zero)
+  )
+
+// oxlint-disable-next-line vitest/prefer-describe-function-title
+describe('createCloudflareDeployment, interrupted', () => {
+  let mockApi: MockApi
+
+  beforeEach(() => {
+    mockApi = getMockApi()
+  })
+
+  afterEach(async () => {
+    mockApi.mockAgent.assertNoPendingInterceptors()
+    await mockApi.mockAgent.close()
+  })
+
+  // No interceptor: asking Cloudflare would fail.
+  it.live.each([
+    {title: 'its URL', url: 'https://1a2b.project.pages.dev'},
+    {title: 'the dashboard when it has no URL', url: undefined}
+  ])('reports the deployment wrangler wrote with $title', ({url}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/pages/view/${MOCK_PROJECT_NAME}/${MOCK_DEPLOYMENT_ID}`
+      const entry = {
+        type: 'pages-deploy-detailed',
+        deployment_id: MOCK_DEPLOYMENT_ID,
+        url
+      }
+
+      expect(yield* interrupted(`${JSON.stringify(entry)}\n`)).toStrictEqual({
+        product: 'Cloudflare Pages',
+        id: MOCK_DEPLOYMENT_ID,
+        url: url ?? logUrl,
+        logUrl,
+        cloudflare: {
+          id: MOCK_DEPLOYMENT_ID,
+          accountId: MOCK_ACCOUNT_ID,
+          projectName: MOCK_PROJECT_NAME
+        }
+      })
+    })
+  )
+
+  it.live("finds this run's deployment on Cloudflare", () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const [first, ...rest] = RESPONSE_DEPLOYMENTS.result
+      mockApi.interceptCloudflare(MOCK_API_PATH_DEPLOYMENTS, {
+        ...RESPONSE_DEPLOYMENTS,
+        result: [{...first, created_on: '2999-01-01T00:00:00Z'}, ...rest]
+      })
+
+      expect(yield* interrupted()).toMatchObject({
+        id: first?.id,
+        url: first?.url
+      })
+    })
+  )
+
+  it.live('fails with the reason when Cloudflare refuses the request', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      for (let index = 0; index < 3; index++) {
+        mockApi.interceptCloudflare(
+          MOCK_API_PATH_DEPLOYMENTS,
+          RESPONSE_UNAUTHORIZED,
+          403
+        )
+      }
+
+      expect(yield* Effect.flip(interrupted())).toMatchObject({
+        _tag: 'CloudflareApiError'
+      })
+    })
   )
 })

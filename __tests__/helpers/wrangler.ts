@@ -11,7 +11,7 @@ import {TrackDeployment} from '@/common/deployment.js'
 import {execFileAsync} from '@/common/utils.js'
 
 /** The `execFileAsync` options a wrangler mock reads. */
-export type ExecFileOptions = {env: NodeJS.ProcessEnv}
+type ExecFileOptions = {env: NodeJS.ProcessEnv}
 
 /**
  * An `execFileAsync` that behaves like wrangler: appends `contents` to

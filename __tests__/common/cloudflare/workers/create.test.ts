@@ -22,7 +22,13 @@ import {
   wranglerOutput
 } from '@/fixtures/wrangler-workers.js'
 import RESPONSE_PREVIEW_NOT_FOUND from '@/responses/api.cloudflare.com/workers/previews-preview-not-found.response.json' with {type: 'json'}
-import {getMockApi, MOCK_ACCOUNT_ID} from '@/tests/helpers/api.js'
+import {
+  getMockApi,
+  MOCK_ACCOUNT_ID,
+  MOCK_API_PATH_WORKERS_PREVIEW,
+  MOCK_PREVIEW_ID,
+  MOCK_WORKER_NAME
+} from '@/tests/helpers/api.js'
 import {interruptedDeploy, wranglerWriting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
@@ -145,7 +151,7 @@ describe('createWorkersDeployment', () => {
   )
 
   describe('when interrupted before wrangler reports', () => {
-    const PREVIEWS = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/worker/previews`
+    const PREVIEWS = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews`
     const LATER = '2999-01-01T00:00:00Z'
     const EARLIER = '2020-01-01T00:00:00Z'
     let mockApi: MockApi
@@ -165,13 +171,16 @@ describe('createWorkersDeployment', () => {
       mockApi.interceptCloudflare(`${PREVIEWS}/feature%2Fx`, {
         success: true,
         errors: null,
-        result: {id: 'preview-id'}
+        result: {id: MOCK_PREVIEW_ID}
       })
-      mockApi.interceptCloudflare(`${PREVIEWS}/preview-id/deployments`, {
-        success: true,
-        errors: null,
-        result: deployments
-      })
+      mockApi.interceptCloudflare(
+        `${MOCK_API_PATH_WORKERS_PREVIEW}/deployments`,
+        {
+          success: true,
+          errors: null,
+          result: deployments
+        }
+      )
     }
 
     it.live("finds this run's deployment by its Preview and tag", () =>
@@ -184,7 +193,10 @@ describe('createWorkersDeployment', () => {
         ])
 
         expect(
-          yield* interrupted({workerName: 'worker', environment: 'preview'})
+          yield* interrupted({
+            workerName: MOCK_WORKER_NAME,
+            environment: 'preview'
+          })
         ).toMatchObject({
           product: 'Cloudflare Workers',
           id: 'mine',
@@ -192,9 +204,9 @@ describe('createWorkersDeployment', () => {
           cloudflare: {
             id: 'mine',
             accountId: MOCK_ACCOUNT_ID,
-            workerName: 'worker',
+            workerName: MOCK_WORKER_NAME,
             environment: 'preview',
-            previewId: 'preview-id'
+            previewId: MOCK_PREVIEW_ID
           }
         })
       })
@@ -209,7 +221,10 @@ describe('createWorkersDeployment', () => {
         }
 
         expect(
-          yield* interrupted({workerName: 'worker', environment: 'preview'})
+          yield* interrupted({
+            workerName: MOCK_WORKER_NAME,
+            environment: 'preview'
+          })
         ).toBeUndefined()
       })
     )
@@ -227,7 +242,10 @@ describe('createWorkersDeployment', () => {
         }
 
         expect(
-          yield* interrupted({workerName: 'worker', environment: 'preview'})
+          yield* interrupted({
+            workerName: MOCK_WORKER_NAME,
+            environment: 'preview'
+          })
         ).toBeUndefined()
       })
     )
@@ -237,7 +255,10 @@ describe('createWorkersDeployment', () => {
       Effect.gen(function* () {
         expect.assertions(1)
         expect(
-          yield* interrupted({workerName: 'worker', environment: 'production'})
+          yield* interrupted({
+            workerName: MOCK_WORKER_NAME,
+            environment: 'production'
+          })
         ).toBeUndefined()
       })
     )

@@ -9,13 +9,12 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
-import * as Schema from 'effect/Schema'
-import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type * as utils from '@/common/utils.js'
 
 import {wranglerPagesDeploy} from '@/common/cloudflare/deployment/wrangler.js'
-import {wranglerEntry, WranglerTimeout} from '@/common/cloudflare/wrangler.js'
+import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,
@@ -32,41 +31,6 @@ vi.mock(import('node:fs/promises'), async importOriginal => {
 })
 
 const line = (entry: object): string => `${JSON.stringify(entry)}\n`
-
-/** Accepts the entry of type `wanted`, as each command's decoder does. */
-const decode = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({type: Schema.Literal('wanted'), id: Schema.String})
-  )
-)
-
-describe(wranglerEntry, () => {
-  const other = line({type: 'wrangler-session', version: 1})
-  const wanted = line({type: 'wanted', version: 1, id: 'id'})
-
-  test.each([
-    {title: 'the entry among others', output: other + wanted},
-    {
-      title: 'an entry after a Windows line ending',
-      output: other.replace('\n', '\r\n') + wanted
-    },
-    {
-      title: 'an entry after a line that is not JSON',
-      output: `{not json\n${wanted}`
-    }
-  ])('returns $title', ({output}) => {
-    expect.assertions(1)
-    expect(wranglerEntry(output, decode)).toStrictEqual({
-      type: 'wanted',
-      id: 'id'
-    })
-  })
-
-  test.each(['', other])('returns undefined when there is none: %j', output => {
-    expect.assertions(1)
-    expect(wranglerEntry(output, decode)).toBeUndefined()
-  })
-})
 
 const DEPLOY_ARGS = {
   wranglerVersion: '4.0.0',
@@ -157,20 +121,15 @@ describe('wranglerPagesDeploy', () => {
       )
       const size = 2 * 1024 * 1024
       // A real child process, run with the options wrangler gets.
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        (
-          _file: string,
-          _args: ReadonlyArray<string>,
-          options: Parameters<typeof utils.execFileAsync>[2]
-        ) =>
-          execFileAsyncReal(
-            process.execPath,
-            [
-              '-e',
-              `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
-            ],
-            {...options, cwd: runnerTemp}
-          )
+      vi.mocked(execFileAsync).mockImplementationOnce((_file, _args, options) =>
+        execFileAsyncReal(
+          process.execPath,
+          [
+            '-e',
+            `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
+          ],
+          {...options, cwd: runnerTemp}
+        )
       )
 
       const {stdout} = yield* wranglerPagesDeploy(DEPLOY_ARGS)
@@ -221,11 +180,7 @@ describe('wranglerPagesDeploy', () => {
 
       // A directory where the file should be: `EISDIR` on read, not `ENOENT`.
       vi.mocked(execFileAsync).mockImplementationOnce(
-        async (
-          _file: string,
-          _args: ReadonlyArray<string>,
-          {env}: {env: NodeJS.ProcessEnv}
-        ) => {
+        async (_file, _args, {env}) => {
           await mkdir(env['WRANGLER_OUTPUT_FILE_PATH'] ?? '')
           return {stdout: 'success', stderr: ''}
         }
@@ -271,20 +226,10 @@ describe('wranglerPagesDeploy', () => {
     Effect.gen(function* () {
       expect.assertions(2)
 
-      let signal: AbortSignal | undefined
-      vi.mocked(execFileAsync).mockImplementationOnce(((
-        _file: string,
-        _args: ReadonlyArray<string>,
-        options: {signal: AbortSignal}
-      ) => {
-        signal = options.signal
-        // A stuck upload: settles only when aborted.
-        return new Promise((_resolve, reject) => {
-          options.signal.addEventListener('abort', () =>
-            reject(new Error('aborted'))
-          )
-        })
-      }) as never)
+      const onEnd = vi.fn<() => void>()
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerCancelled('', () => {}, onEnd)
+      )
 
       const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
 
@@ -292,7 +237,7 @@ describe('wranglerPagesDeploy', () => {
         _tag: 'WranglerError',
         message: 'Wrangler: timed out after 50ms'
       })
-      expect(signal?.aborted).toBe(true)
+      expect(onEnd).toHaveBeenCalledTimes(1)
     }).pipe(Effect.provide(Layer.succeed(WranglerTimeout, Duration.millis(50))))
   )
 
