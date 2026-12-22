@@ -93,7 +93,7 @@ describe('workers on workflow_dispatch', () => {
 
         expect(execFileAsync).toHaveBeenCalledTimes(1)
         expect(notice).toHaveBeenCalledExactlyOnceWith(
-          "No open pull request is headed by branch 'master', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
+          "No open pull request from this repository's branch 'master' was found, so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
         )
         expect(createGitHubDeployment).toHaveBeenCalledExactlyOnceWith({
           // oxlint-disable-next-line typescript/no-unsafe-assignment

@@ -90,7 +90,7 @@ const pullRequestToCommentWorkflowDispatch = Effect.fn(
   )?.id
   if (!nodeId) {
     notice(
-      `No open pull request is headed by branch '${branch}', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one.`
+      `No open pull request from this repository's branch '${branch}' was found, so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one.`
     )
     return
   }

@@ -11,7 +11,7 @@
  * // → fails before `deploy` starts, when a fork's pull request started the run
  * // → comments on nothing, with a notice, when only a fork's `main` has a pull request for a dispatch of `main`
  * // → comments on #12, when workflow_run lists this repository's #12 and a #1 that is in someone's fork
- * // → posts the URLs and the end of the output, when wrangler wrote 10 MB
+ * // → posts the URLs and the end of the output, when all of it doesn't fit
  * // → warns, and records the deployment with no comment id, when GitHub refuses the comment
  * ```
  *
@@ -36,20 +36,23 @@
  * supported, because their code would run with the Cloudflare token). Right
  * pull request: for every other run, the comment goes to the candidate the
  * table names ("Which pull request gets the comment", README.md) and to
- * nothing else; with none, a `pr-number` or a pull request's `workflow_run`
- * fails the step and stops the upload, a dispatch logs a notice, and the
- * others only say so in the step log. A dispatch of a tag has no candidates, and a
- * `workflow_run` that a push started deploys without a comment when it has
- * none (Decision by Andy Kenward, 2026-12-22). A lookup GitHub refuses fails
- * the step. The comment arrives: every comment fits the limit and has every
+ * nothing else; with none, the step log says so, a dispatch adds a notice, and
+ * a `pr-number` or a `workflow_run` fails the step and stops the upload. A
+ * dispatch of a tag has no candidates, one of a branch looks at the first 100
+ * open pull requests on its name, forks' included, and a `workflow_run` that a
+ * push started deploys without a comment when it has none (Decisions by Andy
+ * Kenward, 2026-12-22). A lookup GitHub refuses and a missing GitHub
+ * Environment stop the upload and fail the step too. The comment arrives: every comment fits the limit and has every
  * detail line, both URLs among them. Output shown as is: the comment shows
  * wrangler's output unchanged in one code block that nothing in it can close,
  * or not at all when `wrangler-comment-output` is `false`; one that doesn't
  * fit keeps as much of its end as does, never half a character, under a line
  * that says it was cut. The record matches the comment: every deploy that
- * succeeds records one GitHub Deployment, holding the posted comment's id, or
- * none when GitHub refused it, which only warns ("If posting the comment
- * fails, the step warns and carries on", README.md).
+ * succeeds records one GitHub Deployment, in the environment, with the URL and
+ * a success status, holding the posted comment's id, or none when GitHub
+ * refused it or gave no id. A refusal only warns ("If posting the comment
+ * fails, the step warns and carries on", README.md). A deploy step that fails
+ * fails the run with its own reason, and neither comments nor records.
  *
  * How the oracle knows. A history is this repository's pull requests, those
  * of others that merge its branches, a run, the inputs, wrangler's output and
@@ -64,11 +67,11 @@
  *
  * Limits. The limit is counted in UTF-16 units; GitHub's own message says
  * "characters", so a comment full of emoji may be cut earlier than GitHub
- * needs. A dispatch looks at the first 100 open pull requests on its branch
- * name, forks' included. A `workflow_run` that neither a push nor a pull
- * request started fails with no candidates, as one a pull request started
- * does. The GitHub Environment always exists here, and GitHub always accepts
- * the deployment.
+ * needs. A `workflow_run` that neither a push nor a pull request started fails
+ * with no candidates, as one a pull request started does. GitHub always accepts the deployment. A comment posted without an id
+ * isn't judged for a warning. The check reads backtick fences only, and wants
+ * the shortest safe one when output is cut. Pull requests come in the order
+ * GitHub lists them; a query that asks for another isn't understood.
  */
 
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
@@ -156,6 +159,9 @@ type History = {
   output: Output
   commentOutput: boolean
   product: 'pages' | 'workers'
+  /** How the deploy step ends, once every request has been answered. */
+  deploy: 'succeeds' | 'fails'
+  environment: 'exists' | 'missing'
   /** Whether this repository is itself a fork of another. */
   ownIsFork: boolean
 }
@@ -200,7 +206,14 @@ const run: fc.Arbitrary<Run> = fc.oneof(
     weight: 5,
     arbitrary: fc.record({
       kind: fc.constant('workflow_run' as const),
-      by: fc.constantFrom('push', 'pull_request', 'schedule'),
+      by: fc.constantFrom(
+        'push',
+        'pull_request',
+        'pull_request_target',
+        'schedule',
+        'workflow_dispatch',
+        'workflow_run'
+      ),
       from: fc.constantFrom('own', 'own', 'own', 'fork', 'gone'),
       branch
     })
@@ -223,16 +236,16 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
       open: fc.boolean(),
       current: fc.boolean()
     }),
-    {maxLength: 4}
+    {maxLength: 6}
   ),
-  crowd: fc.constantFrom(0, 0, 1, 96),
+  crowd: fc.constantFrom(0, 0, 0, 1, 96, 99, 100),
   foreign: fc.array(
     fc.record({
       number: fc.integer({min: 1, max: 5}),
       branch,
       current: fc.boolean()
     }),
-    {maxLength: 2}
+    {maxLength: 3}
   ),
   nullEntry: fc.boolean(),
   pullRequestNumber: fc.constantFrom(undefined, undefined, undefined, 1, 2, 9),
@@ -292,6 +305,21 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
   ),
   commentOutput: fc.constantFrom(true, true, true, false),
   product: fc.constantFrom('pages', 'workers'),
+  deploy: fc.constantFrom(
+    'succeeds',
+    'succeeds',
+    'succeeds',
+    'succeeds',
+    'fails'
+  ),
+  environment: fc.constantFrom(
+    'exists',
+    'exists',
+    'exists',
+    'exists',
+    'exists',
+    'missing'
+  ),
   ownIsFork: fc.boolean()
 })
 
@@ -405,7 +433,9 @@ type Target =
   | {is: 'refused'}
   | {is: 'unsupported'}
   /** The step fails; its message holds one of `naming`. */
-  | {is: 'failure'; naming: string}
+  | {is: 'failure'; naming: ReadonlyArray<string>}
+  /** The deploy step fails on its own, and the run fails with its reason. */
+  | {is: 'deploy failed'}
   | {is: 'none'; notice: string | undefined}
   | {is: 'pull request'; id: string}
 
@@ -423,6 +453,9 @@ type Expected = {
 /** The reasons the stand-in GitHub gives for a refused or broken request. */
 const REFUSAL = 'API rate limit exceeded'
 const BREAKAGE = '502'
+/** Why the deploy step fails, when it does. */
+const DEPLOY_FAILURE = 'wrangler exited with code 1'
+const NO_ENVIRONMENT = 'GitHub Environment: Not created for preview'
 
 /** A row of the README's table: who may get the comment, and what else happens. */
 type Row = {
@@ -440,7 +473,14 @@ const NO_MATCH =
 const SEVERAL_MATCHES =
   'Multiple pull requests found in workflow_run event matching head branch and sha'
 
-const rowOf = ({run: event, pulls, pullRequestNumber}: History): Row => {
+const notFound = (number: number | undefined) =>
+  `No pull request node id found for pr-number input: ${number}`
+
+/** The open pull requests a dispatch looks at: the first ones GitHub lists. */
+const LISTED_MAX = 100
+
+const rowOf = (history: History): Row => {
+  const {run: event, pulls, crowd, nullEntry, pullRequestNumber} = history
   const numbered = pulls.map((pull, index) => ({
     ...pull,
     id: pullId(index + 1)
@@ -451,7 +491,7 @@ const rowOf = ({run: event, pulls, pullRequestNumber}: History): Row => {
       candidates: found ? [found.id] : [],
       none: {
         is: 'failure',
-        naming: `No pull request node id found for pr-number input: ${pullRequestNumber}`
+        naming: [notFound(pullRequestNumber)]
       },
       several: 'the first',
       asks: 'by number'
@@ -473,8 +513,14 @@ const rowOf = ({run: event, pulls, pullRequestNumber}: History): Row => {
     }
     case 'workflow_dispatch': {
       const isBranch = event.refType === 'heads'
+      // The crowd, and a null, are listed before these and use up the list.
+      const listed = numbered
+        .filter(pull => pull.open && pull.branch === event.name)
+        .slice(0, Math.max(0, LISTED_MAX - crowd - (nullEntry ? 1 : 0)))
       return {
-        candidates: isBranch ? headed(event.name).map(({id}) => id) : [],
+        candidates: isBranch
+          ? listed.filter(pull => pull.from === 'own').map(({id}) => id)
+          : [],
         none: {is: 'none', notice: event.name},
         several: 'the first',
         asks: isBranch ? 'by branch' : undefined
@@ -485,8 +531,8 @@ const rowOf = ({run: event, pulls, pullRequestNumber}: History): Row => {
         candidates: headed(event.branch)
           .filter(pull => pull.current)
           .map(({id}) => id),
-        none: event.by === 'push' ? quiet : {is: 'failure', naming: NO_MATCH},
-        several: {is: 'failure', naming: SEVERAL_MATCHES},
+        none: event.by === 'push' ? quiet : {is: 'failure', naming: [NO_MATCH]},
+        several: {is: 'failure', naming: [SEVERAL_MATCHES]},
         asks: 'by number'
       }
     }
@@ -505,7 +551,8 @@ const rowOf = ({run: event, pulls, pullRequestNumber}: History): Row => {
 const isForeignHead = ({run: event}: History) =>
   'from' in event && event.from !== 'own'
 
-const targetOf = (history: History): Target => {
+/** What the run's row owes, if nothing but the lookup can fail. */
+const rowTarget = (history: History): Target => {
   const {run: event, lookup, pullRequestNumber} = history
   if (event.kind === 'create' || event.kind === 'delete') {
     return {is: 'unsupported'}
@@ -521,14 +568,14 @@ const targetOf = (history: History): Target => {
     (asks === 'by number' &&
       (pullRequestNumber !== undefined || candidates.length === 1))
   if (looksUp && lookup === 'breaks') {
-    return {is: 'failure', naming: BREAKAGE}
+    return {is: 'failure', naming: [BREAKAGE]}
   }
   if (looksUp && lookup.startsWith('refuses')) {
-    return {is: 'failure', naming: REFUSAL}
+    return {is: 'failure', naming: [REFUSAL]}
   }
   if (looksUp && lookup !== 'answers') {
     return event.kind === 'workflow_run' && pullRequestNumber === undefined
-      ? {is: 'failure', naming: 'workflow_run'}
+      ? {is: 'failure', naming: ['workflow_run']}
       : none
   }
   if (first === undefined) {
@@ -537,6 +584,25 @@ const targetOf = (history: History): Target => {
   return candidates.length > 1 && several !== 'the first'
     ? several
     : {is: 'pull request', id: first}
+}
+
+/**
+ * The run's target. The environment check and the lookup run side by side, so
+ * when both fail either may be the reason given. Both are over before the
+ * deploy step ends, so its own failure is the reason only when they succeed.
+ */
+const targetOf = (history: History): Target => {
+  const target = rowTarget(history)
+  if (target.is === 'refused' || target.is === 'unsupported') {
+    return target
+  }
+  const naming = target.is === 'failure' ? target.naming : []
+  if (history.environment === 'missing') {
+    return {is: 'failure', naming: [NO_ENVIRONMENT, ...naming]}
+  }
+  return target.is !== 'failure' && history.deploy === 'fails'
+    ? {is: 'deploy failed'}
+    : target
 }
 
 const COMMENTS: Record<History['answer'], 'posted' | 'refused' | 'no id'> = {
@@ -549,6 +615,10 @@ const COMMENTS: Record<History['answer'], 'posted' | 'refused' | 'no id'> = {
   'no edge': 'no id',
   'no node': 'no id'
 }
+
+/** Whether a pull request is an open one from this repository's `name`. */
+const isOwnOpen = (name: string) => (pull: Pull) =>
+  pull.open && pull.from === 'own' && pull.branch === name
 
 /** The states a history entered, named once for the laws' histories. */
 const reachOf = (
@@ -566,6 +636,8 @@ const reachOf = (
     event.from === 'own' &&
     pullRequestNumber === undefined
   const commented = target.is === 'pull request'
+  const failsFor = (reason: string) =>
+    target.is === 'failure' && target.naming.includes(reason)
   const states: Record<string, boolean> = {
     'a fork started a workflow_run':
       event.kind === 'workflow_run' && event.from === 'fork',
@@ -579,7 +651,23 @@ const reachOf = (
       event.from === 'own' &&
       history.ownIsFork,
     'a dispatch whose branch only a fork heads':
-      byBranch && target.is === 'none' && crowd > 0,
+      byBranch &&
+      target.is === 'none' &&
+      crowd > 0 &&
+      !pulls.some(isOwnOpen(event.name)),
+    'a dispatch with several of its own':
+      byBranch && commented && pulls.filter(isOwnOpen(event.name)).length > 1,
+    'a dispatch whose own is the last one listed':
+      byBranch &&
+      commented &&
+      crowd === LISTED_MAX - 1 &&
+      isOwnOpen(event.name)(pulls[0]!),
+    'a dispatch whose own comes after the list ends':
+      byBranch &&
+      target.is === 'none' &&
+      lookup === 'answers' &&
+      crowd === LISTED_MAX &&
+      pulls.some(isOwnOpen(event.name)),
     'a dispatch with many fork pull requests before its own':
       byBranch && commented && crowd > 90,
     'a dispatched tag named like a headed branch':
@@ -591,28 +679,32 @@ const reachOf = (
       ),
     'a workflow_run that lists only a pull request in a fork':
       byEvent &&
-      !commented &&
+      !pulls.some(pull => isOwnOpen(event.branch)(pull) && pull.current) &&
       foreign.some(entry => entry.current && entry.branch === event.branch),
     'a workflow_run that lists its own and one in a fork':
       byEvent &&
       commented &&
       foreign.some(entry => entry.current && entry.branch === event.branch),
-    'a workflow_run with several of its own':
-      target.is === 'failure' && target.naming === SEVERAL_MATCHES,
+    'a workflow_run with several of its own': failsFor(SEVERAL_MATCHES),
+    'a push started a workflow_run with several of its own':
+      byEvent && event.by === 'push' && failsFor(SEVERAL_MATCHES),
+    'a dispatch started a workflow_run with none':
+      byEvent && event.by === 'workflow_dispatch' && failsFor(NO_MATCH),
     'a push started a workflow_run with none':
       byEvent && event.by === 'push' && target.is === 'none',
     'a pull request started a workflow_run with none':
-      byEvent &&
-      event.by === 'pull_request' &&
-      target.is === 'failure' &&
-      target.naming === NO_MATCH,
+      byEvent && event.by === 'pull_request' && failsFor(NO_MATCH),
     'a closed pull request':
       event.kind === 'pull_request' &&
       event.action === 'closed' &&
       target.is === 'none',
     'pr-number names no pull request':
-      target.is === 'failure' && target.naming.includes('pr-number'),
-    'a refused lookup': target.is === 'failure' && target.naming === REFUSAL,
+      pullRequestNumber !== undefined &&
+      pullRequestNumber > pulls.length &&
+      failsFor(notFound(pullRequestNumber)),
+    'a refused lookup': failsFor(REFUSAL),
+    'a GitHub Environment that does not exist': failsFor(NO_ENVIRONMENT),
+    'a deploy step that fails': target.is === 'deploy failed',
     'a lookup answered without pull requests':
       lookup.startsWith('has no') &&
       !isForeignHead(history) &&
@@ -713,9 +805,13 @@ const refusal = (type: string, message: string) =>
 
 class ConnectionBroken extends Error {}
 
+/** The input of a GitHub Deployment, as the deploy sends it. */
+type DeploymentInput = {environment: string; refId: string; payload: string}
+
 type Sent = {
   comments: Array<{subject: string; body: string}>
-  records: Array<string>
+  records: Array<DeploymentInput>
+  statuses: Array<{state: string; environment: string; environmentUrl: string}>
   inFlight: number
 }
 
@@ -762,6 +858,9 @@ const answerLookup = ({lookup}: History) => {
 /** Whether a lookup is answered without the pull requests it asked for. */
 const isBare = ({lookup}: History) => lookup.startsWith('has no')
 
+/** Whether a query asks for pull requests. */
+const isLookup = (query: string) => /\bpullRequests?\(/u.test(query)
+
 /**
  * What is left of a request's `data`. The fields are nullable in GitHub's
  * schema, all the way up, so an answer may stop at any of them.
@@ -774,7 +873,7 @@ const dataLeft = (
   if (query.includes('addComment')) {
     return answer === 'no data' ? undefined : data
   }
-  if (!/\bpullRequests?\(/u.test(query)) {
+  if (!isLookup(query)) {
     return data
   }
   if (lookup === 'has no data') {
@@ -792,7 +891,12 @@ const resolvers = (history: History, sent: Sent) => {
       }
       return {
         id: 'R_own',
-        environment: {id: 'EN_1', name: 'preview'},
+        environment: ({name: wanted}: {name: string}) => {
+          if (history.environment === 'missing' || wanted !== 'preview') {
+            throw refusal('NOT_FOUND', `no environment ${wanted}`)
+          }
+          return {id: 'EN_1', name: wanted}
+        },
         ref: {id: 'REF_1'},
         pullRequest: ({number}: {number: number}) => {
           answerLookup(history)
@@ -835,10 +939,10 @@ const resolvers = (history: History, sent: Sent) => {
           return {
             nodes: isBare(history)
               ? undefined
-              : [
-                  ...(history.nullEntry ? [undefined] : []),
-                  ...listed.slice(0, history.nullEntry ? first - 1 : first)
-                ],
+              : [...(history.nullEntry ? [undefined] : []), ...listed].slice(
+                  0,
+                  first
+                ),
             totalCount: listed.length,
             pageInfo: {hasNextPage: listed.length > first, endCursor: 'end'}
           }
@@ -876,11 +980,14 @@ const resolvers = (history: History, sent: Sent) => {
         }
       }
     },
-    createDeployment: ({input}: {input: {payload: string}}) => {
-      sent.records.push(input.payload)
+    createDeployment: ({input}: {input: DeploymentInput}) => {
+      sent.records.push(input)
       return {deployment: {id: 'DE_1'}}
     },
-    createDeploymentStatus: () => ({clientMutationId: 'status'})
+    createDeploymentStatus: ({input}: {input: Sent['statuses'][number]}) => {
+      sent.statuses.push(input)
+      return {clientMutationId: 'status'}
+    }
   }
 }
 
@@ -916,6 +1023,7 @@ const gitHubFetch =
       // A lookup that fails for two reasons, only one of them "not found".
       if (
         history.lookup === 'refuses twice' &&
+        isLookup(query) &&
         reasons.some(({type}) => type === 'NOT_FOUND')
       ) {
         reasons.push({type: 'RATE_LIMITED', path: undefined, message: REFUSAL})
@@ -1079,7 +1187,7 @@ const turn = () =>
     setImmediate(resolve)
   })
 
-type Upload = 'not started' | 'stopped' | 'finished'
+type Upload = 'not started' | 'stopped' | 'finished' | 'failed'
 
 /** An upload that lasts until every request the deploy sent has been answered. */
 const uploading = (sent: Sent, upload: {state: Upload}) =>
@@ -1099,6 +1207,21 @@ const uploading = (sent: Sent, upload: {state: Upload}) =>
     }
   })
 
+/** The deploy step: an upload that then succeeds or fails, by the history. */
+const deployStep = (history: History, sent: Sent, upload: {state: Upload}) =>
+  uploading(sent, upload).pipe(
+    Effect.flatMap(() => {
+      if (history.deploy === 'fails') {
+        upload.state = 'failed'
+        return Effect.fail(DEPLOY_FAILURE)
+      }
+      return Effect.succeed({
+        deployment: DEPLOYMENTS[history.product],
+        wranglerOutput: outputOf(history)
+      })
+    })
+  )
+
 type Outcome = {ok: true} | {ok: false; tag: string; message: string}
 
 const outcomeOf = (exit: Exit.Exit<unknown, unknown>): Outcome => {
@@ -1114,9 +1237,24 @@ const outcomeOf = (exit: Exit.Exit<unknown, unknown>): Outcome => {
 const logged = (log: typeof info | typeof notice) =>
   vi.mocked(log).mock.calls.map(([message]) => String(message))
 
-/** The comment id a payload records, or `undefined`. */
-const recordedId = (payload: string) =>
-  (JSON.parse(payload) as {commentId?: string}).commentId
+/** What a GitHub Deployment and its status say, in one value. */
+const recordOf = ({records, statuses}: Sent) =>
+  records.map(({environment, refId, payload}, index) => {
+    const {commentId, url} = JSON.parse(payload) as {
+      commentId?: string
+      url?: string
+    }
+    const status = statuses[index]
+    return {
+      comment: commentId ?? 'no comment',
+      environment,
+      refId,
+      url: url ?? 'no url',
+      status: status
+        ? `${status.state} in ${status.environment} at ${status.environmentUrl}`
+        : 'no status'
+    }
+  })
 
 /** Loaded per history, so a module that fails to load is observed. */
 const loadDeploy = async () => {
@@ -1134,7 +1272,12 @@ const driver = async (
   observe: (checkpoint: string, value: unknown) => void
 ) => {
   const loaded = await loadDeploy()
-  const sent: Sent = {comments: [], records: [], inFlight: 0}
+  const sent: Sent = {
+    comments: [],
+    records: [],
+    statuses: [],
+    inFlight: 0
+  }
   const upload: {state: Upload} = {state: 'not started'}
   vi.mocked(info).mockClear()
   vi.mocked(notice).mockClear()
@@ -1151,12 +1294,7 @@ const driver = async (
               // Suspended, so a call that throws is observed as a defect.
               Effect.suspend(() =>
                 loaded.runDeploy({
-                  deploy: uploading(sent, upload).pipe(
-                    Effect.as({
-                      deployment: DEPLOYMENTS[history.product],
-                      wranglerOutput: outputOf(history)
-                    })
-                  ),
+                  deploy: deployStep(history, sent, upload),
                   gitHubEnvironment: 'preview',
                   pullRequestNumber: history.pullRequestNumber,
                   wranglerCommentOutput: history.commentOutput
@@ -1170,10 +1308,7 @@ const driver = async (
   observe('upload', upload.state)
   observe('outcome', outcome)
   observe('comments', sent.comments)
-  observe(
-    'records',
-    sent.records.map(payload => recordedId(payload) ?? 'no comment')
-  )
+  observe('records', recordOf(sent))
   observe('infos', logged(info))
   observe('notices', logged(notice))
   observe('warnings', logged(warning))
@@ -1187,7 +1322,7 @@ type Seen = {
   upload: Upload
   outcome: Outcome
   comments: Sent['comments']
-  records: ReadonlyArray<string>
+  records: ReturnType<typeof recordOf>
   infos: ReadonlyArray<string>
   notices: ReadonlyArray<string>
   warnings: ReadonlyArray<string>
@@ -1265,7 +1400,8 @@ const loggedDiffers = ({infos}: Seen, owed: boolean) =>
 const checkTarget: Check = (history, trace, {target}) => {
   const seen = seenIn(trace)
   switch (target.is) {
-    case 'refused': {
+    case 'refused':
+    case 'deploy failed': {
       return pass
     }
     case 'unsupported': {
@@ -1282,7 +1418,7 @@ const checkTarget: Check = (history, trace, {target}) => {
       return checkFailed(
         LAW_TARGET,
         seen,
-        message => message.includes(target.naming),
+        message => target.naming.some(reason => message.includes(reason)),
         ['not started', 'stopped']
       )
     }
@@ -1367,6 +1503,12 @@ const isHigh = (unit: string | undefined) =>
   /^[\uD800-\uDBFF]$/.test(unit ?? '')
 const isLow = (unit: string | undefined) => /^[\uDC00-\uDFFF]$/.test(unit ?? '')
 
+/**
+ * The line above a cut output, and the only thing between the heading and the
+ * block: short, and plain words, so none of the output leaks out of its block.
+ */
+const CUT_NOTE = /^(?=.{1,200}\n$)[A-Za-z ,.']*\bcut\b[A-Za-z ,.']*\n$/u
+
 /** A cut output: its end, whole characters only, and as much as there is room for. */
 const checkCut = (
   output: string,
@@ -1374,8 +1516,8 @@ const checkCut = (
   before: string,
   room: number
 ) => {
-  if (!/\bcut\b/u.test(before)) {
-    return outputViolation('nothing says the output was cut')
+  if (!CUT_NOTE.test(before.slice(OUTPUT_HEADING.length + 3))) {
+    return outputViolation('no one short line of prose says the output was cut')
   }
   if (!output.endsWith(text) || text.length === output.length) {
     return outputViolation('the code block does not show the end of the output')
@@ -1427,15 +1569,31 @@ const checkOutput: Check = (_history, trace, expected) => {
   )
 }
 
-const checkRecord: Check = (_history, trace, {target, comment}) => {
+const checkRecord: Check = (history, trace, {target, comment}) => {
+  if (target.is === 'deploy failed') {
+    return checkFailed(
+      LAW_RECORD,
+      seenIn(trace),
+      message => message === DEPLOY_FAILURE,
+      ['failed']
+    )
+  }
   if (target.is !== 'none' && target.is !== 'pull request') {
     return pass
   }
+  const {url} = DEPLOYMENTS[history.product]
+  const environment = 'preview'
   const {outcome, records, warnings} = seenIn(trace)
   const verdict =
     differs('outcome', LAW_RECORD, outcome, {ok: true}) ??
     differs('records', LAW_RECORD, records, [
-      comment === 'posted' ? COMMENT_ID : 'no comment'
+      {
+        comment: comment === 'posted' ? COMMENT_ID : 'no comment',
+        environment,
+        refId: 'REF_1',
+        url,
+        status: `SUCCESS in ${environment} at ${url}`
+      }
     ])
   if (verdict || comment === 'no id') {
     return verdict ?? pass
@@ -1456,21 +1614,37 @@ const checkRecord: Check = (_history, trace, {target, comment}) => {
 
 // --- Properties --------------------------------------------------------------
 
-const base = (overrides: Partial<History> = {}): History => ({
-  run: {kind: 'pull_request', from: 'own', action: 'opened'},
-  pulls: [],
-  crowd: 0,
-  foreign: [],
-  nullEntry: false,
-  pullRequestNumber: undefined,
-  lookup: 'answers',
-  answer: 'posted',
-  output: {size: 'short', text: ['x']},
-  commentOutput: true,
-  product: 'pages',
-  ownIsFork: false,
-  ...overrides
-})
+/**
+ * A generated history made to enter a state. What the state doesn't depend on
+ * keeps varying: the product, the output, the null entry, and the pull requests
+ * beside those given, except more of the run's own candidates.
+ */
+const on = (seed: History, given: Partial<History> = {}): History => {
+  const event: Run = given.run ?? {
+    kind: 'pull_request',
+    from: 'own',
+    action: 'opened'
+  }
+  const name =
+    ('name' in event && event.name) || ('branch' in event && event.branch)
+  const others = seed.pulls.filter(
+    pull => !(pull.open && pull.from === 'own' && pull.branch === name)
+  )
+  return {
+    ...seed,
+    crowd: 0,
+    pullRequestNumber: undefined,
+    lookup: 'answers',
+    answer: 'posted',
+    commentOutput: true,
+    deploy: 'succeeds',
+    environment: 'exists',
+    ...given,
+    run: event,
+    pulls: [...(given.pulls ?? []), ...others].slice(0, 6),
+    foreign: [...(given.foreign ?? []), ...seed.foreign].slice(0, 3)
+  }
+}
 
 const dispatchOf = (
   name: string,
@@ -1504,14 +1678,14 @@ const constructed = [
   {
     name: "a fork's pull request opens",
     enters: ["a fork's pull request"],
-    build: (): History =>
-      base({run: {kind: 'pull_request', from: 'fork', action: 'opened'}})
+    build: (seed: History): History =>
+      on(seed, {run: {kind: 'pull_request', from: 'fork', action: 'opened'}})
   },
   {
     name: "a fork's pull request started a workflow_run, with pr-number",
     enters: ['a fork started a workflow_run', 'a fork with pr-number set'],
-    build: (): History =>
-      base({
+    build: (seed: History): History =>
+      on(seed, {
         run: workflowRunOf('pull_request', 'fork'),
         pulls: [ownPull('dev')],
         pullRequestNumber: 1
@@ -1520,35 +1694,37 @@ const constructed = [
   {
     name: 'the head repository was deleted',
     enters: ['a head whose repository is gone'],
-    build: (): History => base({run: workflowRunOf('pull_request', 'gone')})
+    build: (seed: History): History =>
+      on(seed, {run: workflowRunOf('pull_request', 'gone')})
   },
   {
     name: 'an own pull request where this repository is a fork',
     enters: ['an own pull request in a repository that is a fork'],
-    build: (): History => base({ownIsFork: true})
+    build: (seed: History): History => on(seed, {ownIsFork: true})
   },
   {
     name: "a dispatch of main, headed by a fork's main",
     enters: ['a dispatch whose branch only a fork heads'],
-    build: (): History => base({run: dispatchOf('main'), crowd: 1})
+    build: (seed: History): History =>
+      on(seed, {run: dispatchOf('main'), crowd: 1})
   },
   {
     name: 'a dispatch of dev, with 96 from forks before its own',
     enters: ['a dispatch with many fork pull requests before its own'],
-    build: (): History =>
-      base({run: dispatchOf('dev'), crowd: 96, pulls: [ownPull('dev')]})
+    build: (seed: History): History =>
+      on(seed, {run: dispatchOf('dev'), crowd: 96, pulls: [ownPull('dev')]})
   },
   {
     name: 'a dispatch of tag v1, beside a branch v1',
     enters: ['a dispatched tag named like a headed branch'],
-    build: (): History =>
-      base({run: dispatchOf('v1', 'tags'), pulls: [ownPull('v1')]})
+    build: (seed: History): History =>
+      on(seed, {run: dispatchOf('v1', 'tags'), pulls: [ownPull('v1')]})
   },
   {
     name: "a workflow_run that lists only #1 of someone's fork",
     enters: ['a workflow_run that lists only a pull request in a fork'],
-    build: (): History =>
-      base({
+    build: (seed: History): History =>
+      on(seed, {
         run: workflowRunOf('push'),
         pulls: [{...ownPull('main'), open: false}],
         foreign: [foreignPull(1)]
@@ -1557,8 +1733,8 @@ const constructed = [
   {
     name: "a workflow_run that lists its own #1 and a fork's #5",
     enters: ['a workflow_run that lists its own and one in a fork'],
-    build: (): History =>
-      base({
+    build: (seed: History): History =>
+      on(seed, {
         run: workflowRunOf('pull_request'),
         pulls: [ownPull('dev')],
         foreign: [foreignPull(5)]
@@ -1567,8 +1743,8 @@ const constructed = [
   {
     name: 'a workflow_run with two of its own',
     enters: ['a workflow_run with several of its own'],
-    build: (): History =>
-      base({
+    build: (seed: History): History =>
+      on(seed, {
         run: workflowRunOf('pull_request'),
         pulls: [ownPull('dev'), ownPull('dev')]
       })
@@ -1576,13 +1752,13 @@ const constructed = [
   {
     name: 'a push started a workflow_run, and no pull request',
     enters: ['a push started a workflow_run with none'],
-    build: (): History => base({run: workflowRunOf('push')})
+    build: (seed: History): History => on(seed, {run: workflowRunOf('push')})
   },
   {
     name: 'a pull request started a workflow_run, and moved on',
     enters: ['a pull request started a workflow_run with none'],
-    build: (): History =>
-      base({
+    build: (seed: History): History =>
+      on(seed, {
         run: workflowRunOf('pull_request'),
         pulls: [{...ownPull('dev'), current: false}]
       })
@@ -1590,62 +1766,71 @@ const constructed = [
   {
     name: 'a pull request closes',
     enters: ['a closed pull request'],
-    build: (): History =>
-      base({run: {kind: 'pull_request', from: 'own', action: 'closed'}})
+    build: (seed: History): History =>
+      on(seed, {run: {kind: 'pull_request', from: 'own', action: 'closed'}})
   },
   {
     name: 'pr-number 9 of 1',
     enters: ['pr-number names no pull request'],
-    build: (): History => base({pulls: [ownPull('dev')], pullRequestNumber: 9})
+    build: (seed: History): History =>
+      on(seed, {pulls: [ownPull('dev')], pullRequestNumber: 9})
   },
   {
     name: 'GitHub refuses the lookup of pr-number 1',
     enters: ['a refused lookup'],
-    build: (): History =>
-      base({pulls: [ownPull('dev')], pullRequestNumber: 1, lookup: 'refuses'})
+    build: (seed: History): History =>
+      on(seed, {
+        pulls: [ownPull('dev')],
+        pullRequestNumber: 1,
+        lookup: 'refuses'
+      })
   },
   {
     name: 'a create event',
     enters: ['an unsupported event'],
-    build: (): History => base({run: {kind: 'create', name: 'dev'}})
+    build: (seed: History): History =>
+      on(seed, {run: {kind: 'create', name: 'dev'}})
   },
   {
     name: 'the longest output that fits',
     enters: ['a comment with output that just fits'],
-    build: (): History => base({output: longOutput('x', 0)})
+    build: (seed: History): History => on(seed, {output: longOutput('x', 0)})
   },
   {
     name: 'one character over',
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('x', 1)})
+    build: (seed: History): History => on(seed, {output: longOutput('x', 1)})
   },
   {
     name: 'a long output of emoji',
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('🌎', 200)})
+    build: (seed: History): History => on(seed, {output: longOutput('🌎', 200)})
   },
   {
     name: 'a long output of emoji, cut one unit later',
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('🌎', 200, ['x'])})
+    build: (seed: History): History =>
+      on(seed, {output: longOutput('🌎', 200, ['x'])})
   },
   ...[[], ['x'], ['x', 'x']].map(tail => ({
     name: `a long output of emoji between letters, then ${tail.length} more`,
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('🌎x', 200, tail)})
+    build: (seed: History): History =>
+      on(seed, {output: longOutput('🌎x', 200, tail)})
   })),
   {
     name: 'a long output of the last one-unit character',
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('\uFFFF', 200)})
+    build: (seed: History): History =>
+      on(seed, {output: longOutput('\uFFFF', 200)})
   },
   ...(['pr-number', 'dispatch'] as const).flatMap(kind =>
     (['has no nodes', 'has no repository', 'has no data'] as const).map(
       lookup => ({
         name: `the lookup of a ${kind} ${lookup}`,
         enters: ['a lookup answered without pull requests'],
-        build: (): History =>
-          base({
+        build: (seed: History): History =>
+          on(seed, {
             run: dispatchOf('dev'),
             pulls: [ownPull('dev')],
             lookup,
@@ -1657,38 +1842,93 @@ const constructed = [
   {
     name: 'a dispatch whose list starts with a null',
     enters: ['a dispatch whose list has a null'],
-    build: (): History =>
-      base({run: dispatchOf('dev'), pulls: [ownPull('dev')], nullEntry: true})
+    build: (seed: History): History =>
+      on(seed, {
+        run: dispatchOf('dev'),
+        pulls: [ownPull('dev')],
+        nullEntry: true
+      })
   },
   {
     name: 'GitHub answers the comment with no data',
     enters: ['a comment posted without an id'],
-    build: (): History => base({answer: 'no data'})
+    build: (seed: History): History => on(seed, {answer: 'no data'})
   },
   {
     name: 'a long output of backticks',
     enters: ['a comment with output that is cut'],
-    build: (): History => base({output: longOutput('`', 5000)})
+    build: (seed: History): History => on(seed, {output: longOutput('`', 5000)})
   },
   {
     name: 'wrangler-comment-output is false',
     enters: ['a comment without its output'],
-    build: (): History => base({commentOutput: false})
+    build: (seed: History): History => on(seed, {commentOutput: false})
   },
   {
     name: 'GitHub refuses the comment',
     enters: ['a refused comment'],
-    build: (): History => base({answer: 'refused'})
+    build: (seed: History): History => on(seed, {answer: 'refused'})
   },
   {
     name: 'GitHub answers the comment with no id',
     enters: ['a comment posted without an id'],
-    build: (): History => base({answer: 'no node'})
+    build: (seed: History): History => on(seed, {answer: 'no node'})
+  },
+  {
+    name: 'a dispatch with two of its own',
+    enters: ['a dispatch with several of its own'],
+    build: (seed: History): History =>
+      on(seed, {
+        run: dispatchOf('dev'),
+        pulls: [ownPull('dev'), ownPull('dev')]
+      })
+  },
+  {
+    name: 'a dispatch whose own is the 100th listed',
+    enters: ['a dispatch whose own is the last one listed'],
+    build: (seed: History): History =>
+      on(seed, {
+        run: dispatchOf('dev'),
+        crowd: 99,
+        nullEntry: false,
+        pulls: [ownPull('dev')]
+      })
+  },
+  {
+    name: 'a dispatch whose own is the 101st listed',
+    enters: ['a dispatch whose own comes after the list ends'],
+    build: (seed: History): History =>
+      on(seed, {run: dispatchOf('dev'), crowd: 100, pulls: [ownPull('dev')]})
+  },
+  {
+    name: 'a push started a workflow_run with two of its own',
+    enters: ['a push started a workflow_run with several of its own'],
+    build: (seed: History): History =>
+      on(seed, {
+        run: workflowRunOf('push'),
+        pulls: [ownPull('dev'), ownPull('dev')]
+      })
+  },
+  {
+    name: 'a dispatch started a workflow_run, and no pull request',
+    enters: ['a dispatch started a workflow_run with none'],
+    build: (seed: History): History =>
+      on(seed, {run: workflowRunOf('workflow_dispatch')})
+  },
+  {
+    name: 'the GitHub Environment is missing',
+    enters: ['a GitHub Environment that does not exist'],
+    build: (seed: History): History => on(seed, {environment: 'missing'})
+  },
+  {
+    name: 'the deploy step fails',
+    enters: ['a deploy step that fails'],
+    build: (seed: History): History => on(seed, {deploy: 'fails'})
   }
 ]
 
 const LIMITS =
-  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A dispatch looks at the first 100 open pull requests on its branch name, forks' included. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. The GitHub Environment always exists, and GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked."
+  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut. Pull requests come in the order GitHub lists them."
 
 const DECISION = 'Decisions by Andy Kenward (GitHub andykenward), 2026-12-22'
 
@@ -1766,8 +2006,8 @@ oracleProperty({
   id: LAW_TARGET,
   law: {
     statement:
-      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, as does a lookup GitHub refuses. Any other event fails before the deploy step starts.",
-    authority: `README.md, "Which pull request gets the comment" and "How it works": "If either fails, the upload is stopped and the step fails straight away"; "Any other event fails the step"; __tests__/common/github/comment.test.ts, "should not comment on a closed pull request", for the log line. ${DECISION}: only this repository's pull requests count, a dispatched tag gets no comment, and a workflow_run that a push started deploys without one.`,
+      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository, among the first 100 GitHub lists on that branch name, forks' included; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, whatever started it, as do a lookup GitHub refuses and a GitHub Environment that does not exist; both stop the upload. Any other event fails before the deploy step starts.",
+    authority: `README.md, "Which pull request gets the comment" and "How it works": "If either fails, the upload is stopped and the step fails straight away"; "Any other event fails the step"; __tests__/common/github/comment.test.ts, "should not comment on a closed pull request", for the log line. ${DECISION}: only this repository's pull requests count, a dispatched tag gets no comment, and a workflow_run that a push started deploys without one; the step log says when there was no pull request; a dispatch looks at 100.`,
     limits: LIMITS
   },
   check: checkTarget,
@@ -1836,7 +2076,7 @@ oracleProperty({
   id: LAW_OUTPUT,
   law: {
     statement:
-      "For every output, the comment ends with it unchanged in one code block that nothing in it can close, or leaves it out when wrangler-comment-output is false; when it doesn't fit, the block holds as much of its end as does, never half a character, under a line that says it was cut.",
+      "For every output, the comment ends with it unchanged in one code block that nothing in it can close, or leaves it out when wrangler-comment-output is false; when it doesn't fit, the block holds as much of its end as does, never half a character, under one short line of plain words that says it was cut.",
     authority: `README.md, Inputs, wrangler-comment-output; __tests__/common/github/comment.test.ts, "fences the Wrangler output … so it cannot close the block". ${DECISION}: keep the end and say it was cut.`,
     limits: LIMITS
   },
@@ -1875,8 +2115,8 @@ oracleProperty({
   id: LAW_RECORD,
   law: {
     statement:
-      "For every deploy that succeeds, one GitHub Deployment is recorded, holding the posted comment's id, or none when nothing was posted; a comment GitHub refuses only warns, once, with the reason.",
-    authority: `README.md, "How it works": "If posting the comment fails, the step warns and carries on, so the deployment is still recorded"; delete/README.md, which finds the comment by that id. ${DECISION}.`,
+      "For every deploy that succeeds, one GitHub Deployment is recorded in the GitHub Environment, on the run's ref, with the deployment's URL and a success status that links to it, holding the posted comment's id, or none when nothing was posted or GitHub returned no id; a comment GitHub refuses only warns, once, with the reason. A deploy step that fails fails the run with its own reason, with no comment and no GitHub Deployment.",
+    authority: `README.md, "How it works": "If posting the comment fails, the step warns and carries on, so the deployment is still recorded", "with a success status that links to the deployment URL", and step 2, on a failed build; delete/README.md, which finds the comment by that id. ${DECISION}.`,
     limits: LIMITS
   },
   check: checkRecord,
@@ -1885,7 +2125,9 @@ oracleProperty({
       name: "loses the posted comment's id",
       law: LAW_RECORD,
       history: {constructed: 'the longest output that fits'},
-      corrupt: observationAs('records', () => ['no comment'])
+      corrupt: observationAs('records', (records: Seen['records']) =>
+        records.map(record => ({...record, comment: 'no comment'}))
+      )
     },
     {
       name: 'hides that the comment was refused',

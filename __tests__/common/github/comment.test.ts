@@ -627,7 +627,7 @@ describe('addComment', () => {
           // No AddPullRequestComment interceptor: posting would fail the test.
           expect(yield* comment(mockData, 'success')).toBeUndefined()
           expect(notice).toHaveBeenCalledExactlyOnceWith(
-            "No open pull request is headed by branch 'feature-branch', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
+            "No open pull request from this repository's branch 'feature-branch' was found, so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
           )
         }).pipe(Effect.provide(WORKFLOW_DISPATCH))
     )
