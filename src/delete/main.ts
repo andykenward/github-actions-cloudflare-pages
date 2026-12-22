@@ -17,12 +17,14 @@ import {
 } from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
+import {GitHubContext} from '@/common/github/context.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
 import {
   isMalformedPayload,
   payloadProduct,
   workersDeploymentId
 } from '@/common/github/deployment/payload.js'
+import {isForkEvent} from '@/common/github/workflow-event/fork.js'
 import {code, escapeHtml, headerRow, link} from '@/common/html.js'
 import {PayloadV1Inputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
@@ -107,8 +109,9 @@ const deletedSummary =
  *
  * Counting each product and environment apart matters on the default branch,
  * where `keep-latest` is the only cleanup: a Workers deploy never pushes out
- * the live Pages deployment, nor a preview recorded on `main` (a fork pull
- * request deployed by `workflow_run`) the live production one. Another
+ * the live Pages deployment, nor a preview recorded on `main` (earlier versions
+ * deployed a fork's pull request under the fork's branch name) the live
+ * production one. Another
  * tool's deployments aren't this action's to count or delete
  * (`skippedCount`). A deployment listed twice — a deploy landing between
  * two pages shifts the later ones — counts and is deleted once.
@@ -245,15 +248,31 @@ const runFailure = (
 }
 
 /**
+ * The branch's deployments, newest first. None when the run's commit is in a
+ * fork: the fork names the branch, so a pull request from a fork's `main`
+ * would delete the deployments of this repository's.
+ */
+const runList = Effect.fn('runList')(function* (
+  environment: string | undefined
+) {
+  const {branch, event} = yield* GitHubContext
+  if (isForkEvent(event)) {
+    warning(
+      `${PREFIX} the run's commit is in a fork, whose branch '${branch}' is not this repository's, so no deployments are deleted`
+    )
+    return []
+  }
+  return yield* getGitHubDeployments({environment})
+})
+
+/**
  * List, select, delete, summarise, then fail if any deletion did. See the note
  * on `run` in `src/deploy/main.ts` on why this is an Effect value.
  */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
-  const deploymentsListed = yield* getGitHubDeployments({
-    environment: gitHubEnvironment
-  })
+  const deploymentsListed = yield* runList(gitHubEnvironment)
 
   const selected = runDeploymentsToDelete(
     deploymentsListed,

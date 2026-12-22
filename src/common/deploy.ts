@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-
 import {warning} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -12,6 +10,7 @@ import {addComment, pullRequestToComment} from './github/comment.js'
 import {GitHubContext, unsupportedEventMessage} from './github/context.js'
 import {createGitHubDeployment} from './github/deployment/create.js'
 import {checkEnvironment} from './github/environment.js'
+import {isForkEvent} from './github/workflow-event/fork.js'
 
 /** Only these events carry the context the deploy needs. */
 const SUPPORTED_EVENT_NAMES = new Set<string>([
@@ -20,6 +19,9 @@ const SUPPORTED_EVENT_NAMES = new Set<string>([
   'workflow_dispatch',
   'workflow_run'
 ] as const satisfies ReadonlyArray<WebhookEventName>)
+
+const FORK_MESSAGE =
+  'Deploying a commit from a fork is not supported: its code would run with your Cloudflare API token.'
 
 /**
  * `message` is what `Error.message` resolves to, so `reportFailure`
@@ -49,13 +51,18 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
   pullRequestNumber: number | undefined
   wranglerCommentOutput: boolean
 }) {
-  assert.ok(gitHubEnvironment.length > 0)
   const {event} = yield* GitHubContext
 
   if (!SUPPORTED_EVENT_NAMES.has(event.eventName)) {
     return yield* new DeployError({
       message: unsupportedEventMessage(event.eventName)
     })
+  }
+
+  // Before anything runs: `npx` would run a wrangler, or an `.npmrc`, that the
+  // fork put in the checkout, with the Cloudflare API token.
+  if (isForkEvent(event)) {
+    return yield* new DeployError({message: FORK_MESSAGE})
   }
 
   /**
@@ -73,7 +80,6 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
       ],
       {concurrency: 'unbounded'}
     )
-  assert.ok(deployment.id.length > 0)
 
   // A failed comment must not lose the GitHub Deployment: without that record
   // the delete action can never find the Cloudflare deployment. Warn and go on.

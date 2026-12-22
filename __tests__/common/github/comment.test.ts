@@ -15,13 +15,16 @@ import {CommonInputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
   AddPullRequestCommentDocument,
-  GetOpenPullRequestByBranchDocument,
+  GetBranchCommitDocument,
+  GetOpenPullRequestsByBranchDocument,
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
 import {MOCK_ACCOUNT_ID, setMockApi} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
+
+const OWN_REPOSITORY = {id: 1, node_id: 'repo_node_id'}
 
 type Context = GitHubContext['Service']
 
@@ -73,6 +76,38 @@ const withContext = (context: Pick<Context, 'event'> & Partial<Context>) =>
       )
     )
   )
+
+const HEAD_SHA = '3484a3fb816e0859fd6e1cea078d76385ff50625'
+
+/** An entry of a `workflow_run`'s `pull_requests`, merging into `repo`. */
+const listed = (
+  number: number,
+  ref: string,
+  sha: string,
+  repo: {id: number} = OWN_REPOSITORY
+) => ({number, head: {ref, sha}, base: {repo}})
+
+type WorkflowRun = Extract<
+  Context['event'],
+  {eventName: 'workflow_run'}
+>['payload']['workflow_run']
+
+/** A `workflow_run` of this repository's `master` at `HEAD_SHA`. */
+const workflowRun = (
+  run: Pick<WorkflowRun, 'pull_requests'> & Partial<WorkflowRun>
+): Context['event'] => ({
+  eventName: 'workflow_run',
+  payload: {
+    repository: OWN_REPOSITORY,
+    workflow_run: {
+      event: 'pull_request',
+      head_repository: OWN_REPOSITORY,
+      head_branch: 'master',
+      head_sha: HEAD_SHA,
+      ...run
+    }
+  }
+})
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -251,48 +286,19 @@ describe('addComment', () => {
       }).pipe(
         Effect.provide(
           withContext({
-            event: {
-              eventName: 'workflow_run',
-              payload: {
-                workflow_run: {
-                  head_branch: 'master',
-                  head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                  // Only #3 matches both the head branch and sha; #4 and #5
-                  // each differ in one, so each condition must be checked.
-                  pull_requests: [
-                    {
-                      number: 2,
-                      head: {
-                        ref: 'other-branch',
-                        sha: 'different-sha'
-                      }
-                    },
-                    {
-                      number: 3,
-                      head: {
-                        ref: 'master',
-                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      }
-                    },
-                    {
-                      number: 4,
-                      head: {
-                        ref: 'master',
-                        sha: 'different-sha'
-                      }
-                    },
-                    {
-                      number: 5,
-                      head: {
-                        ref: 'other-branch',
-                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      }
-                    }
-                  ]
-                }
-              }
-            },
-            sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
+            event: workflowRun({
+              // Only #3 matches both the head branch and sha; #4 and #5
+              // each differ in one, so each condition must be checked.
+              pull_requests: [
+                listed(2, 'other-branch', 'different-sha'),
+                listed(3, 'master', HEAD_SHA),
+                // In someone's fork, which numbers it.
+                listed(1, 'master', HEAD_SHA, {id: 2}),
+                listed(4, 'master', 'different-sha'),
+                listed(5, 'other-branch', HEAD_SHA)
+              ]
+            }),
+            sha: HEAD_SHA
           })
         )
       )
@@ -312,16 +318,87 @@ describe('addComment', () => {
         }).pipe(
           Effect.provide(
             withContext({
-              event: {
-                eventName: 'workflow_run',
-                payload: {
-                  workflow_run: {
-                    head_branch: 'master',
-                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                    pull_requests: []
-                  }
-                }
+              event: workflowRun({
+                pull_requests: []
+              })
+            })
+          )
+        )
+    )
+
+    it.effect(
+      'should fail when a push started the workflow_run and its pull request moved on',
+      () =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          const error = yield* Effect.flip(comment(mockData, 'success'))
+
+          expect(error.message).toBe(
+            'No pull request found in workflow_run event matching head branch and sha'
+          )
+        }).pipe(
+          Effect.provide(
+            withContext({
+              event: workflowRun({
+                event: 'push',
+                head_branch: 'dev',
+                pull_requests: [listed(7, 'dev', 'a'.repeat(40))]
+              })
+            })
+          )
+        )
+    )
+
+    it.effect.each([
+      {
+        title: 'deploy without a comment when the branch is at its commit',
+        ref: {id: 'REF_1', target: {id: 'C_1', oid: HEAD_SHA}},
+        error: undefined
+      },
+      {
+        title: 'deploy without a comment when a pushed tag started it',
+        // oxlint-disable-next-line unicorn/no-null
+        ref: null,
+        error: undefined
+      },
+      {
+        title: 'fail when its branch moved on',
+        ref: {id: 'REF_1', target: {id: 'C_1', oid: 'a'.repeat(40)}},
+        error: `This workflow_run is out of date: branch 'master' is no longer at commit ${HEAD_SHA}. Deploy the branch's newest commit instead.`
+      }
+    ])(
+      'should, for a push without a pull request, $title',
+      ({ref, error: expected}) =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          mockApi.interceptGithub(
+            {
+              query: GetBranchCommitDocument,
+              variables: {
+                owner: 'andykenward',
+                repo: 'github-actions-cloudflare-pages',
+                qualifiedName: 'refs/heads/master'
               }
+            },
+            {data: {repository: {ref}}}
+          )
+
+          const error = yield* comment(mockData, 'success').pipe(
+            Effect.match({
+              onFailure: ({message}) => message,
+              onSuccess: commentId => commentId
+            })
+          )
+
+          expect(error).toBe(expected)
+        }).pipe(
+          Effect.provide(
+            withContext({
+              event: workflowRun({event: 'push', pull_requests: []}),
+              branch: 'master',
+              sha: HEAD_SHA
             })
           )
         )
@@ -341,31 +418,12 @@ describe('addComment', () => {
         }).pipe(
           Effect.provide(
             withContext({
-              event: {
-                eventName: 'workflow_run',
-                payload: {
-                  workflow_run: {
-                    head_branch: 'master',
-                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                    pull_requests: [
-                      {
-                        number: 2,
-                        head: {
-                          ref: 'master',
-                          sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        }
-                      },
-                      {
-                        number: 3,
-                        head: {
-                          ref: 'master',
-                          sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        }
-                      }
-                    ]
-                  }
-                }
-              }
+              event: workflowRun({
+                pull_requests: [
+                  listed(2, 'master', HEAD_SHA),
+                  listed(3, 'master', HEAD_SHA)
+                ]
+              })
             })
           )
         )
@@ -521,7 +579,7 @@ describe('addComment', () => {
 
         mockApi.interceptGithub(
           {
-            query: GetOpenPullRequestByBranchDocument,
+            query: GetOpenPullRequestsByBranchDocument,
             variables: {
               owner: 'andykenward',
               repo: 'github-actions-cloudflare-pages',
@@ -532,7 +590,13 @@ describe('addComment', () => {
             data: {
               repository: {
                 pullRequests: {
-                  nodes: [{id: 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3'}]
+                  nodes: [
+                    {id: 'PR_fork', isCrossRepository: true},
+                    {
+                      id: 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3',
+                      isCrossRepository: false
+                    }
+                  ]
                 }
               }
             }
@@ -574,7 +638,7 @@ describe('addComment', () => {
 
           mockApi.interceptGithub(
             {
-              query: GetOpenPullRequestByBranchDocument,
+              query: GetOpenPullRequestsByBranchDocument,
               variables: {
                 owner: 'andykenward',
                 repo: 'github-actions-cloudflare-pages',
@@ -595,7 +659,7 @@ describe('addComment', () => {
           // No AddPullRequestComment interceptor: posting would fail the test.
           expect(yield* comment(mockData, 'success')).toBeUndefined()
           expect(notice).toHaveBeenCalledExactlyOnceWith(
-            "No open pull request is headed by branch 'feature-branch', so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
+            "No open pull request from this repository's branch 'feature-branch' was found, so this workflow_dispatch deploy posts no comment. Set pr-number to comment on one."
           )
         }).pipe(Effect.provide(WORKFLOW_DISPATCH))
     )

@@ -194,7 +194,7 @@ sequenceDiagram
   opt a pull request was found
     Action->>GitHub: AddPullRequestComment
     GitHub-->>Action: comment id
-    Note over Action: A failed comment only warns.
+    Note over Action: Output too long for a comment keeps its end.<br/>A failed comment only warns.
   end
 
   Action->>GitHub: CreateGitHubDeployment (payload: Cloudflare ids, url, comment id)
@@ -255,7 +255,7 @@ A transient error is one the next poll may not repeat: no response at all, no re
 
 ### Pull request to comment on
 
-`pullRequestToComment` (`src/common/github/comment.ts`) runs while wrangler uploads. A red box fails the whole deploy; "no comment" does not.
+`pullRequestToComment` (`src/common/github/comment.ts`) runs while wrangler uploads. A red box fails the whole deploy; "no comment" does not. `runDeploy` has already refused a run whose commit is in a fork.
 
 ```mermaid
 flowchart TD
@@ -269,13 +269,18 @@ flowchart TD
   closed -- yes --> none(["No comment"])
   closed -- no --> use
 
-  event -- workflow_dispatch --> open["First open pull request<br/>headed by the branch"]
+  event -- workflow_dispatch --> tag{"run on a tag?"}
+  tag -- "yes: notice" --> none
+  tag -- no --> open["First open pull request<br/>headed by this repository's branch<br/>(of the first 100, forks' skipped)"]
   open -- found --> use
   open -- "none: notice" --> none
 
-  event -- workflow_run --> match["pull_requests entries matching<br/>head_branch and head_sha"]
+  event -- workflow_run --> match["This repository's pull_requests entries<br/>matching head_branch and head_sha"]
   match -- "exactly one" --> lookup
-  match -- "none or several" --> fail
+  match -- "none, nor at another commit,<br/>and a push started it" --> tip{"is head_sha still<br/>the branch's commit?"}
+  tip -- "yes, or no such branch (a tag)" --> none
+  tip -- "no: out of date" --> fail
+  match -- "none otherwise, or several" --> fail
 
   event -- "push, anything else" --> none
 
@@ -289,6 +294,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+  fork{"delete/main.ts<br/>runList<br/>commit in a fork?"}
+  fork -- "yes: warn, list none" --> keep
+  fork -- no --> tag
   tag{"common/github/deployment/get.ts<br/>getGitHubDeployments<br/>context tag?"}
   tag -- "yes: warn, list none" --> keep
   tag -- no --> list
@@ -425,6 +433,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/github/context.ts`                       | `GitHubContext`                                                                                               | all             |
 | `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                        | all             |
 | `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                            | all             |
+| `src/common/github/workflow-event/fork.ts`           | `isForkEvent`: whether the run's commit is in another repository                                              | all             |
 | `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                                                                 | all             |
 | `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                                                                            | delete          |
 | `src/common/github/environment.ts`                   | `checkEnvironment`                                                                                            | deploy, workers |

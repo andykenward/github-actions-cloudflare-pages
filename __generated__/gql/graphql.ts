@@ -146,14 +146,23 @@ export type GetPullRequestIdQueryVariables = Exact<{
 
 export type GetPullRequestIdQuery = { readonly repository: { readonly pullRequest: { readonly id: string } | null } | null };
 
-export type GetOpenPullRequestByBranchQueryVariables = Exact<{
+export type GetBranchCommitQueryVariables = Exact<{
+  owner: string;
+  repo: string;
+  qualifiedName: string;
+}>;
+
+
+export type GetBranchCommitQuery = { readonly repository: { readonly ref: { readonly id: string, readonly target: { readonly id: string, readonly oid: string } | null } | null } | null };
+
+export type GetOpenPullRequestsByBranchQueryVariables = Exact<{
   owner: string;
   repo: string;
   headRefName: string;
 }>;
 
 
-export type GetOpenPullRequestByBranchQuery = { readonly repository: { readonly pullRequests: { readonly nodes: ReadonlyArray<{ readonly id: string } | null> | null } } | null };
+export type GetOpenPullRequestsByBranchQuery = { readonly repository: { readonly pullRequests: { readonly nodes: ReadonlyArray<{ readonly id: string, readonly isCrossRepository: boolean } | null> | null } } | null };
 
 export type CreateGitHubDeploymentMutationVariables = Exact<{
   input: CreateDeploymentInput;
@@ -271,17 +280,31 @@ export const GetPullRequestIdDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<GetPullRequestIdQuery, GetPullRequestIdQueryVariables>;
-export const GetOpenPullRequestByBranchDocument = new TypedDocumentString(`
-    query GetOpenPullRequestByBranch($owner: String!, $repo: String!, $headRefName: String!) {
+export const GetBranchCommitDocument = new TypedDocumentString(`
+    query GetBranchCommit($owner: String!, $repo: String!, $qualifiedName: String!) {
   repository(owner: $owner, name: $repo) {
-    pullRequests(first: 1, states: [OPEN], headRefName: $headRefName) {
-      nodes {
+    ref(qualifiedName: $qualifiedName) {
+      id
+      target {
         id
+        oid
       }
     }
   }
 }
-    `) as unknown as TypedDocumentString<GetOpenPullRequestByBranchQuery, GetOpenPullRequestByBranchQueryVariables>;
+    `) as unknown as TypedDocumentString<GetBranchCommitQuery, GetBranchCommitQueryVariables>;
+export const GetOpenPullRequestsByBranchDocument = new TypedDocumentString(`
+    query GetOpenPullRequestsByBranch($owner: String!, $repo: String!, $headRefName: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(first: 100, states: [OPEN], headRefName: $headRefName) {
+      nodes {
+        id
+        isCrossRepository
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<GetOpenPullRequestsByBranchQuery, GetOpenPullRequestsByBranchQueryVariables>;
 export const CreateGitHubDeploymentDocument = new TypedDocumentString(`
     mutation CreateGitHubDeployment($input: CreateDeploymentInput!) {
   createDeployment(input: $input) {
