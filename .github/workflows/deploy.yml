@@ -6,8 +6,10 @@ on:
     branches:
       - main
 
+# Deploys queue: cancelling one midway can leave a Cloudflare deployment that the
+# delete action can't find.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
 
 permissions: {}
 

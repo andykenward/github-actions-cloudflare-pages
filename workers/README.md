@@ -35,6 +35,10 @@ on:
   pull_request:
     branches: [main]
 
+# Deploys queue; don't cancel one midway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
 # Deny all permissions by default; grant only what each job needs.
 permissions: {}
 
@@ -61,6 +65,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           github-environment: ${{ env.ENVIRONMENT }}
 ```
+
+Keep the `concurrency` group, without `cancel-in-progress: true`: see [Queue deploys, don't cancel them](../README.md#queue-deploys-dont-cancel-them).
 
 Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step:
 
