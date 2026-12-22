@@ -12,8 +12,8 @@ import type {Summary} from '@/common/summary.js'
 import {getWorkersLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {
   deploymentSummaryGitRows,
-  ReportDeployment,
-  setDeploymentOutputs
+  setDeploymentOutputs,
+  TrackDeployment
 } from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
@@ -24,6 +24,8 @@ import {logVerbatim} from '@/common/utils.js'
 
 import type {DeployEntry, PreviewEntry} from './wrangler.js'
 
+import {trackCreatedDeployment} from '../created.js'
+import {findWorkersPreviewDeployment} from './get.js'
 import {wranglerWorkers} from './wrangler.js'
 
 const PREFIX = `Workers Deployment:`
@@ -215,11 +217,61 @@ const createWorkersDeploymentResult = (
   )
 }
 
+/**
+ * Tracks the Preview deployment wrangler is about to create. Not a production
+ * one: the delete action never deletes those from Cloudflare. The Worker's name
+ * is only known here from the input; one in the Wrangler config can't be read
+ * without wrangler.
+ */
+const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
+  function* ({
+    accountId,
+    workerName,
+    previewName,
+    tag
+  }: Pick<
+    Parameters<typeof wranglerWorkers>[0],
+    'accountId' | 'workerName' | 'previewName' | 'tag'
+  >) {
+    if (workerName === undefined || previewName === undefined) {
+      return
+    }
+    yield* trackCreatedDeployment(
+      findWorkersPreviewDeployment({
+        accountId,
+        workerName,
+        previewName,
+        tag
+      }).pipe(
+        Effect.map(found => {
+          if (found === undefined) {
+            return
+          }
+          const {previewId, deployment} = found
+          const cloudflare = {
+            id: deployment.id,
+            accountId,
+            workerName,
+            environment: 'preview' as const,
+            previewId
+          }
+          const url = deployment.urls[0] ?? getWorkersLogEndpoint(cloudflare)
+          return {
+            createdOn: deployment.created_on,
+            deployment: workersDeployment(cloudflare, url, url)
+          }
+        })
+      )
+    )
+  }
+)
+
 /** Runs the wrangler command and turns its entry into a `Deployment`. */
 const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
   function* (options: Omit<Parameters<typeof wranglerWorkers>[0], 'onEntry'>) {
     const {accountId, workerName, previewName} = options
-    const reportDeployment = yield* ReportDeployment
+    const trackDeployment = yield* TrackDeployment
+    yield* createWorkersDeploymentTrack(options)
     const {stdout, entry} = yield* wranglerWorkers({
       ...options,
       onEntry: reported => {
@@ -229,7 +281,7 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
           workerName
         )
         if (Result.isSuccess(result)) {
-          reportDeployment(result.success)
+          trackDeployment(Effect.succeed(result.success))
         }
       }
     })

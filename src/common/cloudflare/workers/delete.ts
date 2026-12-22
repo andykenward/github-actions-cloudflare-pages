@@ -20,8 +20,8 @@ const ACTIVE_DEPLOYMENT_CODE = 10_339
  * the Preview.
  */
 const DEPLOYMENT_NOT_FOUND_CODE = 10_071
-const PREVIEW_NOT_FOUND_CODE = 10_025
-const WORKER_NOT_FOUND_CODE = 10_007
+export const PREVIEW_NOT_FOUND_CODE = 10_025
+export const WORKER_NOT_FOUND_CODE = 10_007
 const NOT_FOUND_CODES = new Map<number | undefined, string>([
   [DEPLOYMENT_NOT_FOUND_CODE, 'deployment'],
   [PREVIEW_NOT_FOUND_CODE, 'Preview'],

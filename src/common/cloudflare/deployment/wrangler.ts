@@ -6,7 +6,7 @@ import * as Schema from 'effect/Schema'
 
 import type {RecordedDeployment} from '@/common/deployment.js'
 
-import {ReportDeployment} from '@/common/deployment.js'
+import {TrackDeployment} from '@/common/deployment.js'
 
 import type {WranglerOptions} from '../wrangler.js'
 
@@ -76,7 +76,7 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
   commitHash: string
 }) {
   assert.ok(commitHash.length > 0)
-  const reportDeployment = yield* ReportDeployment
+  const trackDeployment = yield* TrackDeployment
 
   const {stdout, output} = yield* runWrangler(
     [
@@ -97,7 +97,7 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
           projectName
         })
         if (deployment) {
-          reportDeployment(deployment)
+          trackDeployment(Effect.succeed(deployment))
         }
       })
   )

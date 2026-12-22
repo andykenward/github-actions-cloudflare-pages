@@ -57,10 +57,10 @@
  * fails, the step warns and carries on", README.md). A deploy step that fails
  * fails the run with its own reason, and neither comments nor records. A
  * cancelled run leaves no orphan: for every cancel, either wrangler is stopped
- * before it uploads, or the deployment it reported is recorded so the delete
- * action can find it (Decision by Andy Kenward, 2026-12-22), with a status
- * other than success when the deploy step had not ended. A warning names it, or
- * says where to delete it when GitHub refuses the record.
+ * before it uploads, or the deployment it created, reported or not, is recorded
+ * so the delete action can find it (Decision by Andy Kenward, 2026-12-22), with
+ * a status other than success when the deploy step had not ended. A warning
+ * names it, or says where to delete it when GitHub refuses the record.
  *
  * How the oracle knows. A history is this repository's pull requests, those
  * of others that merge its branches, a run, the inputs, wrangler's output and
@@ -77,16 +77,17 @@
  * "characters", so a comment full of emoji may be cut earlier than GitHub
  * needs. A `workflow_run` that neither a push nor a pull request started fails
  * with no candidates, as one a pull request started does. GitHub always accepts
- * the deployment. A comment posted without an id isn't judged for a warning.
- * The check reads backtick fences only, and wants the shortest safe one when
- * output is cut. Pull requests come in the order GitHub lists them; a query
- * that asks for another isn't understood. The output is found by its heading,
- * and the line about a cut by the word "cut", in plain words. A `workflow_run`
- * names no ref type, so one started by pushing a tag isn't told from one for a
- * branch of that name. The deploy step never ends, and the job is never
- * cancelled, while a lookup is unanswered. A cancel after Cloudflare creates
- * the deployment and before wrangler reports it leaves one unrecorded. A branch
- * that moves on after GitHub is asked is not seen.
+ * the deployment of a run that isn't cancelled. A comment posted without an id
+ * isn't judged for a warning. The check reads backtick fences only, and wants
+ * the shortest safe one when output is cut. Pull requests come in the order
+ * GitHub lists them; a query that asks for another isn't understood. The output
+ * is found by its heading, and the line about a cut by the word "cut", in plain
+ * words. A `workflow_run` names no ref type, so one started by pushing a tag
+ * isn't told from one for a branch of that name. The deploy step never ends,
+ * and the job is never cancelled, while a lookup is unanswered. How a product
+ * asks Cloudflare for an unreported deployment is in its unit tests. A Workers
+ * production deployment is not looked up, nor a Preview's without the Worker's
+ * name in the inputs. A branch that moves on after GitHub is asked is not seen.
  */
 
 import type {DocumentNode} from 'graphql'
@@ -192,13 +193,17 @@ type History = {
   deploy: 'succeeds' | 'fails'
   environment: 'exists' | 'missing'
   /**
-   * When the runner cancels the job: before the upload ends, once wrangler has
+   * When the runner cancels the job: before the upload ends, once Cloudflare
+   * has the deployment but wrangler hasn't reported it (Cloudflare then says
+   * so when asked, or doesn't answer), once wrangler has
    * reported its deployment (GitHub then takes the record, or refuses it), or
    * while the comment or the record is sent.
    */
   cancel:
     | 'never'
     | 'uploading'
+    | 'created'
+    | 'unanswered'
     | 'reported'
     | 'unrecorded'
     | 'commenting'
@@ -432,6 +437,8 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
     'never',
     'never',
     'uploading',
+    'created',
+    'unanswered',
     'reported',
     'unrecorded',
     'commenting',
@@ -555,8 +562,8 @@ type Target =
   | {is: 'failure'; naming: ReadonlyArray<string>}
   /** The deploy step fails on its own, and the run fails with its reason. */
   | {is: 'deploy failed'}
-  /** The run is cut short, before or after wrangler reported a deployment. */
-  | {is: 'cancelled'; reported: boolean; refused: boolean}
+  /** The run is cut short: what it left on Cloudflare, and what records that. */
+  | {is: 'cancelled'; left: 'nothing' | 'recorded' | 'refused' | 'unknown'}
   | {is: 'none'; notice: string | undefined}
   | {is: 'pull request'; id: string}
 
@@ -748,19 +755,24 @@ const targetOf = (history: History): Target => {
     return target
   }
   // Every lookup has been answered by then, and the deploy step hasn't ended.
-  if (
-    history.cancel === 'uploading' ||
-    history.cancel === 'reported' ||
-    history.cancel === 'unrecorded'
-  ) {
-    return {
-      is: 'cancelled',
-      reported: history.cancel !== 'uploading',
-      refused: history.cancel === 'unrecorded'
-    }
+  const left = LEFT[history.cancel]
+  if (left) {
+    return {is: 'cancelled', left}
   }
   return history.deploy === 'fails' ? {is: 'deploy failed'} : target
 }
+
+/** What a run cancelled before its deploy step ended leaves. */
+const LEFT = {
+  never: undefined,
+  uploading: 'nothing',
+  created: 'recorded',
+  unanswered: 'unknown',
+  reported: 'recorded',
+  unrecorded: 'refused',
+  commenting: undefined,
+  recording: undefined
+} as const satisfies Record<History['cancel'], string | undefined>
 
 /** Whether the cancel arrives once the deploy step is over. */
 const isCancelledLate = ({cancel}: History, target: Target) =>
@@ -918,11 +930,15 @@ const reachOf = (
     'a dispatch whose list has a null':
       byBranch && commented && history.nullEntry,
     'cancelled before the upload ends':
-      target.is === 'cancelled' && !target.reported,
+      target.is === 'cancelled' && target.left === 'nothing',
+    'cancelled before wrangler reports':
+      target.is === 'cancelled' && history.cancel === 'created',
+    'cancelled and Cloudflare gives no answer':
+      target.is === 'cancelled' && target.left === 'unknown',
     'cancelled once wrangler has reported':
-      target.is === 'cancelled' && target.reported && !target.refused,
+      target.is === 'cancelled' && history.cancel === 'reported',
     'cancelled and GitHub refuses the record':
-      target.is === 'cancelled' && target.refused,
+      target.is === 'cancelled' && target.left === 'refused',
     'cancelled while the comment is sent':
       history.cancel === 'commenting' && isCancelledLate(history, target),
     'cancelled while the deployment is recorded':
@@ -1527,6 +1543,18 @@ const uploading = (history: History, sent: Sent, upload: {state: Upload}) =>
     }
   })
 
+type Lookup = Effect.Effect<Deployment | undefined, ConnectionBroken>
+
+const NO_ANSWER = 'Cloudflare is unavailable'
+
+/** What Cloudflare answers when asked for the deployment before a report. */
+const lookupOf = ({cancel, product}: History): Lookup => {
+  if (cancel === 'unanswered') {
+    return Effect.fail(new ConnectionBroken(NO_ANSWER))
+  }
+  return Effect.succeed(cancel === 'created' ? DEPLOYMENTS[product] : undefined)
+}
+
 /**
  * The deploy step: an upload that reports its deployment, waits for its build,
  * and then succeeds or fails, by the history.
@@ -1535,12 +1563,17 @@ const deployStep = (
   history: History,
   sent: Sent,
   upload: {state: Upload},
-  report: Effect.Effect<(deployment: Deployment) => void>
+  tracking: Effect.Effect<(find: Lookup) => void>
 ) =>
-  uploading(history, sent, upload).pipe(
-    Effect.andThen(report),
-    Effect.flatMap(reportDeployment => {
-      reportDeployment(DEPLOYMENTS[history.product])
+  tracking.pipe(
+    Effect.tap(track => Effect.sync(() => track(lookupOf(history)))),
+    Effect.tap(() => uploading(history, sent, upload)),
+    Effect.flatMap(track => {
+      if (history.cancel === 'created' || history.cancel === 'unanswered') {
+        sent.cancel()
+        return Effect.never
+      }
+      track(Effect.succeed(DEPLOYMENTS[history.product]))
       if (history.cancel === 'reported' || history.cancel === 'unrecorded') {
         sent.cancel()
         return Effect.never
@@ -1600,8 +1633,8 @@ const loadDeploy = async () => {
   try {
     const {runDeploy} = await import('@/common/deploy.js')
     const {CommonLayer} = await import('@/common/layer.js')
-    const {ReportDeployment} = await import('@/common/deployment.js')
-    return {runDeploy, CommonLayer, ReportDeployment}
+    const {TrackDeployment} = await import('@/common/deployment.js')
+    return {runDeploy, CommonLayer, TrackDeployment}
   } catch (error) {
     return {error: String(error)}
   }
@@ -1640,7 +1673,7 @@ const driver = async (
                     history,
                     sent,
                     upload,
-                    loaded.ReportDeployment
+                    loaded.TrackDeployment
                   ),
                   gitHubEnvironment: 'preview',
                   pullRequestNumber: history.pullRequestNumber,
@@ -1976,15 +2009,14 @@ const checkCancel: Check = (history, trace, {target}) => {
   if (target.is !== 'cancelled' && !isLate) {
     return pass
   }
-  const isReported = isLate || (target.is === 'cancelled' && target.reported)
-  const isRefused = target.is === 'cancelled' && target.refused
+  const left = target.is === 'cancelled' ? target.left : 'recorded'
   const {url, cloudflare, logUrl} = DEPLOYMENTS[history.product]
   const verdict =
     differs(
       'upload',
       LAW_CANCEL,
       upload,
-      isReported ? 'finished' : 'stopped'
+      left === 'nothing' ? 'stopped' : 'finished'
     ) ??
     differs(
       'records',
@@ -1995,7 +2027,7 @@ const checkCancel: Check = (history, trace, {target}) => {
         refId: record.refId,
         url: record.url
       })),
-      isReported && !isRefused
+      left === 'recorded'
         ? [{cloudflare, environment: 'preview', refId: 'REF_1', url}]
         : []
     )
@@ -2010,9 +2042,14 @@ const checkCancel: Check = (history, trace, {target}) => {
   }
   // One warning says which deployment was left, and where to delete it when
   // the delete action can't.
-  const named = isRefused ? [logUrl, REFUSALS[history.refusal]] : [url]
+  const named = {
+    nothing: [],
+    recorded: [url],
+    refused: [logUrl, REFUSALS[history.refusal]],
+    unknown: [NO_ANSWER]
+  }[left]
   if (
-    warnings.length !== (isReported ? 1 : 0) ||
+    warnings.length !== (left === 'nothing' ? 0 : 1) ||
     !warnings.every(message => named.every(text => message.includes(text)))
   ) {
     return violation(
@@ -2399,6 +2436,8 @@ const situations: ReadonlyArray<{
   ...(
     [
       ['uploading', 'cancelled before the upload ends'],
+      ['created', 'cancelled before wrangler reports'],
+      ['unanswered', 'cancelled and Cloudflare gives no answer'],
       ['reported', 'cancelled once wrangler has reported'],
       ['unrecorded', 'cancelled and GitHub refuses the record'],
       ['commenting', 'cancelled while the comment is sent'],
@@ -2424,7 +2463,7 @@ const constructed = situations.map(({given, ...situation}) => ({
 }))
 
 const LIMITS =
-  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. A branch that moves on after GitHub is asked is not seen. The deploy step never ends, and the job is never cancelled, while a lookup is unanswered. A cancel after Cloudflare creates the deployment and before wrangler reports it leaves one unrecorded, as does a runner that kills the action before GitHub answers. That stopping the upload stops every wrangler process is tested in utils.test.ts."
+  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. A branch that moves on after GitHub is asked is not seen. The deploy step never ends, and the job is never cancelled, while a lookup is unanswered. How a product asks Cloudflare for an unreported deployment is in its unit tests; a Workers production deployment is not looked up, nor a Preview's without the Worker's name in the inputs. A runner that kills the action before GitHub answers leaves one unrecorded. That stopping the upload stops every wrangler process is tested in utils.test.ts."
 
 const DECISION = 'Decisions by Andy Kenward (GitHub andykenward), 2026-12-22'
 
@@ -2654,8 +2693,8 @@ oracleProperty({
   id: LAW_CANCEL,
   law: {
     statement:
-      "For every cancel, either wrangler is stopped before it uploads, and nothing is recorded, or the deployment it reported is recorded in one GitHub Deployment, with the product's payload, so the delete action can find it. One cancelled before its deploy step ends gets a status that says it ended without success, and a warning names it; when GitHub refuses the record, the warning gives its Cloudflare dashboard page and the reason.",
-    authority: `${DECISION}: "For every cancel, either Wrangler is stopped before it uploads, or the deployment it reported is recorded so the delete action can find it."`,
+      "For every cancel, either wrangler is stopped before it uploads, and nothing is recorded, or the deployment it created, reported or not, is recorded in one GitHub Deployment, with the product's payload, so the delete action can find it. One cancelled before its deploy step ends gets a status that says it ended without success, and a warning names it; when GitHub refuses the record, the warning gives its Cloudflare dashboard page and the reason, and when Cloudflare doesn't say whether there is one, the warning gives the reason.",
+    authority: `${DECISION}: "For every cancel, either Wrangler is stopped before it uploads, or the deployment it reported is recorded so the delete action can find it." The same day, extended to a deployment wrangler created but had not reported: Cloudflare is asked for it.`,
     limits: LIMITS
   },
   check: checkCancel,
@@ -2667,6 +2706,22 @@ oracleProperty({
         constructed: 'a pages deploy cancelled once wrangler has reported'
       },
       corrupt: observationAs('records', () => [])
+    },
+    {
+      name: 'records nothing before wrangler reports',
+      law: LAW_CANCEL,
+      history: {
+        constructed: 'a pages deploy cancelled before wrangler reports'
+      },
+      corrupt: observationAs('records', () => [])
+    },
+    {
+      name: 'says nothing when Cloudflare gives no answer',
+      law: LAW_CANCEL,
+      history: {
+        constructed: 'a workers deploy cancelled and Cloudflare gives no answer'
+      },
+      corrupt: observationAs('warnings', () => [])
     },
     {
       name: 'says nothing of a deployment GitHub refused to record',

@@ -8,7 +8,7 @@ import {DeploymentStatusState} from '@/gql/graphql.js'
 
 import type {Deployment, RecordedDeployment} from './deployment.js'
 
-import {ReportDeployment} from './deployment.js'
+import {TrackDeployment} from './deployment.js'
 import {errorMessage} from './errors.js'
 import {addComment, pullRequestToComment} from './github/comment.js'
 import {GitHubContext, unsupportedEventMessage} from './github/context.js'
@@ -44,12 +44,8 @@ class DeployError extends Schema.TaggedError<
   message: Schema.String
 }) {}
 
-/**
- * Records the deployment of a cancelled run, which no comment or later step
- * will: without a GitHub Deployment the delete action could never find it.
- * The run is ending, so a failure can only be a warning.
- */
-const recordCancelled = Effect.fn('recordCancelled')(
+/** Records it, or says where to delete it by hand. */
+const recordCancelledDeployment = Effect.fn('recordCancelledDeployment')(
   function* (deployment: RecordedDeployment, gitHubEnvironment: string) {
     yield* createGitHubDeployment({
       deployment,
@@ -72,6 +68,30 @@ const recordCancelled = Effect.fn('recordCancelled')(
 )
 
 /**
+ * Records the deployment of a cancelled run, if it made one, which no comment
+ * or later step will: without a GitHub Deployment the delete action could
+ * never find it. The run is ending, so a failure can only be a warning.
+ */
+const recordCancelled = Effect.fn('recordCancelled')(
+  function* (
+    find: Effect.Effect<RecordedDeployment | undefined, Error>,
+    gitHubEnvironment: string
+  ) {
+    const deployment = yield* find
+    if (deployment) {
+      yield* recordCancelledDeployment(deployment, gitHubEnvironment)
+    }
+  },
+  Effect.catch(error =>
+    Effect.sync(() => {
+      warning(
+        `${CANCELLED}, and Cloudflare didn't say whether Wrangler had deployed. If it had, the delete action can't find that deployment. Reason: ${errorMessage(error)}`
+      )
+    })
+  )
+)
+
+/**
  * Runs the deploy step beside the environment check and the pull request
  * lookup, which don't need the deployment. Either failing interrupts the
  * deploy, which stops wrangler — so a missing environment stops the upload
@@ -88,23 +108,20 @@ const deployAndCheck = <E, R>({
   pullRequestNumber: number | undefined
 }) =>
   Effect.suspend(() => {
-    let reported: RecordedDeployment | undefined
+    let find: Effect.Effect<RecordedDeployment | undefined, Error> =
+      Effect.undefined
     return Effect.all(
       [
         deploy.pipe(
-          Effect.provideService(ReportDeployment, deployment => {
-            reported = deployment
+          Effect.provideService(TrackDeployment, tracked => {
+            find = tracked
           })
         ),
         checkEnvironment(gitHubEnvironment),
         pullRequestToComment(pullRequestNumber)
       ],
       {concurrency: 'unbounded'}
-    ).pipe(
-      Effect.onInterrupt(() =>
-        reported ? recordCancelled(reported, gitHubEnvironment) : Effect.void
-      )
-    )
+    ).pipe(Effect.onInterrupt(() => recordCancelled(find, gitHubEnvironment)))
   })
 
 /**

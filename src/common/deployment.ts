@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+
 import {setOutput} from '@actions/core'
 import * as Context from 'effect/Context'
 
@@ -35,13 +37,14 @@ export type RecordedDeployment = Pick<
 >
 
 /**
- * Called by a deploy step as soon as wrangler reports the deployment it
- * created, which for Pages is minutes before the step ends. `runDeploy`
- * provides it, to record the deployment of a run that is then cancelled.
+ * Called by a deploy step with how to find the deployment it created, should
+ * the run be cancelled: before wrangler starts with a lookup on Cloudflare,
+ * which gives `undefined` when there is none, and once wrangler has reported
+ * the deployment, with that. The last call counts. `runDeploy` provides it.
  */
-export const ReportDeployment = Context.Reference<
-  (deployment: RecordedDeployment) => void
->('github-actions-cloudflare-pages/common/deployment/ReportDeployment', {
+export const TrackDeployment = Context.Reference<
+  (find: Effect.Effect<RecordedDeployment | undefined, Error>) => void
+>('github-actions-cloudflare-pages/common/deployment/TrackDeployment', {
   defaultValue: () => () => {}
 })
 

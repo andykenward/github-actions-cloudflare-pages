@@ -22,7 +22,11 @@ import {logVerbatim} from '@/common/utils.js'
 
 import type {DeploymentStatus} from './status.js'
 
-import {getCloudflareDeploymentAlias} from './get.js'
+import {trackCreatedDeployment} from '../created.js'
+import {
+  findCloudflareLatestDeployment,
+  getCloudflareDeploymentAlias
+} from './get.js'
 import {statusCloudflareDeployment} from './status.js'
 import {wranglerPagesDeploy} from './wrangler.js'
 
@@ -138,6 +142,22 @@ export const pagesDeployment = (
   }
 }
 
+/** Tracks the deployment of this commit that wrangler is about to create. */
+const createCloudflareDeploymentTrack = (
+  endpoint: Parameters<typeof findCloudflareLatestDeployment>[0]
+) =>
+  trackCreatedDeployment(
+    findCloudflareLatestDeployment(endpoint).pipe(
+      Effect.map(
+        deployment =>
+          deployment && {
+            createdOn: deployment.created_on,
+            deployment: pagesDeployment(deployment, endpoint.accountId)
+          }
+      )
+    )
+  )
+
 /**
  * Deploys `directory` to the Pages project and waits for Cloudflare to
  * finish building it. Succeeds with the deployment and wrangler's stdout;
@@ -166,6 +186,7 @@ export const createCloudflareDeployment = Effect.fn(
   const {repo, branch: contextBranch, sha: commitHash} = yield* GitHubContext
 
   const branch = branchOverride ?? contextBranch
+  yield* createCloudflareDeploymentTrack({accountId, projectName, branch})
 
   const {stdout, deploymentId} = yield* wranglerPagesDeploy({
     wranglerVersion,

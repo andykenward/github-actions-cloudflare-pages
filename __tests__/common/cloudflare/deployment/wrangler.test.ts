@@ -18,7 +18,7 @@ import {
   wranglerPagesDeploy
 } from '@/common/cloudflare/deployment/wrangler.js'
 import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
-import {ReportDeployment} from '@/common/deployment.js'
+import {TrackDeployment} from '@/common/deployment.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,
@@ -218,11 +218,14 @@ describe('wranglerPagesDeploy', () => {
             () => events.push('ended')
           )
         )
-        const report = vi.fn<() => void>(() => events.push('reported'))
+        let found: Effect.Effect<unknown, Error> = Effect.void
 
         const fiber = yield* Effect.forkChild(
           wranglerPagesDeploy(DEPLOY_ARGS).pipe(
-            Effect.provideService(ReportDeployment, report)
+            Effect.provideService(TrackDeployment, find => {
+              events.push('reported')
+              found = find
+            })
           )
         )
         yield* Effect.promise(() => started.promise)
@@ -231,7 +234,7 @@ describe('wranglerPagesDeploy', () => {
         const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/pages/view/${MOCK_PROJECT_NAME}/${MOCK_DEPLOYMENT_ID}`
 
         expect(events).toStrictEqual(['ended', 'reported'])
-        expect(report).toHaveBeenCalledExactlyOnceWith({
+        expect(yield* found).toStrictEqual({
           product: 'Cloudflare Pages',
           id: MOCK_DEPLOYMENT_ID,
           url: url ?? logUrl,
