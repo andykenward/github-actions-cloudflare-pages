@@ -347,11 +347,15 @@ const isMerged = (run: Run) =>
 const isActionsOnly = (eventName: string) =>
   (ACTIONS_ONLY as ReadonlyArray<string>).includes(eventName)
 
+/** Whether the run's commit may be in another repository. */
+const hasHead = (run: Run) =>
+  run.kind === 'pull_request' || run.kind === 'workflow_run'
+
 /** A fault changes only the runs it can apply to. */
 const applies = (fault: Fault, run: Run): boolean => {
   switch (fault) {
     case 'payload object missing': {
-      return run.kind === 'pull_request' || run.kind === 'workflow_run'
+      return hasHead(run)
     }
     case 'listed pull request has no base':
     case 'head_sha malformed': {
@@ -385,10 +389,6 @@ const badShaOf = (history: History): string =>
     history.sha.slice(1),
     `${history.sha}0`
   ][history.variant] ?? ''
-
-/** Whether the run's commit may be in another repository. */
-const hasHead = (run: Run) =>
-  run.kind === 'pull_request' || run.kind === 'workflow_run'
 
 /** What the payload has instead of the repository's node id. */
 const nodeIdFault = (history: History) =>

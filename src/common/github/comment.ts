@@ -112,8 +112,8 @@ type WorkflowRunPayload = Extract<
 const pullRequestToCommentWorkflowRun = Effect.fn(
   'pullRequestToCommentWorkflowRun'
 )(function* (payload: WorkflowRunPayload) {
-  const {event, head_branch, head_sha} = payload.workflow_run
-  const branchPullRequests = payload.workflow_run.pull_requests
+  const {event, head_branch, head_sha, pull_requests} = payload.workflow_run
+  const branchPullRequests = pull_requests
     .filter(pullRequest => pullRequest !== null)
     .filter(
       ({base, head}) =>

@@ -76,6 +76,38 @@ const withContext = (context: Pick<Context, 'event'> & Partial<Context>) =>
     )
   )
 
+const HEAD_SHA = '3484a3fb816e0859fd6e1cea078d76385ff50625'
+
+/** An entry of a `workflow_run`'s `pull_requests`, merging into `repo`. */
+const listed = (
+  number: number,
+  ref: string,
+  sha: string,
+  repo: {id: number} = OWN_REPOSITORY
+) => ({number, head: {ref, sha}, base: {repo}})
+
+type WorkflowRun = Extract<
+  Context['event'],
+  {eventName: 'workflow_run'}
+>['payload']['workflow_run']
+
+/** A `workflow_run` of this repository's `master` at `HEAD_SHA`. */
+const workflowRun = (
+  run: Pick<WorkflowRun, 'pull_requests'> & Partial<WorkflowRun>
+): Context['event'] => ({
+  eventName: 'workflow_run',
+  payload: {
+    repository: OWN_REPOSITORY,
+    workflow_run: {
+      event: 'pull_request',
+      head_repository: OWN_REPOSITORY,
+      head_branch: 'master',
+      head_sha: HEAD_SHA,
+      ...run
+    }
+  }
+})
+
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
 describe('addComment', () => {
@@ -253,64 +285,19 @@ describe('addComment', () => {
       }).pipe(
         Effect.provide(
           withContext({
-            event: {
-              eventName: 'workflow_run',
-              payload: {
-                repository: OWN_REPOSITORY,
-                workflow_run: {
-                  event: 'pull_request',
-                  head_repository: OWN_REPOSITORY,
-                  head_branch: 'master',
-                  head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                  // Only #3 matches both the head branch and sha; #4 and #5
-                  // each differ in one, so each condition must be checked.
-                  pull_requests: [
-                    {
-                      number: 2,
-                      head: {
-                        ref: 'other-branch',
-                        sha: 'different-sha'
-                      },
-                      base: {repo: OWN_REPOSITORY}
-                    },
-                    {
-                      number: 3,
-                      head: {
-                        ref: 'master',
-                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      },
-                      base: {repo: OWN_REPOSITORY}
-                    },
-                    // In someone's fork, which numbers it.
-                    {
-                      number: 1,
-                      head: {
-                        ref: 'master',
-                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      },
-                      base: {repo: {id: 2}}
-                    },
-                    {
-                      number: 4,
-                      head: {
-                        ref: 'master',
-                        sha: 'different-sha'
-                      },
-                      base: {repo: OWN_REPOSITORY}
-                    },
-                    {
-                      number: 5,
-                      head: {
-                        ref: 'other-branch',
-                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      },
-                      base: {repo: OWN_REPOSITORY}
-                    }
-                  ]
-                }
-              }
-            },
-            sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
+            event: workflowRun({
+              // Only #3 matches both the head branch and sha; #4 and #5
+              // each differ in one, so each condition must be checked.
+              pull_requests: [
+                listed(2, 'other-branch', 'different-sha'),
+                listed(3, 'master', HEAD_SHA),
+                // In someone's fork, which numbers it.
+                listed(1, 'master', HEAD_SHA, {id: 2}),
+                listed(4, 'master', 'different-sha'),
+                listed(5, 'other-branch', HEAD_SHA)
+              ]
+            }),
+            sha: HEAD_SHA
           })
         )
       )
@@ -330,19 +317,9 @@ describe('addComment', () => {
         }).pipe(
           Effect.provide(
             withContext({
-              event: {
-                eventName: 'workflow_run',
-                payload: {
-                  repository: OWN_REPOSITORY,
-                  workflow_run: {
-                    event: 'pull_request',
-                    head_repository: OWN_REPOSITORY,
-                    head_branch: 'master',
-                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                    pull_requests: []
-                  }
-                }
-              }
+              event: workflowRun({
+                pull_requests: []
+              })
             })
           )
         )
@@ -362,25 +339,11 @@ describe('addComment', () => {
         }).pipe(
           Effect.provide(
             withContext({
-              event: {
-                eventName: 'workflow_run',
-                payload: {
-                  repository: OWN_REPOSITORY,
-                  workflow_run: {
-                    event: 'push',
-                    head_repository: OWN_REPOSITORY,
-                    head_branch: 'dev',
-                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                    pull_requests: [
-                      {
-                        number: 7,
-                        base: {repo: OWN_REPOSITORY},
-                        head: {ref: 'dev', sha: 'a'.repeat(40)}
-                      }
-                    ]
-                  }
-                }
-              }
+              event: workflowRun({
+                event: 'push',
+                head_branch: 'dev',
+                pull_requests: [listed(7, 'dev', 'a'.repeat(40))]
+              })
             })
           )
         )
@@ -400,36 +363,12 @@ describe('addComment', () => {
         }).pipe(
           Effect.provide(
             withContext({
-              event: {
-                eventName: 'workflow_run',
-                payload: {
-                  repository: OWN_REPOSITORY,
-                  workflow_run: {
-                    event: 'pull_request',
-                    head_repository: OWN_REPOSITORY,
-                    head_branch: 'master',
-                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
-                    pull_requests: [
-                      {
-                        number: 2,
-                        head: {
-                          ref: 'master',
-                          sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        },
-                        base: {repo: OWN_REPOSITORY}
-                      },
-                      {
-                        number: 3,
-                        head: {
-                          ref: 'master',
-                          sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        },
-                        base: {repo: OWN_REPOSITORY}
-                      }
-                    ]
-                  }
-                }
-              }
+              event: workflowRun({
+                pull_requests: [
+                  listed(2, 'master', HEAD_SHA),
+                  listed(3, 'master', HEAD_SHA)
+                ]
+              })
             })
           )
         )

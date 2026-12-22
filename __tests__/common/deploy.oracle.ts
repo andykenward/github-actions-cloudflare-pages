@@ -75,6 +75,8 @@
  * GitHub lists them; a query that asks for another isn't understood.
  */
 
+import type {DocumentNode} from 'graphql'
+
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
@@ -85,7 +87,7 @@ import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import fc from 'fast-check'
-import {buildSchema, graphql, GraphQLError} from 'graphql'
+import {buildSchema, execute, GraphQLError, parse, validate} from 'graphql'
 import {afterAll, vi} from 'vitest'
 
 import type {Deployment} from '@/common/deployment.js'
@@ -480,6 +482,10 @@ const notFound = (number: number | undefined) =>
 /** The open pull requests a dispatch looks at: the first ones GitHub lists. */
 const LISTED_MAX = 100
 
+/** Whether a pull request is an open one from this repository's `name`. */
+const isOwnOpen = (name: string) => (pull: Pull) =>
+  pull.open && pull.from === 'own' && pull.branch === name
+
 const rowOf = (history: History): Row => {
   const {run: event, pulls, crowd, nullEntry, pullRequestNumber} = history
   const numbered = pulls.map((pull, index) => ({
@@ -498,10 +504,7 @@ const rowOf = (history: History): Row => {
       asks: 'by number'
     }
   }
-  const headed = (name: string) =>
-    numbered.filter(
-      pull => pull.open && pull.from === 'own' && pull.branch === name
-    )
+  const headed = (name: string) => numbered.filter(isOwnOpen(name))
   switch (event.kind) {
     case 'pull_request': {
       return {
@@ -556,6 +559,9 @@ const rowOf = (history: History): Row => {
 /** Whether the run's commit is somewhere other than this repository. */
 const isForeignHead = ({run: event}: History) =>
   'from' in event && event.from !== 'own'
+
+/** Whether a lookup is answered without the pull requests it asked for. */
+const isBare = ({lookup}: History) => lookup.startsWith('has no')
 
 /** What the run's row owes, if nothing but the lookup can fail. */
 const rowTarget = (history: History): Target => {
@@ -622,10 +628,6 @@ const COMMENTS: Record<History['answer'], 'posted' | 'refused' | 'no id'> = {
   'no node': 'no id'
 }
 
-/** Whether a pull request is an open one from this repository's `name`. */
-const isOwnOpen = (name: string) => (pull: Pull) =>
-  pull.open && pull.from === 'own' && pull.branch === name
-
 /** The states a history entered, named once for the laws' histories. */
 const reachOf = (
   history: History,
@@ -680,9 +682,7 @@ const reachOf = (
       event.kind === 'workflow_dispatch' &&
       event.refType === 'tags' &&
       pullRequestNumber === undefined &&
-      pulls.some(
-        pull => pull.open && pull.from === 'own' && pull.branch === event.name
-      ),
+      pulls.some(isOwnOpen(event.name)),
     'a workflow_run that lists only a pull request in a fork':
       byEvent &&
       !pulls.some(pull => isOwnOpen(event.branch)(pull) && pull.current) &&
@@ -717,7 +717,7 @@ const reachOf = (
     'a GitHub Environment that does not exist': failsFor(NO_ENVIRONMENT),
     'a deploy step that fails': target.is === 'deploy failed',
     'a lookup answered without pull requests':
-      lookup.startsWith('has no') &&
+      isBare(history) &&
       !isForeignHead(history) &&
       (byBranch ||
         (pullRequestNumber !== undefined && target.is === 'failure')),
@@ -866,9 +866,6 @@ const answerLookup = ({lookup}: History) => {
   }
 }
 
-/** Whether a lookup is answered without the pull requests it asked for. */
-const isBare = ({lookup}: History) => lookup.startsWith('has no')
-
 /** Whether a query asks for pull requests. */
 const isLookup = (query: string) => /\bpullRequests?\(/u.test(query)
 
@@ -1002,6 +999,33 @@ const resolvers = (history: History, sent: Sent) => {
   }
 }
 
+type CheckedQuery =
+  | {document: DocumentNode}
+  | {errors: ReadonlyArray<GraphQLError>}
+
+/** Parses and validates a query as GitHub would. */
+const checkQuery = (query: string): CheckedQuery => {
+  try {
+    const document = parse(query)
+    const errors = validate(SCHEMA, document)
+    return errors.length > 0 ? {errors} : {document}
+  } catch (error) {
+    if (error instanceof GraphQLError) {
+      return {errors: [error]}
+    }
+    throw error
+  }
+}
+
+/** By query text: a deploy sends the same few, and checking is the slow part. */
+const checkedQueries = new Map<string, CheckedQuery>()
+
+const checkedQuery = (query: string): CheckedQuery => {
+  const checked = checkedQueries.get(query) ?? checkQuery(query)
+  checkedQueries.set(query, checked)
+  return checked
+}
+
 /** Answers one GraphQL request as GitHub would, by the history. */
 const gitHubFetch =
   (history: History, sent: Sent) =>
@@ -1012,12 +1036,16 @@ const gitHubFetch =
         query: string
         variables: Record<string, unknown>
       }
-      const {data, errors} = await graphql({
-        schema: SCHEMA,
-        source: query,
-        rootValue: resolvers(history, sent),
-        variableValues: variables
-      })
+      const checked = checkedQuery(query)
+      const {data, errors} =
+        'errors' in checked
+          ? {data: undefined, errors: checked.errors}
+          : await execute({
+              schema: SCHEMA,
+              document: checked.document,
+              rootValue: resolvers(history, sent),
+              variableValues: variables
+            })
       if (
         errors?.some(error => error.originalError instanceof ConnectionBroken)
       ) {
@@ -1054,6 +1082,9 @@ afterAll(() => {
 })
 const EVENT_FILE = path.join(directory, 'event.json')
 
+/** The JSON `null` GitHub sends, which the code must read. */
+const WIRE_NULL = JSON.parse('null') as null
+
 const OWN_ID = 1
 const FORK_ID = 2
 
@@ -1072,7 +1103,7 @@ const headRepository = (head: Head, ownIsFork: boolean) => {
       }
     }
     case 'gone': {
-      return JSON.parse('null') as null
+      return WIRE_NULL
     }
   }
 }
@@ -1132,7 +1163,7 @@ const eventOf = (history: History) => {
             head_sha: HEAD_SHA,
             head_repository: headRepository(event.from, ownIsFork),
             pull_requests: [
-              ...(nullEntry ? [JSON.parse('null') as null] : []),
+              ...(nullEntry ? [WIRE_NULL] : []),
               ...foreign.map(entry => listedPull(entry.number, entry, FORK_ID)),
               ...pulls.flatMap((pull, index) =>
                 pull.open && pull.from === 'own'
@@ -1171,12 +1202,7 @@ const stage = (history: History) => {
     EVENT_FILE,
     JSON.stringify({
       ...payload,
-      repository: {
-        id: OWN_ID,
-        node_id: 'R_own',
-        full_name: 'o/r',
-        fork: history.ownIsFork
-      }
+      repository: headRepository('own', history.ownIsFork)
     })
   )
   vi.stubEnv('GITHUB_EVENT_NAME', history.run.kind)
@@ -1630,7 +1656,7 @@ const checkRecord: Check = (history, trace, {target, comment}) => {
  * keeps varying: the product, the output, the null entry, and the pull requests
  * beside those given, except more of the run's own candidates.
  */
-const on = (seed: History, given: Partial<History> = {}): History => {
+const on = (seed: History, given: Partial<History>): History => {
   const event: Run = given.run ?? {
     kind: 'pull_request',
     from: 'own',
@@ -1638,9 +1664,8 @@ const on = (seed: History, given: Partial<History> = {}): History => {
   }
   const name =
     ('name' in event && event.name) || ('branch' in event && event.branch)
-  const others = seed.pulls.filter(
-    pull => !(pull.open && pull.from === 'own' && pull.branch === name)
-  )
+  const isCandidate = isOwnOpen(name || '')
+  const others = seed.pulls.filter(pull => !isCandidate(pull))
   return {
     ...seed,
     crowd: 0,
@@ -1685,267 +1710,252 @@ const foreignPull = (number: number): Foreign => ({
 const longOutput = (fill: string, past: number, tail: Array<string> = []) =>
   ({size: 'long', fill, past, tail}) as const
 
-const constructed = [
+/** Each names a state and what a history needs to enter it. */
+const situations: ReadonlyArray<{
+  name: string
+  enters: Array<string>
+  given: Partial<History>
+}> = [
   {
     name: "a fork's pull request opens",
     enters: ["a fork's pull request"],
-    build: (seed: History): History =>
-      on(seed, {run: {kind: 'pull_request', from: 'fork', action: 'opened'}})
+    given: {run: {kind: 'pull_request', from: 'fork', action: 'opened'}}
   },
   {
     name: "a fork's pull request started a workflow_run, with pr-number",
     enters: ['a fork started a workflow_run', 'a fork with pr-number set'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('pull_request', 'fork'),
-        pulls: [ownPull('dev')],
-        pullRequestNumber: 1
-      })
+    given: {
+      run: workflowRunOf('pull_request', 'fork'),
+      pulls: [ownPull('dev')],
+      pullRequestNumber: 1
+    }
   },
   {
     name: 'the head repository was deleted',
     enters: ['a head whose repository is gone'],
-    build: (seed: History): History =>
-      on(seed, {run: workflowRunOf('pull_request', 'gone')})
+    given: {run: workflowRunOf('pull_request', 'gone')}
   },
   {
     name: 'an own pull request where this repository is a fork',
     enters: ['an own pull request in a repository that is a fork'],
-    build: (seed: History): History => on(seed, {ownIsFork: true})
+    given: {ownIsFork: true}
   },
   {
     name: "a dispatch of main, headed by a fork's main",
     enters: ['a dispatch whose branch only a fork heads'],
-    build: (seed: History): History =>
-      on(seed, {run: dispatchOf('main'), crowd: 1})
+    given: {run: dispatchOf('main'), crowd: 1}
   },
   {
     name: 'a dispatch of dev, with 96 from forks before its own',
     enters: ['a dispatch with many fork pull requests before its own'],
-    build: (seed: History): History =>
-      on(seed, {run: dispatchOf('dev'), crowd: 96, pulls: [ownPull('dev')]})
+    given: {run: dispatchOf('dev'), crowd: 96, pulls: [ownPull('dev')]}
   },
   {
     name: 'a dispatch of tag v1, beside a branch v1',
     enters: ['a dispatched tag named like a headed branch'],
-    build: (seed: History): History =>
-      on(seed, {run: dispatchOf('v1', 'tags'), pulls: [ownPull('v1')]})
+    given: {run: dispatchOf('v1', 'tags'), pulls: [ownPull('v1')]}
   },
   {
     name: "a workflow_run that lists only #1 of someone's fork",
     enters: ['a workflow_run that lists only a pull request in a fork'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('push'),
-        pulls: [{...ownPull('main'), open: false}],
-        foreign: [foreignPull(1)]
-      })
+    given: {
+      run: workflowRunOf('push'),
+      pulls: [{...ownPull('main'), open: false}],
+      foreign: [foreignPull(1)]
+    }
   },
   {
     name: "a workflow_run that lists its own #1 and a fork's #5",
     enters: ['a workflow_run that lists its own and one in a fork'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('pull_request'),
-        pulls: [ownPull('dev')],
-        foreign: [foreignPull(5)]
-      })
+    given: {
+      run: workflowRunOf('pull_request'),
+      pulls: [ownPull('dev')],
+      foreign: [foreignPull(5)]
+    }
   },
   {
     name: 'a workflow_run with two of its own',
     enters: ['a workflow_run with several of its own'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('pull_request'),
-        pulls: [ownPull('dev'), ownPull('dev')]
-      })
+    given: {
+      run: workflowRunOf('pull_request'),
+      pulls: [ownPull('dev'), ownPull('dev')]
+    }
   },
   {
     name: 'a push started a workflow_run, and no pull request',
     enters: ['a push started a workflow_run with none'],
-    build: (seed: History): History => on(seed, {run: workflowRunOf('push')})
+    given: {run: workflowRunOf('push')}
   },
   {
     name: 'a pull request started a workflow_run, and moved on',
     enters: ['a pull request started a workflow_run with none'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('pull_request'),
-        pulls: [{...ownPull('dev'), current: false}]
-      })
+    given: {
+      run: workflowRunOf('pull_request'),
+      pulls: [{...ownPull('dev'), current: false}]
+    }
   },
   {
     name: 'a pull request closes',
     enters: ['a closed pull request'],
-    build: (seed: History): History =>
-      on(seed, {run: {kind: 'pull_request', from: 'own', action: 'closed'}})
+    given: {run: {kind: 'pull_request', from: 'own', action: 'closed'}}
   },
   {
     name: 'pr-number 9 of 1',
     enters: ['pr-number names no pull request'],
-    build: (seed: History): History =>
-      on(seed, {pulls: [ownPull('dev')], pullRequestNumber: 9})
+    given: {pulls: [ownPull('dev')], pullRequestNumber: 9}
   },
   {
     name: 'GitHub refuses the lookup of pr-number 1',
     enters: ['a refused lookup'],
-    build: (seed: History): History =>
-      on(seed, {
-        pulls: [ownPull('dev')],
-        pullRequestNumber: 1,
-        lookup: 'refuses'
-      })
+    given: {
+      pulls: [ownPull('dev')],
+      pullRequestNumber: 1,
+      lookup: 'refuses'
+    }
   },
   {
     name: 'a create event',
     enters: ['an unsupported event'],
-    build: (seed: History): History =>
-      on(seed, {run: {kind: 'create', name: 'dev'}})
+    given: {run: {kind: 'create', name: 'dev'}}
   },
   {
     name: 'the longest output that fits',
     enters: ['a comment with output that just fits'],
-    build: (seed: History): History => on(seed, {output: longOutput('x', 0)})
+    given: {output: longOutput('x', 0)}
   },
   {
     name: 'one character over',
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History => on(seed, {output: longOutput('x', 1)})
+    given: {output: longOutput('x', 1)}
   },
   {
     name: 'a long output of emoji',
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History => on(seed, {output: longOutput('🌎', 200)})
+    given: {output: longOutput('🌎', 200)}
   },
   {
     name: 'a long output of emoji, cut one unit later',
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History =>
-      on(seed, {output: longOutput('🌎', 200, ['x'])})
+    given: {output: longOutput('🌎', 200, ['x'])}
   },
   ...[[], ['x'], ['x', 'x']].map(tail => ({
     name: `a long output of emoji between letters, then ${tail.length} more`,
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History =>
-      on(seed, {output: longOutput('🌎x', 200, tail)})
+    given: {output: longOutput('🌎x', 200, tail)}
   })),
   {
     name: 'a long output of the last one-unit character',
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History =>
-      on(seed, {output: longOutput('\uFFFF', 200)})
+    given: {output: longOutput('\uFFFF', 200)}
   },
   ...(['pr-number', 'dispatch'] as const).flatMap(kind =>
     (['has no nodes', 'has no repository', 'has no data'] as const).map(
       lookup => ({
         name: `the lookup of a ${kind} ${lookup}`,
         enters: ['a lookup answered without pull requests'],
-        build: (seed: History): History =>
-          on(seed, {
-            run: dispatchOf('dev'),
-            pulls: [ownPull('dev')],
-            lookup,
-            pullRequestNumber: kind === 'pr-number' ? 1 : undefined
-          })
+        given: {
+          run: dispatchOf('dev'),
+          pulls: [ownPull('dev')],
+          lookup,
+          pullRequestNumber: kind === 'pr-number' ? 1 : undefined
+        }
       })
     )
   ),
   {
     name: 'a dispatch whose list starts with a null',
     enters: ['a dispatch whose list has a null'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: dispatchOf('dev'),
-        pulls: [ownPull('dev')],
-        nullEntry: true
-      })
+    given: {
+      run: dispatchOf('dev'),
+      pulls: [ownPull('dev')],
+      nullEntry: true
+    }
   },
   {
     name: 'GitHub answers the comment with no data',
     enters: ['a comment posted without an id'],
-    build: (seed: History): History => on(seed, {answer: 'no data'})
+    given: {answer: 'no data'}
   },
   {
     name: 'a long output of backticks',
     enters: ['a comment with output that is cut'],
-    build: (seed: History): History => on(seed, {output: longOutput('`', 5000)})
+    given: {output: longOutput('`', 5000)}
   },
   {
     name: 'wrangler-comment-output is false',
     enters: ['a comment without its output'],
-    build: (seed: History): History => on(seed, {commentOutput: false})
+    given: {commentOutput: false}
   },
   {
     name: 'GitHub refuses the comment',
     enters: ['a refused comment'],
-    build: (seed: History): History => on(seed, {answer: 'refused'})
+    given: {answer: 'refused'}
   },
   {
     name: 'GitHub answers the comment with no id',
     enters: ['a comment posted without an id'],
-    build: (seed: History): History => on(seed, {answer: 'no node'})
+    given: {answer: 'no node'}
   },
   {
     name: 'a dispatch with two of its own',
     enters: ['a dispatch with several of its own'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: dispatchOf('dev'),
-        pulls: [ownPull('dev'), ownPull('dev')]
-      })
+    given: {
+      run: dispatchOf('dev'),
+      pulls: [ownPull('dev'), ownPull('dev')]
+    }
   },
   {
     name: 'a dispatch whose own is the 100th listed',
     enters: ['a dispatch whose own is the last one listed'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: dispatchOf('dev'),
-        crowd: 99,
-        nullEntry: false,
-        pulls: [ownPull('dev')]
-      })
+    given: {
+      run: dispatchOf('dev'),
+      crowd: 99,
+      nullEntry: false,
+      pulls: [ownPull('dev')]
+    }
   },
   {
     name: 'a dispatch whose own is the 101st listed',
     enters: ['a dispatch whose own comes after the list ends'],
-    build: (seed: History): History =>
-      on(seed, {run: dispatchOf('dev'), crowd: 100, pulls: [ownPull('dev')]})
+    given: {run: dispatchOf('dev'), crowd: 100, pulls: [ownPull('dev')]}
   },
   {
     name: 'a push started a workflow_run with two of its own',
     enters: ['a push started a workflow_run with several of its own'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('push'),
-        pulls: [ownPull('dev'), ownPull('dev')]
-      })
+    given: {
+      run: workflowRunOf('push'),
+      pulls: [ownPull('dev'), ownPull('dev')]
+    }
   },
   {
     name: 'a push started a workflow_run, and its pull request moved on',
     enters: ['a push started a workflow_run whose pull request moved on'],
-    build: (seed: History): History =>
-      on(seed, {
-        run: workflowRunOf('push'),
-        pulls: [{...ownPull('dev'), current: false}]
-      })
+    given: {
+      run: workflowRunOf('push'),
+      pulls: [{...ownPull('dev'), current: false}]
+    }
   },
   {
     name: 'a dispatch started a workflow_run, and no pull request',
     enters: ['a dispatch started a workflow_run with none'],
-    build: (seed: History): History =>
-      on(seed, {run: workflowRunOf('workflow_dispatch')})
+    given: {run: workflowRunOf('workflow_dispatch')}
   },
   {
     name: 'the GitHub Environment is missing',
     enters: ['a GitHub Environment that does not exist'],
-    build: (seed: History): History => on(seed, {environment: 'missing'})
+    given: {environment: 'missing'}
   },
   {
     name: 'the deploy step fails',
     enters: ['a deploy step that fails'],
-    build: (seed: History): History => on(seed, {deploy: 'fails'})
+    given: {deploy: 'fails'}
   }
 ]
+
+const constructed = situations.map(({given, ...situation}) => ({
+  ...situation,
+  build: (seed: History): History => on(seed, given)
+}))
 
 const LIMITS =
   "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut. Pull requests come in the order GitHub lists them."

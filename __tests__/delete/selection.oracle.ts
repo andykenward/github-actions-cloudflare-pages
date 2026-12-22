@@ -1615,19 +1615,28 @@ const runOnce = async (
   }
 }
 
+/** GitHub and Cloudflare before a history's first run. */
+const worldAtStart = (
+  history: History,
+  refused: World['refused'] = new Map()
+): World => {
+  const states = githubStates(history)
+  return {
+    states,
+    githubDeleted: new Set(),
+    cloudflareDeleted: new Set(),
+    shifted: true,
+    refused,
+    previews: previewsAtStart(history, states),
+    history
+  }
+}
+
 const driver = async (
   history: History,
   observe: (checkpoint: string, value: unknown) => void
 ) => {
-  const world: World = {
-    states: githubStates(history),
-    githubDeleted: new Set(),
-    cloudflareDeleted: new Set(),
-    shifted: true,
-    refused: refusedIn(history, githubStates(history)),
-    previews: previewsAtStart(history, githubStates(history)),
-    history
-  }
+  const world = worldAtStart(history, refusedIn(history, githubStates(history)))
   const runs = [await runOnce(history, world)]
   world.shifted = false
   world.refused = new Map<string, Refusal>()
@@ -1739,6 +1748,18 @@ const value = (
   trace: ReadonlyArray<{checkpoint: string; value: unknown}>,
   checkpoint: string
 ) => trace.find(observation => observation.checkpoint === checkpoint)?.value
+
+/** The trace with the whole value at `checkpoint` changed. */
+const corruptValue = (
+  trace: ReadonlyArray<{checkpoint: string; value: unknown}>,
+  checkpoint: string,
+  change: (value: never) => unknown
+) =>
+  trace.map(observation =>
+    observation.checkpoint === checkpoint
+      ? {...observation, value: change(observation.value as never)}
+      : observation
+  )
 
 /** The trace with one run's value at `checkpoint` changed. */
 const corruptRun = (
@@ -2749,13 +2770,8 @@ oracleProperty({
       law: LAW_CONVERGES,
       history: {constructed: 'more than 500 due'},
       corrupt: trace =>
-        trace.map(observation =>
-          observation.checkpoint === 'remaining after re-runs'
-            ? {
-                ...observation,
-                value: sorted([...(observation.value as Array<string>), 'O599'])
-              }
-            : observation
+        corruptValue(trace, 'remaining after re-runs', (left: Array<string>) =>
+          sorted([...left, 'O599'])
         )
     }
   ]
@@ -3071,15 +3087,7 @@ const bypassDriver = async (
   {listing, keepLatest}: Bypass,
   observe: (checkpoint: string, value: unknown) => void
 ) => {
-  const world: World = {
-    states: githubStates(listing),
-    githubDeleted: new Set(),
-    cloudflareDeleted: new Set(),
-    shifted: true,
-    refused: new Map<string, Refusal>(),
-    previews: previewsAtStart(listing, githubStates(listing)),
-    history: listing
-  }
+  const world = worldAtStart(listing)
   const run = await runOnce(listing, world, keepLatest)
   observe('github deletions', sorted(run.github))
   observe('cloudflare deletions', sorted(run.cloudflare))
@@ -3157,12 +3165,7 @@ oracleProperty({
       name: 'deletes past a negative keep-latest',
       law: LAW_BYPASS,
       history: {constructed: 'three Pages deployments'},
-      corrupt: trace =>
-        trace.map(observation =>
-          observation.checkpoint === 'github deletions'
-            ? {...observation, value: ['R0']}
-            : observation
-        )
+      corrupt: trace => corruptValue(trace, 'github deletions', () => ['R0'])
     }
   ]
 })
@@ -3222,15 +3225,7 @@ const forkRunDriver = async (
   observe: (checkpoint: string, value: unknown) => void
 ) => {
   const {listing} = forkRun
-  const world: World = {
-    states: githubStates(listing),
-    githubDeleted: new Set(),
-    cloudflareDeleted: new Set(),
-    shifted: true,
-    refused: new Map<string, Refusal>(),
-    previews: previewsAtStart(listing, githubStates(listing)),
-    history: listing
-  }
+  const world = worldAtStart(listing)
   const run = await runOnce(listing, world, undefined, forkEvent(forkRun))
   observe('github deletions', sorted(run.github))
   observe('cloudflare destroyed', sorted(run.destroyed))
@@ -3353,23 +3348,13 @@ oracleProperty({
       name: "deletes this repository's main for a fork's main",
       law: LAW_FORK,
       history: {constructed: 'fork commit, workflow_run'},
-      corrupt: trace =>
-        trace.map(observation =>
-          observation.checkpoint === 'github deletions'
-            ? {...observation, value: ['R0']}
-            : observation
-        )
+      corrupt: trace => corruptValue(trace, 'github deletions', () => ['R0'])
     },
     {
       name: 'says nothing about the fork',
       law: LAW_FORK,
       history: {constructed: 'gone commit, pull_request'},
-      corrupt: trace =>
-        trace.map(observation =>
-          observation.checkpoint === 'fork warnings'
-            ? {...observation, value: 0}
-            : observation
-        )
+      corrupt: trace => corruptValue(trace, 'fork warnings', () => 0)
     }
   ]
 })
