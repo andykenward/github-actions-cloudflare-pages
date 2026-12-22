@@ -1550,6 +1550,7 @@ const NO_ANSWER = 'Cloudflare is unavailable'
 /** What Cloudflare answers when asked for the deployment before a report. */
 const lookupOf = ({cancel, product}: History): Lookup => {
   if (cancel === 'unanswered') {
+    // oxlint-disable-next-line effecttsgo/global-error-in-effect-failure
     return Effect.fail(new ConnectionBroken(NO_ANSWER))
   }
   return Effect.succeed(cancel === 'created' ? DEPLOYMENTS[product] : undefined)
