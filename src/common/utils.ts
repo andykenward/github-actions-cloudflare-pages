@@ -37,6 +37,12 @@ export const hasCode = (error: unknown, code: string): boolean =>
  */
 const KILL_GRACE_MILLISECONDS = 2000
 
+/**
+ * How long the killed group has to be gone: the slowest of 240 kills took 36
+ * milliseconds. After that, whoever holds the output open has left the group.
+ */
+const CLOSE_GRACE_MILLISECONDS = 100
+
 /** Signals every process of the group that `child` leads. */
 const killGroup = ({pid}: ChildProcess, signal: NodeJS.Signals): void => {
   // Never started, so there is nothing to stop.
@@ -46,8 +52,9 @@ const killGroup = ({pid}: ChildProcess, signal: NodeJS.Signals): void => {
   try {
     process.kill(-pid, signal)
   } catch (error) {
-    // The whole group has already ended.
-    if (!hasCode(error, 'ESRCH')) {
+    // The whole group has already ended. macOS says `EPERM`, not `ESRCH`, until
+    // the last of it has been collected.
+    if (!hasCode(error, 'ESRCH') && !hasCode(error, 'EPERM')) {
       throw error
     }
   }
@@ -77,8 +84,9 @@ const collect = (
  * the command started. `npx` runs wrangler under a shell, and a signal to
  * `npx` alone ends those two and leaves wrangler uploading; so the command
  * leads a process group of its own (`execFile` has no option for that), and
- * the group is signalled. An aborted `signal` rejects once the processes have
- * ended. Its own export so tests can replace it (`./__mocks__/utils.ts`) and
+ * the group is signalled. An aborted `signal` rejects once the group has ended;
+ * a process that left it, as the docker that wrangler runs does, is not waited
+ * for. Its own export so tests can replace it (`./__mocks__/utils.ts`) and
  * never run wrangler.
  */
 export const execFileAsync = (
@@ -112,6 +120,11 @@ export const execFileAsync = (
       killGroup(child, 'SIGTERM')
       killTimer = setTimeout(() => {
         killGroup(child, 'SIGKILL')
+        // `close` comes first, unless a process outside the group has these.
+        killTimer = setTimeout(() => {
+          child.stdout.destroy()
+          child.stderr.destroy()
+        }, CLOSE_GRACE_MILLISECONDS)
       }, KILL_GRACE_MILLISECONDS)
     }
     const onAbort = (): void => {

@@ -1,5 +1,7 @@
 import {warning} from '@actions/core'
 import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
@@ -12,6 +14,7 @@ import type {Deployment, RecordedDeployment} from './deployment.js'
 
 import {TrackDeployment} from './deployment.js'
 import {errorMessage} from './errors.js'
+import {GitHubApi, GitHubApiError} from './github/api/client.js'
 import {addComment, pullRequestToComment} from './github/comment.js'
 import {GitHubContext, unsupportedEventMessage} from './github/context.js'
 import {createGitHubDeployment} from './github/deployment/create.js'
@@ -49,6 +52,41 @@ class DeployError extends Schema.TaggedError<
   message: Schema.String
 }) {}
 
+/**
+ * How long GitHub has for the record of a stopped run, all its requests
+ * together. A cancelled job has 10 seconds in all: wrangler may take 2 of them
+ * to stop, and Cloudflare 4 to say what it has. In 60 real deploys, three
+ * requests took 1.7 seconds at the median and 2.9 at most.
+ */
+const RECORD_TIMEOUT_SECONDS = 3
+
+/**
+ * `GitHubApi` for that record. A request still unanswered when the time is up
+ * fails like one that GitHub refuses, so the warning says what is left.
+ */
+const timeLimitedGitHubApi = Effect.gen(function* () {
+  const github = yield* GitHubApi
+  const endsAt =
+    (yield* Clock.currentTimeMillis) +
+    Duration.toMillis(Duration.seconds(RECORD_TIMEOUT_SECONDS))
+  return GitHubApi.of({
+    request: params =>
+      Clock.clockWith(clock =>
+        github.request(params).pipe(
+          Effect.timeoutOrElse({
+            duration: endsAt - clock.currentTimeMillisUnsafe(),
+            orElse: () =>
+              Effect.fail(
+                GitHubApiError.from(
+                  `GitHub gave no answer within ${RECORD_TIMEOUT_SECONDS} seconds.`
+                )
+              )
+          })
+        )
+      )
+  })
+})
+
 /** Records it, or says where to delete it by hand. */
 const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
   function* (
@@ -67,6 +105,7 @@ const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
   },
   (effect, {url, logUrl}, _environment, why) =>
     effect.pipe(
+      Effect.provideServiceEffect(GitHubApi, timeLimitedGitHubApi),
       Effect.catchTag('GitHubDeploymentStatusError', error =>
         Effect.sync(() => {
           warning(

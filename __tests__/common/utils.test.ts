@@ -60,8 +60,8 @@ const killIfRunning = (pid: number): boolean => {
 
 /**
  * Starts `script` in Node under a shell under a shell, as `npx` starts
- * wrangler, and has `abort` stop it once it has written its pid. Returns the
- * pid and what the promise rejected with.
+ * wrangler, and has `abort` stop it once it has written `pid`: its own, or
+ * what the script made of it. Returns that and what the promise rejected with.
  */
 const abortNested = async (
   script: string,
@@ -77,7 +77,7 @@ const abortNested = async (
       env: {
         ...process.env,
         NODE: process.execPath,
-        SCRIPT: `${script}; require('fs').writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000)`,
+        SCRIPT: `let {pid} = process; ${script}; require('fs').writeFileSync(process.env.PID_FILE, String(pid)); setInterval(() => {}, 1000)`,
         PID_FILE: pidFile
       },
       cwd: directory,
@@ -109,16 +109,18 @@ const abortNested = async (
   }
 }
 
-/** Stops, and lets the 2 seconds before the kill pass at once. */
-const stopAndSkipGrace = (stop: () => void): void => {
-  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
-  try {
-    stop()
-    vi.advanceTimersByTime(2000)
-  } finally {
-    vi.useRealTimers()
+/** Stops, and lets `milliseconds` pass at once: the kill comes after 2000. */
+const stopAndPass =
+  (milliseconds: number) =>
+  (stop: () => void): void => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+    try {
+      stop()
+      vi.advanceTimersByTime(milliseconds)
+    } finally {
+      vi.useRealTimers()
+    }
   }
-}
 
 describe(execFileAsync, () => {
   const OPTIONS = {
@@ -139,7 +141,7 @@ describe(execFileAsync, () => {
     {
       title: 'that ignores SIGTERM',
       script: "process.on('SIGTERM', () => {})",
-      abort: stopAndSkipGrace
+      abort: stopAndPass(2000)
     }
   ])(
     'stops a process $title under the shells before it rejects',
@@ -154,6 +156,36 @@ describe(execFileAsync, () => {
     },
     10_000
   )
+
+  test('rejects while a process that left the group holds the output open', async () => {
+    expect.assertions(2)
+
+    // As wrangler starts docker, which no signal to the group reaches.
+    const {pid, error} = await abortNested(
+      "pid = require('child_process').spawn('sleep', ['15'], {detached: true, stdio: 'inherit'}).pid",
+      stopAndPass(2100)
+    )
+    const wasRunning = killIfRunning(pid)
+
+    expect(wasRunning).toBe(true)
+    expect(error).toMatchObject({name: 'AbortError'})
+  }, 10_000)
+
+  test('rejects when macOS refuses a signal to a group that has ended', async () => {
+    expect.assertions(1)
+
+    const kill = process.kill.bind(process)
+    const {error} = await abortNested('0', stop => {
+      vi.spyOn(process, 'kill')
+        .mockImplementationOnce(kill)
+        .mockImplementationOnce(() => {
+          throw Object.assign(new Error('kill EPERM'), {code: 'EPERM'})
+        })
+      stopAndPass(2000)(stop)
+    })
+
+    expect(error).toMatchObject({name: 'AbortError'})
+  })
 
   test('rejects with the stderr and exit code of a command that fails', async () => {
     expect.assertions(1)
