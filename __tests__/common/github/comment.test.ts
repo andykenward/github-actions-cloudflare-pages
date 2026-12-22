@@ -349,6 +349,44 @@ describe('addComment', () => {
     )
 
     it.effect(
+      'should fail when a push started the workflow_run and its pull request moved on',
+      () =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          const error = yield* Effect.flip(comment(mockData, 'success'))
+
+          expect(error.message).toBe(
+            'No pull request found in workflow_run event matching head branch and sha'
+          )
+        }).pipe(
+          Effect.provide(
+            withContext({
+              event: {
+                eventName: 'workflow_run',
+                payload: {
+                  repository: OWN_REPOSITORY,
+                  workflow_run: {
+                    event: 'push',
+                    head_repository: OWN_REPOSITORY,
+                    head_branch: 'dev',
+                    head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
+                    pull_requests: [
+                      {
+                        number: 7,
+                        base: {repo: OWN_REPOSITORY},
+                        head: {ref: 'dev', sha: 'a'.repeat(40)}
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          )
+        )
+    )
+
+    it.effect(
       'should fail when workflow_run has multiple matching pull requests',
       () =>
         Effect.gen(function* () {

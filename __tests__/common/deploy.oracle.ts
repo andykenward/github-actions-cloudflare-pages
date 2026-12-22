@@ -40,8 +40,9 @@
  * a `pr-number` or a `workflow_run` fails the step and stops the upload. A
  * dispatch of a tag has no candidates, one of a branch looks at the first 100
  * open pull requests on its name, forks' included, and a `workflow_run` that a
- * push started deploys without a comment when it has none (Decisions by Andy
- * Kenward, 2026-12-22). A lookup GitHub refuses and a missing GitHub
+ * push started deploys without a comment when its branch has none, not even at
+ * a newer commit (Decisions by Andy Kenward, 2026-12-22). A lookup GitHub
+ * refuses and a missing GitHub
  * Environment stop the upload and fail the step too. The comment arrives: every comment fits the limit and has every
  * detail line, both URLs among them. Output shown as is: the comment shows
  * wrangler's output unchanged in one code block that nothing in it can close,
@@ -531,7 +532,12 @@ const rowOf = (history: History): Row => {
         candidates: headed(event.branch)
           .filter(pull => pull.current)
           .map(({id}) => id),
-        none: event.by === 'push' ? quiet : {is: 'failure', naming: [NO_MATCH]},
+        // A pull request that has moved on is still the branch's: this run is
+        // out of date, and would replace what the newer commit deployed.
+        none:
+          event.by === 'push' && headed(event.branch).length === 0
+            ? quiet
+            : {is: 'failure', naming: [NO_MATCH]},
         several: {is: 'failure', naming: [SEVERAL_MATCHES]},
         asks: 'by number'
       }
@@ -688,6 +694,11 @@ const reachOf = (
     'a workflow_run with several of its own': failsFor(SEVERAL_MATCHES),
     'a push started a workflow_run with several of its own':
       byEvent && event.by === 'push' && failsFor(SEVERAL_MATCHES),
+    'a push started a workflow_run whose pull request moved on':
+      byEvent &&
+      event.by === 'push' &&
+      pulls.some(isOwnOpen(event.branch)) &&
+      failsFor(NO_MATCH),
     'a dispatch started a workflow_run with none':
       byEvent && event.by === 'workflow_dispatch' && failsFor(NO_MATCH),
     'a push started a workflow_run with none':
@@ -1910,6 +1921,15 @@ const constructed = [
       })
   },
   {
+    name: 'a push started a workflow_run, and its pull request moved on',
+    enters: ['a push started a workflow_run whose pull request moved on'],
+    build: (seed: History): History =>
+      on(seed, {
+        run: workflowRunOf('push'),
+        pulls: [{...ownPull('dev'), current: false}]
+      })
+  },
+  {
     name: 'a dispatch started a workflow_run, and no pull request',
     enters: ['a dispatch started a workflow_run with none'],
     build: (seed: History): History =>
@@ -1966,6 +1986,7 @@ oracleProperty({
   owns: [
     'src/common/deploy.ts',
     'src/common/github/comment.ts',
+    'src/common/github/workflow-event/fork.ts',
     'src/common/github/workflow-event/types.ts'
   ],
   id: LAW_FORK,
@@ -2006,7 +2027,7 @@ oracleProperty({
   id: LAW_TARGET,
   law: {
     statement:
-      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository, among the first 100 GitHub lists on that branch name, forks' included; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, whatever started it, as do a lookup GitHub refuses and a GitHub Environment that does not exist; both stop the upload. Any other event fails before the deploy step starts.",
+      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository, among the first 100 GitHub lists on that branch name, forks' included; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment when it lists no pull request of this repository for the branch, not even at another commit, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, whatever started it, as do a lookup GitHub refuses and a GitHub Environment that does not exist; both stop the upload. Any other event fails before the deploy step starts.",
     authority: `README.md, "Which pull request gets the comment" and "How it works": "If either fails, the upload is stopped and the step fails straight away"; "Any other event fails the step"; __tests__/common/github/comment.test.ts, "should not comment on a closed pull request", for the log line. ${DECISION}: only this repository's pull requests count, a dispatched tag gets no comment, and a workflow_run that a push started deploys without one; the step log says when there was no pull request; a dispatch looks at 100.`,
     limits: LIMITS
   },

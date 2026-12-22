@@ -20,8 +20,8 @@
  * live production deployment. So what decides "the newest N"? Not the
  * listing's first N: GitHub lists every deployment on the branch, including
  * ones another tool made (GitHub Pages, Vercel) and previews recorded on
- * `main` (a fork pull request's `workflow_run` deploy names the fork's
- * branch). None of those may take a slot.
+ * `main` (earlier versions deployed a fork pull request under the fork's
+ * branch name). None of those may take a slot.
  *
  * Three parts decide the answer. The window is the newest `keep-latest`
  * distinct deployments of one group, a group being one Cloudflare product
@@ -53,7 +53,8 @@
  * named in the log. A refused deletion fails the step, after the other
  * deletions and a job summary row for each, ❌ with its error for the refused
  * one; a PR comment that can't be deleted leaves its row ✅, with the reason.
- * Deletions run 5 at a time. (Decision by Andy Kenward, GitHub andykenward,
+ * Deletions run 5 at a time. A run for a commit in a fork deletes nothing and
+ * warns: its branch name is the fork's to choose. (Decision by Andy Kenward, GitHub andykenward,
  * 2026-12-18, as are the per-environment window, the skip, the single
  * deletion, the log lines, the malformed-payload warning and its cap; the
  * failure is also the README's flowchart.) The edges: exactly 500 due is no
@@ -1207,6 +1208,9 @@ const WIRE_NULL = JSON.parse('null') as null
 const cloudflareError = (status: number, code: number, message: string) =>
   json({success: false, errors: [{code, message}], messages: []}, status)
 
+/** The event a run is triggered by, and the file GitHub writes for it. */
+type TriggeredBy = {GITHUB_EVENT_NAME: string; GITHUB_EVENT_PATH: string}
+
 const runEnvironment = (history: History) => ({
   GITHUB_EVENT_NAME: 'workflow_dispatch',
   GITHUB_EVENT_PATH: EVENT_PATH,
@@ -1505,14 +1509,16 @@ const SUMMARY_COLUMN_COUNT = 6
 /**
  * One run of the action. `keepLatestBypass` replaces keep-latest after the
  * input schema has read it, as a schema that stopped checking would.
+ * `triggeredBy` replaces the dispatch of `main` that runs it.
  */
 const runOnce = async (
   history: History,
   world: World,
-  keepLatestBypass?: number
+  keepLatestBypass?: number,
+  triggeredBy?: TriggeredBy
 ) => {
   writeFileSync(SUMMARY_PATH, '')
-  const environment = runEnvironment(history)
+  const environment = {...runEnvironment(history), ...triggeredBy}
   const saved = Object.fromEntries(
     Object.keys(environment).map(key => [key, process.env[key]])
   )
@@ -3155,6 +3161,213 @@ oracleProperty({
         trace.map(observation =>
           observation.checkpoint === 'github deletions'
             ? {...observation, value: ['R0']}
+            : observation
+        )
+    }
+  ]
+})
+
+// --- A run for a fork's commit ------------------------------------------------
+
+/** Where the run's commit is: here, in a fork, or in a deleted repository. */
+type Head = 'own' | 'fork' | 'gone'
+type ForkRun = {
+  listing: History
+  event: 'pull_request' | 'workflow_run'
+  head: Head
+  /** Whether this repository is itself a fork of another. */
+  ownIsFork: boolean
+}
+
+const LAW_FORK = "a run for a fork's commit deletes nothing"
+
+const OWN_ID = 1
+
+const FORK_EVENT_PATH = path.join(path.dirname(SUMMARY_PATH), 'event.json')
+
+/** The event file: whoever owns the head, its branch is called `main`. */
+const forkEvent = ({event, head, ownIsFork}: ForkRun): TriggeredBy => {
+  const repositories = {
+    own: {id: OWN_ID, node_id: 'R_own', fork: ownIsFork},
+    fork: {id: OWN_ID + 1, node_id: 'R_fork', fork: true},
+    gone: WIRE_NULL
+  }
+  const sha = 'b'.repeat(40)
+  const payload = {
+    action: event === 'pull_request' ? 'closed' : 'completed',
+    repository: repositories.own,
+    ...(event === 'pull_request'
+      ? {
+          pull_request: {
+            node_id: 'PR_1',
+            head: {ref: 'main', sha, repo: repositories[head]}
+          }
+        }
+      : {
+          workflow_run: {
+            event: 'pull_request',
+            head_branch: 'main',
+            head_sha: sha,
+            head_repository: repositories[head],
+            pull_requests: []
+          }
+        })
+  }
+  writeFileSync(FORK_EVENT_PATH, JSON.stringify(payload))
+  return {GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: FORK_EVENT_PATH}
+}
+
+const forkRunDriver = async (
+  forkRun: ForkRun,
+  observe: (checkpoint: string, value: unknown) => void
+) => {
+  const {listing} = forkRun
+  const world: World = {
+    states: githubStates(listing),
+    githubDeleted: new Set(),
+    cloudflareDeleted: new Set(),
+    shifted: true,
+    refused: new Map<string, Refusal>(),
+    previews: previewsAtStart(listing, githubStates(listing)),
+    history: listing
+  }
+  const run = await runOnce(listing, world, undefined, forkEvent(forkRun))
+  observe('github deletions', sorted(run.github))
+  observe('cloudflare destroyed', sorted(run.destroyed))
+  observe('step', run.step)
+  observe(
+    'fork warnings',
+    run.warnings.filter(
+      line => /\bfork\b/u.test(line) && line.includes("'main'")
+    ).length
+  )
+}
+
+/** What the same run deletes on GitHub when the commit is this repository's. */
+const forkRunDue = ({listing}: ForkRun) =>
+  model({...listing, refusals: []}).runs[0]!.githubDeleted
+
+const forkRunHistory =
+  (head: Head, event: ForkRun['event']) =>
+  (base: ForkRun): ForkRun => ({
+    ...base,
+    head,
+    event,
+    listing: {
+      ...base.listing,
+      recent: [pagesProduction, pagesProduction, pagesProduction],
+      older: {count: 0, pattern: base.listing.older.pattern},
+      landsBeforePage2: [],
+      keepLatest: 1,
+      environmentInput: 'none',
+      product: 'both',
+      refusals: []
+    }
+  })
+
+oracleProperty({
+  id: 'delete-selection/fork',
+  law: {
+    statement:
+      "For every listing, a pull_request or workflow_run run whose commit is in another repository, or in one that was deleted, deletes nothing, on Cloudflare or GitHub, passes, and warns once, naming the fork and the branch; the same run for this repository's own commit deletes what the selection laws say, and does not warn.",
+    authority:
+      'delete/README.md, "Quick start", on forks. Decisions by Andy Kenward (GitHub andykenward), 2026-12-22: forks are not supported, because of what their runs could do with the secrets; and the review finding that a fork can name a branch of this repository is to be fixed. Deleting nothing with a warning, rather than failing, follows what a run about a tag does.',
+    limits:
+      "The head's branch is always named main, the branch whose deployments GitHub lists here. No deletion is refused. Only pull_request and workflow_run can carry a commit of another repository."
+  },
+  owns: [
+    'src/delete/main.ts#run',
+    'src/delete/main.ts#runList',
+    'src/common/github/workflow-event/fork.ts'
+  ],
+  histories: {
+    arbitrary: fc.record({
+      listing: arbitrary,
+      event: fc.constantFrom('pull_request', 'workflow_run'),
+      head: fc.constantFrom('own', 'fork', 'gone'),
+      ownIsFork: fc.boolean()
+    }),
+    runs: 20,
+    fixedSeeds: [20_261_222],
+    bases: 2,
+    states: [
+      'fork, pull_request, something due',
+      'fork, workflow_run, something due',
+      'gone, pull_request, something due',
+      'gone, workflow_run, something due',
+      'own, pull_request, something due',
+      'own, workflow_run, something due'
+    ],
+    constructed: (['fork', 'gone', 'own'] as const).flatMap(head =>
+      (['pull_request', 'workflow_run'] as const).map(event => ({
+        name: `${head} commit, ${event}`,
+        enters: [`${head}, ${event}, something due`],
+        build: forkRunHistory(head, event)
+      }))
+    )
+  },
+  model: (forkRun: ForkRun) => {
+    const due = forkRunDue(forkRun)
+    const isOwn = forkRun.head === 'own'
+    return {
+      deleted: isOwn ? sorted(due) : [],
+      warned: isOwn ? 0 : 1,
+      reach:
+        due.length > 0
+          ? [`${forkRun.head}, ${forkRun.event}, something due`]
+          : []
+    }
+  },
+  reached: (
+    _forkRun,
+    _trace,
+    expected: {deleted: Array<string>; warned: number; reach: Array<string>}
+  ) => expected.reach,
+  driver: forkRunDriver,
+  timeout: 300_000,
+  check: ({head}, trace, expected) =>
+    differs(
+      'github deletions',
+      LAW_FORK,
+      value(trace, 'github deletions'),
+      expected.deleted
+    ) ??
+    (head === 'own'
+      ? undefined
+      : differs(
+          'cloudflare destroyed',
+          LAW_FORK,
+          value(trace, 'cloudflare destroyed'),
+          []
+        )) ??
+    differs('step', LAW_FORK, value(trace, 'step'), 'passed') ??
+    differs(
+      'fork warnings',
+      LAW_FORK,
+      value(trace, 'fork warnings'),
+      expected.warned
+    ) ??
+    pass,
+  calibrations: [
+    {
+      name: "deletes this repository's main for a fork's main",
+      law: LAW_FORK,
+      history: {constructed: 'fork commit, workflow_run'},
+      corrupt: trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'github deletions'
+            ? {...observation, value: ['R0']}
+            : observation
+        )
+    },
+    {
+      name: 'says nothing about the fork',
+      law: LAW_FORK,
+      history: {constructed: 'gone commit, pull_request'},
+      corrupt: trace =>
+        trace.map(observation =>
+          observation.checkpoint === 'fork warnings'
+            ? {...observation, value: 0}
             : observation
         )
     }

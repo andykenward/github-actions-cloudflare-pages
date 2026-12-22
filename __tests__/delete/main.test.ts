@@ -12,6 +12,7 @@ import {
   DeletingDeploymentIds
 } from '@/common/cloudflare/workers/delete.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
+import {GitHubContext} from '@/common/github/context.js'
 import {DeleteLayer, run} from '@/delete/main.js'
 import {DEPLOYMENT, WORKERS_PREVIEW} from '@/fixtures/github-deployment.js'
 import {
@@ -536,6 +537,48 @@ describe('delete', () => {
         )
       }).pipe(Effect.provide(listing([])), Effect.provide(DeleteLayer))
     )
+
+    it.effect("deletes nothing for a fork's commit, warning why", () => {
+      const fork = Layer.effect(
+        GitHubContext,
+        GitHubContext.pipe(
+          Effect.map(context =>
+            GitHubContext.of({
+              ...context,
+              branch: 'main',
+              event: {
+                eventName: 'workflow_run',
+                payload: {
+                  repository: {id: 1, node_id: 'R_own'},
+                  workflow_run: {
+                    event: 'pull_request',
+                    head_branch: 'main',
+                    head_sha: 'b'.repeat(40),
+                    head_repository: {id: 2},
+                    pull_requests: []
+                  }
+                }
+              }
+            })
+          )
+        )
+      )
+
+      return Effect.gen(function* () {
+        expect.assertions(2)
+
+        yield* run
+
+        expect(batchDelete).not.toHaveBeenCalled()
+        expect(warning).toHaveBeenCalledWith(
+          "delete - the run's commit is in a fork, whose branch 'main' is not this repository's, so no deployments are deleted"
+        )
+      }).pipe(
+        Effect.provide(fork),
+        Effect.provide(listing([DEPLOYMENT])),
+        Effect.provide(DeleteLayer)
+      )
+    })
 
     it.effect('does not link a non-http environment url', () =>
       Effect.gen(function* () {

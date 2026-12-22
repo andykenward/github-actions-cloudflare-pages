@@ -5,12 +5,12 @@ import * as Schema from 'effect/Schema'
 import type {WebhookEventName} from '@/types/github/workflow-events.js'
 
 import type {Deployment} from './deployment.js'
-import type {WorkflowEvent} from './github/workflow-event/types.js'
 
 import {addComment, pullRequestToComment} from './github/comment.js'
 import {GitHubContext, unsupportedEventMessage} from './github/context.js'
 import {createGitHubDeployment} from './github/deployment/create.js'
 import {checkEnvironment} from './github/environment.js'
+import {isForkEvent} from './github/workflow-event/fork.js'
 
 /** Only these events carry the context the deploy needs. */
 const SUPPORTED_EVENT_NAMES = new Set<string>([
@@ -34,17 +34,6 @@ class DeployError extends Schema.TaggedError<
 >()('DeployError', {
   message: Schema.String
 }) {}
-
-/**
- * Whether the run's commit is in another repository, or in one that no longer
- * exists. Compared by id: `head.repo.fork` is also true for a pull request
- * inside a repository that is itself a fork.
- */
-const isForkEvent = ({eventName, payload}: WorkflowEvent): boolean =>
-  (eventName === 'pull_request' &&
-    payload.pull_request.head.repo?.id !== payload.repository.id) ||
-  (eventName === 'workflow_run' &&
-    payload.workflow_run.head_repository?.id !== payload.repository.id)
 
 /**
  * What every deploy action does around its product's own `deploy` step:

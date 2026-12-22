@@ -277,7 +277,7 @@ flowchart TD
 
   event -- workflow_run --> match["This repository's pull_requests entries<br/>matching head_branch and head_sha"]
   match -- "exactly one" --> lookup
-  match -- "none, a push started it" --> none
+  match -- "none, nor at another commit,<br/>and a push started it" --> none
   match -- "none otherwise, or several" --> fail
 
   event -- "push, anything else" --> none
@@ -292,6 +292,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+  fork{"delete/main.ts<br/>runList<br/>commit in a fork?"}
+  fork -- "yes: warn, list none" --> keep
+  fork -- no --> tag
   tag{"common/github/deployment/get.ts<br/>getGitHubDeployments<br/>context tag?"}
   tag -- "yes: warn, list none" --> keep
   tag -- no --> list
@@ -428,6 +431,7 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/github/context.ts`                       | `GitHubContext`                                                                                               | all             |
 | `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                        | all             |
 | `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                            | all             |
+| `src/common/github/workflow-event/fork.ts`           | `isForkEvent`: whether the run's commit is in another repository                                              | all             |
 | `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                                                                 | all             |
 | `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                                                                            | delete          |
 | `src/common/github/environment.ts`                   | `checkEnvironment`                                                                                            | deploy, workers |

@@ -105,22 +105,26 @@ type WorkflowRunPayload = Extract<
 /**
  * The single pull request of this repository in the `workflow_run` payload
  * whose head matches the run's branch and sha. A run that a push started may
- * have none, as a push of the default branch does.
+ * have none, as a push of the default branch does. But when the branch has one
+ * at another commit, the run is out of date, and fails: its older build would
+ * replace the newer commit's.
  */
 const pullRequestToCommentWorkflowRun = Effect.fn(
   'pullRequestToCommentWorkflowRun'
 )(function* (payload: WorkflowRunPayload) {
   const {event, head_branch, head_sha} = payload.workflow_run
-  const [match, ...rest] = payload.workflow_run.pull_requests.filter(
-    pullRequest =>
-      pullRequest !== null &&
-      pullRequest.base.repo.id === payload.repository.id &&
-      pullRequest.head.ref === head_branch &&
-      pullRequest.head.sha === head_sha
+  const branchPullRequests = payload.workflow_run.pull_requests
+    .filter(pullRequest => pullRequest !== null)
+    .filter(
+      ({base, head}) =>
+        base.repo.id === payload.repository.id && head.ref === head_branch
+    )
+  const [match, ...rest] = branchPullRequests.filter(
+    ({head}) => head.sha === head_sha
   )
 
   if (!match) {
-    if (event === 'push') {
+    if (event === 'push' && branchPullRequests.length === 0) {
       return
     }
     return yield* new CommentError({
