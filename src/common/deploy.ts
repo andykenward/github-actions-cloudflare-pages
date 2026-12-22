@@ -1,6 +1,7 @@
 import {warning} from '@actions/core'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
 import type {WebhookEventName} from '@/types/github/workflow-events.js'
@@ -31,6 +32,7 @@ const SUPPORTED_EVENT_NAMES = new Set<string>([
 /** Why a run was cut short, as its warning words it. */
 const CANCELLED = 'The run was cancelled'
 const CHECK_FAILED = 'A check failed'
+const STEP_FAILED = 'The deploy step failed'
 
 const FORK_MESSAGE =
   'Deploying a commit from a fork is not supported: its code would run with your Cloudflare API token.'
@@ -99,11 +101,12 @@ const recordStopped = Effect.fn('recordStopped')(
       yield* recordStoppedDeployment(deployment, gitHubEnvironment, why)
     }
   },
+  // The whole cause: a bug on the way here must not hide what may be left.
   (effect, _find, _gitHubEnvironment, why) =>
-    Effect.catch(effect, error =>
+    Effect.catchCause(effect, cause =>
       Effect.sync(() => {
         warning(
-          `${why}, and Wrangler may have left a deployment on Cloudflare that is not recorded, so the delete action can't find it. Reason: ${errorMessage(error)}`
+          `${why}, and Wrangler may have left a deployment on Cloudflare that is not recorded, so the delete action can't find it. Reason: ${errorMessage(Cause.squash(cause))}`
         )
       })
     )
@@ -113,8 +116,9 @@ const recordStopped = Effect.fn('recordStopped')(
  * Runs the deploy step beside the environment check and the pull request
  * lookup, which don't need the deployment. Either failing interrupts the
  * deploy, which stops wrangler, and a cancel stops all three. What wrangler had
- * already deployed by then is recorded. A deploy step that fails by itself
- * records nothing.
+ * already deployed by then is recorded, as it is when wrangler runs out of time
+ * or the deploy step has a bug. Any other failure is the deploy step's own
+ * account of what happened, such as a failed build, and records nothing.
  */
 const deployAndCheck = <E, R>({
   deploy,
@@ -128,15 +132,23 @@ const deployAndCheck = <E, R>({
   Effect.suspend(() => {
     let find: Effect.Effect<RecordedDeployment | undefined, Error> =
       Effect.undefined
+    let why = CHECK_FAILED
     return Effect.all(
       [
         deploy.pipe(
           Effect.provideService(TrackDeployment, tracked => {
             find = tracked
           }),
-          Effect.tapError(() =>
+          Effect.tapError(error =>
             Effect.sync(() => {
-              find = Effect.undefined
+              if (!Predicate.isTagged(error, 'WranglerTimeoutError')) {
+                find = Effect.undefined
+              }
+            })
+          ),
+          Effect.tapCause(() =>
+            Effect.sync(() => {
+              why = STEP_FAILED
             })
           )
         ),
@@ -149,7 +161,7 @@ const deployAndCheck = <E, R>({
         recordStopped(
           find,
           gitHubEnvironment,
-          Cause.hasInterruptsOnly(cause) ? CANCELLED : CHECK_FAILED
+          Cause.hasInterruptsOnly(cause) ? CANCELLED : why
         )
       )
     )

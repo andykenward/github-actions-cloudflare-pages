@@ -11,10 +11,11 @@ import {PREFIX, runWrangler} from '../wrangler.js'
 /**
  * The entry wrangler writes once it has created a Pages deployment. Only the
  * id and URL are read; its other fields, and other entry types, are ignored.
+ * An empty id is no entry, as nothing can be found or deleted by it.
  */
 const PagesDeployDetailed = Schema.Struct({
   type: Schema.Literal('pages-deploy-detailed'),
-  deployment_id: Schema.String,
+  deployment_id: Schema.NonEmptyString,
   url: Schema.optional(Schema.String)
 })
 
@@ -62,7 +63,6 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
   )
 
   const deploymentId = entry?.deployment_id
-  assert.ok(deploymentId === undefined || deploymentId.length > 0)
   if (deploymentId === undefined) {
     debug(
       `${PREFIX} wrangler reported no deployment id; finding the deployment by commit hash`

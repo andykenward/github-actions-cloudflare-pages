@@ -61,10 +61,9 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
     environment: Environment
     state: DeploymentStatusState
   }) {
-    assert.ok(id.length > 0)
-    // The description names `id`; the delete action finds `cloudflare.id`.
+    // The description names `id`; the delete action finds `cloudflare.id`,
+    // which the payload's schema refuses to write empty.
     assert.equal(cloudflare.id, id)
-    assert.ok(refId.length > 0)
     assert.ok(URL.canParse(url))
     assert.ok(URL.canParse(logUrl))
 

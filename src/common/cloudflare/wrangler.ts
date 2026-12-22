@@ -86,6 +86,19 @@ class WranglerError extends Schema.TaggedError<
 }
 
 /**
+ * Wrangler ran for `WranglerTimeout` and was stopped. Its own tag, because it
+ * says nothing about what was deployed by then: `runDeploy` looks.
+ */
+// oxlint-disable-next-line unicorn/throw-new-error
+class WranglerTimeoutError extends Schema.TaggedError<
+  WranglerTimeoutError,
+  {readonly brand: unique symbol}
+>()('WranglerTimeoutError', {
+  message: Schema.String,
+  cause: Schema.Defect()
+}) {}
+
+/**
  * The first entry in wrangler's output file contents that `decode` accepts,
  * or `undefined` when there is none.
  */
@@ -204,7 +217,7 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
     Effect.catchTag(
       'TimeoutError',
       cause =>
-        new WranglerError({
+        new WranglerTimeoutError({
           message: `${PREFIX} timed out after ${Duration.format(wranglerTimeout)}`,
           cause
         })

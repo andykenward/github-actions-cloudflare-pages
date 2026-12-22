@@ -234,7 +234,7 @@ describe('wranglerPagesDeploy', () => {
       const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
 
       expect(error).toMatchObject({
-        _tag: 'WranglerError',
+        _tag: 'WranglerTimeoutError',
         message: 'Wrangler: timed out after 50ms'
       })
       expect(onEnd).toHaveBeenCalledTimes(1)

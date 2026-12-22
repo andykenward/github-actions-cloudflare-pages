@@ -634,7 +634,13 @@ describe('createCloudflareDeployment, interrupted', () => {
     })
   )
 
-  it.live("finds this run's deployment on Cloudflare", () =>
+  it.live.each([
+    {title: 'nothing', contents: ''},
+    {
+      title: 'an empty id',
+      contents: '{"type":"pages-deploy-detailed","deployment_id":""}\n'
+    }
+  ])("finds this run's deployment when wrangler wrote $title", ({contents}) =>
     Effect.gen(function* () {
       expect.assertions(1)
 
@@ -644,7 +650,7 @@ describe('createCloudflareDeployment, interrupted', () => {
         result: [{...first, created_on: '2999-01-01T00:00:00Z'}, ...rest]
       })
 
-      expect(yield* interrupted()).toMatchObject({
+      expect(yield* interrupted(contents)).toMatchObject({
         id: first?.id,
         url: first?.url
       })
