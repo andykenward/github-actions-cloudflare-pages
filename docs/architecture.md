@@ -194,7 +194,7 @@ sequenceDiagram
   opt a pull request was found
     Action->>GitHub: AddPullRequestComment
     GitHub-->>Action: comment id
-    Note over Action: A failed comment only warns.
+    Note over Action: Output too long for a comment keeps its end.<br/>A failed comment only warns.
   end
 
   Action->>GitHub: CreateGitHubDeployment (payload: Cloudflare ids, url, comment id)
@@ -255,7 +255,7 @@ A transient error is one the next poll may not repeat: no response at all, no re
 
 ### Pull request to comment on
 
-`pullRequestToComment` (`src/common/github/comment.ts`) runs while wrangler uploads. A red box fails the whole deploy; "no comment" does not.
+`pullRequestToComment` (`src/common/github/comment.ts`) runs while wrangler uploads. A red box fails the whole deploy; "no comment" does not. `runDeploy` has already refused a run whose commit is in a fork.
 
 ```mermaid
 flowchart TD
@@ -269,13 +269,16 @@ flowchart TD
   closed -- yes --> none(["No comment"])
   closed -- no --> use
 
-  event -- workflow_dispatch --> open["First open pull request<br/>headed by the branch"]
+  event -- workflow_dispatch --> tag{"run on a tag?"}
+  tag -- "yes: notice" --> none
+  tag -- no --> open["First open pull request<br/>headed by this repository's branch<br/>(of the first 100, forks' skipped)"]
   open -- found --> use
   open -- "none: notice" --> none
 
-  event -- workflow_run --> match["pull_requests entries matching<br/>head_branch and head_sha"]
+  event -- workflow_run --> match["This repository's pull_requests entries<br/>matching head_branch and head_sha"]
   match -- "exactly one" --> lookup
-  match -- "none or several" --> fail
+  match -- "none, a push started it" --> none
+  match -- "none otherwise, or several" --> fail
 
   event -- "push, anything else" --> none
 

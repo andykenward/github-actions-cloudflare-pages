@@ -25,7 +25,7 @@ inputs:
     description: 'Name of the Worker to deploy. Defaults to name in the Wrangler config file.'
     required: false
   pr-number:
-    description: 'Pull request number to comment on. If not set, it is detected from the event; for workflow_dispatch and workflow_run the step fails when no pull request matches. Deploying pull requests from forks is not supported.'
+    description: 'Pull request number to comment on. If not set, it is detected from the event; when no pull request matches, workflow_dispatch deploys without a comment and workflow_run fails, unless a push started it. Deploying pull requests from forks is not supported: the step fails.'
     required: false
   working-directory:
     description: 'Directory to run Wrangler from: where the Wrangler config file is. Defaults to the job working directory.'

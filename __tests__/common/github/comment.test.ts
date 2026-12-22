@@ -15,13 +15,15 @@ import {CommonInputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
   AddPullRequestCommentDocument,
-  GetOpenPullRequestByBranchDocument,
+  GetOpenPullRequestsByBranchDocument,
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
 import {MOCK_ACCOUNT_ID, setMockApi} from '@/tests/helpers/api.js'
 
 vi.mock(import('@actions/core'))
+
+const OWN_REPOSITORY = {id: 1, node_id: 'repo_node_id'}
 
 type Context = GitHubContext['Service']
 
@@ -254,7 +256,10 @@ describe('addComment', () => {
             event: {
               eventName: 'workflow_run',
               payload: {
+                repository: OWN_REPOSITORY,
                 workflow_run: {
+                  event: 'pull_request',
+                  head_repository: OWN_REPOSITORY,
                   head_branch: 'master',
                   head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
                   // Only #3 matches both the head branch and sha; #4 and #5
@@ -265,28 +270,41 @@ describe('addComment', () => {
                       head: {
                         ref: 'other-branch',
                         sha: 'different-sha'
-                      }
+                      },
+                      base: {repo: OWN_REPOSITORY}
                     },
                     {
                       number: 3,
                       head: {
                         ref: 'master',
                         sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      }
+                      },
+                      base: {repo: OWN_REPOSITORY}
+                    },
+                    // In someone's fork, which numbers it.
+                    {
+                      number: 1,
+                      head: {
+                        ref: 'master',
+                        sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
+                      },
+                      base: {repo: {id: 2}}
                     },
                     {
                       number: 4,
                       head: {
                         ref: 'master',
                         sha: 'different-sha'
-                      }
+                      },
+                      base: {repo: OWN_REPOSITORY}
                     },
                     {
                       number: 5,
                       head: {
                         ref: 'other-branch',
                         sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                      }
+                      },
+                      base: {repo: OWN_REPOSITORY}
                     }
                   ]
                 }
@@ -315,7 +333,10 @@ describe('addComment', () => {
               event: {
                 eventName: 'workflow_run',
                 payload: {
+                  repository: OWN_REPOSITORY,
                   workflow_run: {
+                    event: 'pull_request',
+                    head_repository: OWN_REPOSITORY,
                     head_branch: 'master',
                     head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
                     pull_requests: []
@@ -344,7 +365,10 @@ describe('addComment', () => {
               event: {
                 eventName: 'workflow_run',
                 payload: {
+                  repository: OWN_REPOSITORY,
                   workflow_run: {
+                    event: 'pull_request',
+                    head_repository: OWN_REPOSITORY,
                     head_branch: 'master',
                     head_sha: '3484a3fb816e0859fd6e1cea078d76385ff50625',
                     pull_requests: [
@@ -353,14 +377,16 @@ describe('addComment', () => {
                         head: {
                           ref: 'master',
                           sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        }
+                        },
+                        base: {repo: OWN_REPOSITORY}
                       },
                       {
                         number: 3,
                         head: {
                           ref: 'master',
                           sha: '3484a3fb816e0859fd6e1cea078d76385ff50625'
-                        }
+                        },
+                        base: {repo: OWN_REPOSITORY}
                       }
                     ]
                   }
@@ -521,7 +547,7 @@ describe('addComment', () => {
 
         mockApi.interceptGithub(
           {
-            query: GetOpenPullRequestByBranchDocument,
+            query: GetOpenPullRequestsByBranchDocument,
             variables: {
               owner: 'andykenward',
               repo: 'github-actions-cloudflare-pages',
@@ -532,7 +558,13 @@ describe('addComment', () => {
             data: {
               repository: {
                 pullRequests: {
-                  nodes: [{id: 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3'}]
+                  nodes: [
+                    {id: 'PR_fork', isCrossRepository: true},
+                    {
+                      id: 'MDExOlB1bGxSZXF1ZXN0Mjc5MTQ3NDM3',
+                      isCrossRepository: false
+                    }
+                  ]
                 }
               }
             }
@@ -574,7 +606,7 @@ describe('addComment', () => {
 
           mockApi.interceptGithub(
             {
-              query: GetOpenPullRequestByBranchDocument,
+              query: GetOpenPullRequestsByBranchDocument,
               variables: {
                 owner: 'andykenward',
                 repo: 'github-actions-cloudflare-pages',

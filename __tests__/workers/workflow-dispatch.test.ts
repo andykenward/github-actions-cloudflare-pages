@@ -10,7 +10,7 @@ import {execFileAsync} from '@/common/utils.js'
 import {DEPLOY_ENTRY, wranglerOutput} from '@/fixtures/wrangler-workers.js'
 import {
   GetEnvironmentAndRefDocument,
-  GetOpenPullRequestByBranchDocument
+  GetOpenPullRequestsByBranchDocument
 } from '@/gql/graphql.js'
 import {INPUT_KEY_CLOUDFLARE_ENVIRONMENT} from '@/input-keys'
 import {setMockApi} from '@/tests/helpers/api.js'
@@ -78,7 +78,7 @@ describe('workers on workflow_dispatch', () => {
         )
         mockApi.interceptGithub(
           {
-            query: GetOpenPullRequestByBranchDocument,
+            query: GetOpenPullRequestsByBranchDocument,
             variables: {
               owner: 'andykenward',
               repo: 'github-actions-cloudflare-pages',

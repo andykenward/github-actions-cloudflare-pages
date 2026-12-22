@@ -230,13 +230,13 @@ sequenceDiagram
 
 ### Which pull request gets the comment
 
-| Trigger                           | Pull request commented on                                                                                                                                                                      |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-number` input set (any event) | That pull request. The step fails if the value isn't a valid pull request number.                                                                                                              |
-| `pull_request`                    | The event's pull request. No comment when the pull request is `closed`.                                                                                                                        |
-| `workflow_dispatch`               | The first open pull request whose head is the run's branch. If there is none (a production deploy from the default branch, say), the deploy goes ahead without a comment and logs a notice.    |
-| `workflow_run`                    | The one pull request in the event's `pull_requests` that matches its head branch and commit. The step fails if there are none or several. [Forks aren't supported](#pull-requests-from-forks). |
-| `push`                            | None.                                                                                                                                                                                          |
+| Trigger                           | Pull request commented on                                                                                                                                                                                                                                                                                               |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-number` input set (any event) | That pull request. The step fails if the value isn't a valid pull request number.                                                                                                                                                                                                                                       |
+| `pull_request`                    | The event's pull request. No comment when the pull request is `closed`.                                                                                                                                                                                                                                                 |
+| `workflow_dispatch`               | The first open pull request whose head is the run's branch, not a fork's branch of the same name. If there is none (a production deploy from the default branch, say), or the run is on a tag, the deploy goes ahead without a comment and logs a notice.                                                               |
+| `workflow_run`                    | The one pull request of this repository in the event's `pull_requests` that matches its head branch and commit. The step fails if there are several, or if there are none, unless a push started the triggering run: then the deploy goes ahead without a comment. [Forks aren't supported](#pull-requests-from-forks). |
+| `push`                            | None.                                                                                                                                                                                                                                                                                                                   |
 
 ## Inputs
 
@@ -330,7 +330,7 @@ branch: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event
 
 Deploying a pull request from a fork is **not supported**, because it would run a stranger's code with your Cloudflare API token.
 
-GitHub gives a fork's `pull_request` run no secrets, so the deploy step fails there. Skip the job instead:
+The deploy actions fail before they run Wrangler when the event is a `pull_request` or `workflow_run` whose commit is in another repository, even with `pr-number` set. Skip the job for them instead:
 
 ```yaml
 jobs:
@@ -339,13 +339,15 @@ jobs:
 ```
 
 > [!WARNING]
-> Don't work around this with `workflow_run` or `pull_request_target`. Those runs get your secrets even when a fork's pull request started them, and GitHub says they [must not check out untrusted code](https://docs.github.com/en/actions/reference/security/secure-use). A fork controls everything in its checkout: its build scripts, and also files such as `node_modules` and `.npmrc`, which can replace the Wrangler that this action runs with your token. The action doesn't check for this, so the workflow has to.
+> Don't work around this with `workflow_run` or `pull_request_target`. Those runs get your secrets even when a fork's pull request started them, and GitHub says they [must not check out untrusted code](https://docs.github.com/en/actions/reference/security/secure-use). A fork controls everything in its checkout: its build scripts, and also files such as `node_modules` and `.npmrc`, which can replace the Wrangler that this action runs with your token. The action can only refuse its own step: a step before it has already run the fork's code, and it can't recognise a checkout of a fork's code in other events. Keep the check on the job.
 
 Earlier versions of this README had an example that did this ("Deploy PR Preview (Fork Safe)"). If you copied it, add the `head_repository` check from [the example above](#deploy-after-another-workflow-with-workflow_run). If it has run for a pull request from someone you don't trust, also replace your Cloudflare API token.
 
 ## Pull request comment
 
 ![pull request comment example](./docs/comment.png)
+
+GitHub takes at most 65,536 characters in a comment. When the Wrangler output doesn't fit, the comment keeps the end of it and says that the beginning was cut; the step log has all of it.
 
 ## Deleting deployments
 
@@ -374,6 +376,7 @@ A failed step's annotation carries a one-line message; turn on [step debug logs]
 | `Input required and not supplied: <input>`                                                                  | A required input is empty or only whitespace. Check the secret or variable exists — on a fork's `pull_request` run, secrets are empty, so [skip the job](#pull-requests-from-forks).                                 |
 | `Input '<input>' is invalid: …`                                                                             | The input has the wrong format; the rest of the message says what was expected.                                                                                                                                      |
 | `GitHub Action event name '<name>' not supported.`                                                          | Trigger on one of the [supported events](#supported-events).                                                                                                                                                         |
+| `Deploying a commit from a fork is not supported: its code would run with your Cloudflare API token.`       | The run's commit is in another repository, or in one that was deleted. [Skip the job for forks](#pull-requests-from-forks).                                                                                          |
 | `GitHub Environment: Not created for <name>`                                                                | The environment doesn't exist — [create it](#2-github-environments-required), or fix the `github-environment` expression.                                                                                            |
 | `GitHub Environment: No ref id <name>`                                                                      | The branch or tag the run is for no longer exists, e.g. it was deleted before the run started.                                                                                                                       |
 | `GitHub Environment: Errors - […]`                                                                          | GitHub rejected the lookup; the JSON lists its errors. Usually `github-token` is missing a [permission](#3-permissions).                                                                                             |
@@ -382,7 +385,7 @@ A failed step's annotation carries a one-line message; turn on [step debug logs]
 | `Input 'pr-number' is invalid: …`                                                                           | `pr-number` must be a positive whole number no larger than 2147483647.                                                                                                                                               |
 | `Input 'working-directory' is invalid: Directory not found: <dir>`                                          | `working-directory` doesn't exist. Check the path is relative to the repository root.                                                                                                                                |
 | `No pull request node id found for pr-number input: <number>`                                               | No pull request with that number exists in this repository.                                                                                                                                                          |
-| `No pull request found in workflow_run event matching head branch and sha`                                  | The run has no matching pull request: set `pr-number`. If it came from a fork, [don't deploy it](#pull-requests-from-forks).                                                                                         |
+| `No pull request found in workflow_run event matching head branch and sha`                                  | The run has no matching pull request in this repository: set `pr-number`.                                                                                                                                            |
 | `Multiple pull requests found in workflow_run event matching head branch and sha`                           | Several pull requests share the commit. Set `pr-number`.                                                                                                                                                             |
 | `Status Of Deployment: timed out after 10m waiting for the deploy stage to complete.`                       | Cloudflare didn't finish within 10 minutes. Check the build in the Cloudflare dashboard. When the last poll failed, `Last error: …` follows with Cloudflare's answer.                                                |
 | `Status Of Deployment: Cloudflare answered with deployment <id>, not <id>.`                                 | Cloudflare returned another deployment than the one Wrangler reported. Re-run the job; if it persists, report it with both ids.                                                                                      |

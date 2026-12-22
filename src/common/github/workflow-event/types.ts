@@ -9,6 +9,12 @@ import {EVENT_NAMES} from '@/types/github/workflow-events.js'
  * context is built, naming the field.
  */
 
+/**
+ * A repository by its numeric id, the one identifier every payload gives it.
+ * GitHub writes `null` for one that has been deleted.
+ */
+const RepositoryId = Schema.Struct({id: Schema.Number})
+
 /** Fields any event may carry. */
 const base = {
   /** The repository the run is in; its `node_id` is the GraphQL id. */
@@ -19,14 +25,26 @@ const base = {
   ref_type: Schema.optional(Schema.Literals(['branch', 'tag']))
 }
 
+/**
+ * The base fields of an event whose commit may be in another repository, with
+ * the run's own repository's id to compare the commit's with.
+ */
+const baseWithHead = {
+  ...base,
+  repository: Schema.Struct({...RepositoryId.fields, node_id: Schema.String})
+}
+
 const PullRequestEvent = Schema.Struct({
   eventName: Schema.Literal('pull_request'),
   payload: Schema.Struct({
-    ...base,
+    ...baseWithHead,
     action: Schema.String,
     pull_request: Schema.Struct({
       node_id: Schema.String,
-      head: Schema.Struct({ref: Schema.String})
+      head: Schema.Struct({
+        ref: Schema.String,
+        repo: Schema.NullOr(RepositoryId)
+      })
     })
   })
 })
@@ -34,16 +52,23 @@ const PullRequestEvent = Schema.Struct({
 const WorkflowRunEvent = Schema.Struct({
   eventName: Schema.Literal('workflow_run'),
   payload: Schema.Struct({
-    ...base,
+    ...baseWithHead,
     workflow_run: Schema.Struct({
       head_branch: Schema.NullOr(Schema.String),
       head_sha: Schema.String,
-      /** Empty for a pull request from a fork. */
+      head_repository: Schema.NullOr(RepositoryId),
+      /** The event that started the triggering run. */
+      event: Schema.String,
+      /**
+       * Empty for a run from a fork. It also lists pull requests that merge
+       * this repository's branch into a fork, whose `number` is the fork's.
+       */
       pull_requests: Schema.Array(
         Schema.NullOr(
           Schema.Struct({
             number: Schema.Number,
-            head: Schema.Struct({ref: Schema.String, sha: Schema.String})
+            head: Schema.Struct({ref: Schema.String, sha: Schema.String}),
+            base: Schema.Struct({repo: RepositoryId})
           })
         )
       )
