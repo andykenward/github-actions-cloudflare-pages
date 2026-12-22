@@ -38,20 +38,22 @@
  * branch"; delete/README.md, "the deployments of the deleted branch, read from
  * the event payload"). Ref: `ref` names that same branch, fully formed on a
  * `push` or `workflow_dispatch`, short or fully formed on the others
- * (`getGitHubContextRef`, context.ts). Commit: `sha` is the
- * triggering run's `head_sha` on `workflow_run`, `GITHUB_SHA` otherwise, and a
- * value that is not 40 lowercase hex digits fails naming it. Repository:
- * `repo` is the two parts of `GITHUB_REPOSITORY` and the payload's
- * `repository.node_id`, the endpoints are their variables or api.github.com,
- * and with step debug on the debug lines are the event name, the decoded
- * payload (the event file's fields the action reads) and the context without
- * its event, a failure logging at most the first two.
- * Named failure: such a run builds a context for its event; any other event,
- * and any run missing a piece the context reads, fails with
+ * (`getGitHubContextRef`, context.ts). Commit: `sha` is the triggering run's
+ * `head_sha` on `workflow_run`, `GITHUB_SHA` otherwise, and a value that is not
+ * 40 lowercase hex digits fails naming it. Repository: `repo` is the two parts
+ * of `GITHUB_REPOSITORY` and the payload's `repository.node_id`, the endpoints
+ * are their variables or api.github.com, and with step debug on the debug lines
+ * are the event name, the decoded payload (the event file's fields the action
+ * reads) and the context without its event, a failure logging at most the first
+ * two. Named failure: such a run builds a context for its event; any other
+ * event, and any run missing a piece the context reads, fails with
  * `GitHubContextError` naming a piece that is missing. With several missing,
- * any of them may be named. An empty variable counts as unset, as a runner
- * sets `GITHUB_HEAD_REF=''` on a push. `code_scanning_alert` is not a
- * workflow trigger, so it is one of the other events.
+ * any of them may be named. The repository numbers that tell a fork's commit
+ * from this repository's are such pieces (Decision by Andy Kenward (GitHub
+ * andykenward), 2026-12-22): two missing ones would look equal. An empty
+ * variable counts as unset, as a runner sets `GITHUB_HEAD_REF=''` on a push.
+ * `code_scanning_alert` is not a workflow trigger, so it is one of the other
+ * events.
  *
  * How the oracle knows: each history is a run described in those terms plus
  * a list of faults. The driver writes the variables and event file GitHub
@@ -122,6 +124,7 @@ const FAULTS = [
   'event file not JSON',
   'payload object missing',
   'listed pull request has no base',
+  'fork check field missing',
   'repository malformed',
   'node id missing',
   'GITHUB_SHA malformed',
@@ -354,7 +357,8 @@ const hasHead = (run: Run) =>
 /** A fault changes only the runs it can apply to. */
 const applies = (fault: Fault, run: Run): boolean => {
   switch (fault) {
-    case 'payload object missing': {
+    case 'payload object missing':
+    case 'fork check field missing': {
       return hasHead(run)
     }
     case 'listed pull request has no base':
@@ -394,6 +398,18 @@ const badShaOf = (history: History): string =>
 const nodeIdFault = (history: History) =>
   (['no repository', 'an empty one', 'a number'] as const)[history.variant % 3]
 
+/**
+ * The field a `fork check field missing` fault leaves out. Without a number,
+ * a fork can't be told from this repository; without the starting event, a
+ * push can't be told from a pull request.
+ */
+const forkCheckFault = (history: History) => {
+  const fields = ['own number', 'head number', 'starting event'] as const
+  return history.run.kind === 'workflow_run'
+    ? fields[history.variant % 3]
+    : fields[history.variant % 2]
+}
+
 /** The pieces the run's faults leave out, and the one its event never has. */
 const missingOf = (history: History): ReadonlyArray<Piece> => {
   const missing = new Set<Piece>()
@@ -419,6 +435,7 @@ const missingOf = (history: History): ReadonlyArray<Piece> => {
         break
       }
       case 'payload object missing':
+      case 'fork check field missing':
       case 'listed pull request has no base': {
         missing.add('payload')
         break
@@ -522,6 +539,9 @@ const reachOf = (history: History, missing: ReadonlyArray<Piece>) => {
       : undefined,
     faults.includes('listed pull request has no base')
       ? 'a listed pull request with no base repository'
+      : undefined,
+    faults.includes('fork check field missing')
+      ? `a payload with no ${forkCheckFault(history)}`
       : undefined,
     faults.length > 1 && missing.length > 1
       ? 'several faults, several pieces missing'
@@ -638,11 +658,11 @@ interface Payload {
   action?: string
   pull_request?: {
     node_id: string
-    head: {ref: string; repo: {id: number}}
+    head: {ref: string; repo: {id?: number}}
   }
   workflow_run?: {
-    event: string
-    head_repository: {id: number}
+    event?: string
+    head_repository: {id?: number}
     head_branch: string | null
     head_sha: string
     pull_requests: ReadonlyArray<{
@@ -654,7 +674,7 @@ interface Payload {
   ref?: string
   ref_type?: RefType
   deleted?: boolean
-  repository?: {id: number; node_id: string | number} | undefined
+  repository?: {id?: number; node_id: string | number} | undefined
 }
 
 /**
@@ -826,6 +846,18 @@ const applyFault = (
       delete payload.workflow_run
       return
     }
+    case 'fork check field missing': {
+      const field = forkCheckFault(history)
+      if (field === 'own number') {
+        delete payload.repository?.id
+      } else if (field === 'head number') {
+        delete payload.pull_request?.head.repo.id
+        delete payload.workflow_run?.head_repository.id
+      } else {
+        delete payload.workflow_run?.event
+      }
+      return
+    }
     case 'listed pull request has no base': {
       if (payload.workflow_run) {
         const {head_branch: ref, head_sha} = payload.workflow_run
@@ -847,7 +879,7 @@ const applyFault = (
       payload.repository =
         fault === 'no repository'
           ? undefined
-          : {id: REPOSITORY_ID, node_id: fault === 'a number' ? 5 : ''}
+          : {...payload.repository, node_id: fault === 'a number' ? 5 : ''}
       return
     }
     case 'GITHUB_SHA malformed': {
@@ -1425,6 +1457,28 @@ const constructed = [
         faults: ['listed pull request has no base']
       })
   },
+  ...(['own number', 'head number'] as const).map((field, variant) => ({
+    name: `a pull request's payload with no ${field}`,
+    enters: [`a payload with no ${field}`],
+    build: (): History =>
+      base({run: pullRequest(), faults: ['fork check field missing'], variant})
+  })),
+  ...(['own number', 'head number', 'starting event'] as const).map(
+    (field, variant) => ({
+      name: `a workflow_run's payload with no ${field}`,
+      enters: [`a payload with no ${field}`],
+      build: (): History =>
+        base({
+          run: {
+            kind: 'workflow_run',
+            headBranch: 'feature/x',
+            headSha: 'b'.repeat(40)
+          },
+          faults: ['fork check field missing'],
+          variant
+        })
+    })
+  ),
   {
     name: 'a local pull_request with no head',
     enters: ['no head anywhere'],
@@ -1481,12 +1535,12 @@ const LIMITS =
   "The decoded event is checked only for its name and, in the debug lines, for holding nothing the event file lacks. A fork's pull request from a branch named like the base repository's default branch is about that name; refusing to deploy it is deploy.oracle.ts's. What a runner sets for a branch-deleting push is taken from the docs (it \"reverts to the default branch\"), not seen in a run; a tag-deleting push is assumed to be written the same way. Endpoint variables are unset, empty or a valid URL. A short ref naming both a branch and a tag is resolved by GitHub, not here."
 
 const DECISION =
-  "Decisions by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the context builds only for pull_request, push, create, delete, workflow_dispatch and workflow_run, and fails on every other event, code_scanning_alert included, since it is not a workflow trigger; a pull_request's branch is its payload's head, with or without GITHUB_HEAD_REF; a push's and a dispatch's ref is fully formed; the event debug lines are judged; a fork head named like the default branch, and the unverified deleting-push premises, are limits; a run about a tag says so in tag, and the delete action deletes nothing for it, since GitHub lists a tag's deployments with a same-named branch's."
+  "Decisions by Andy Kenward (GitHub andykenward), 2026-12-20: the laws as stated; a branch-deleting push is about the deleted branch; the context builds only for pull_request, push, create, delete, workflow_dispatch and workflow_run, and fails on every other event, code_scanning_alert included, since it is not a workflow trigger; a pull_request's branch is its payload's head, with or without GITHUB_HEAD_REF; a push's and a dispatch's ref is fully formed; the event debug lines are judged; a fork head named like the default branch, and the unverified deleting-push premises, are limits; a run about a tag says so in tag, and the delete action deletes nothing for it, since GitHub lists a tag's deployments with a same-named branch's. 2026-12-22: a payload without the repository numbers that tell a fork's commit from this repository's fails."
 
 const common = {
   histories: {
     arbitrary,
-    states: constructed.flatMap(history => history.enters),
+    states: [...new Set(constructed.flatMap(history => history.enters))],
     runs: 300,
     fixedSeeds: [1, 20_261_220],
     constructed

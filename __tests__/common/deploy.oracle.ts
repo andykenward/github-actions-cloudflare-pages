@@ -23,37 +23,38 @@
  * `main` too.
  *
  * Three parts decide every deploy. The head: the repository the run's commit
- * is in, this one, a fork, or one that is gone. The candidates: the pull
+ * is in: this one, another (a stranger's fork, the parent, the same owner's),
+ * or one that is gone. The candidates: the pull
  * requests of this repository that the run's row of the README's table names,
  * with what that row does when there are none or several. The room: GitHub
  * takes a comment of at most 65,536 characters, and the detail lines come
  * first.
  *
  * The laws. Forks are refused: for every `pull_request` or `workflow_run` run
- * whose head is in another repository, or in none, the deploy fails before
- * its deploy step starts, saying so, whatever `pr-number` says (Decision by
- * Andy Kenward (GitHub andykenward), 2026-12-22: fork pull requests are not
+ * whose head is in another repository, or in none, the deploy fails before its
+ * deploy step starts, saying so, whatever `pr-number` says (Decision by Andy
+ * Kenward (GitHub andykenward), 2026-12-22: fork pull requests are not
  * supported, because their code would run with the Cloudflare token). Right
  * pull request: for every other run, the comment goes to the candidate the
- * table names ("Which pull request gets the comment", README.md) and to
- * nothing else; with none, the step log says so, a dispatch adds a notice, and
- * a `pr-number` or a `workflow_run` fails the step and stops the upload. A
+ * table names ("Which pull request gets the comment", README.md) and to nothing
+ * else; with none, the step log says so, a dispatch adds a notice, and a
+ * `pr-number` or a `workflow_run` fails the step and stops the upload. A
  * dispatch of a tag has no candidates, one of a branch looks at the first 100
  * open pull requests on its name, forks' included, and a `workflow_run` that a
  * push started deploys without a comment when its branch has none, not even at
  * a newer commit (Decisions by Andy Kenward, 2026-12-22). A lookup GitHub
- * refuses and a missing GitHub
- * Environment stop the upload and fail the step too. The comment arrives: every comment fits the limit and has every
- * detail line, both URLs among them. Output shown as is: the comment shows
- * wrangler's output unchanged in one code block that nothing in it can close,
- * or not at all when `wrangler-comment-output` is `false`; one that doesn't
- * fit keeps as much of its end as does, never half a character, under a line
- * that says it was cut. The record matches the comment: every deploy that
- * succeeds records one GitHub Deployment, in the environment, with the URL and
- * a success status, holding the posted comment's id, or none when GitHub
- * refused it or gave no id. A refusal only warns ("If posting the comment
- * fails, the step warns and carries on", README.md). A deploy step that fails
- * fails the run with its own reason, and neither comments nor records.
+ * refuses and a missing GitHub Environment stop the upload and fail the step
+ * too. The comment arrives: every comment fits the limit and has every detail
+ * line, both URLs among them. Output shown as is: the comment shows wrangler's
+ * output unchanged in one code block that nothing in it can close, or not at
+ * all when `wrangler-comment-output` is `false`; one that doesn't fit keeps as
+ * much of its end as does, never half a character, under a line that says it
+ * was cut. The record matches the comment: every deploy that succeeds records
+ * one GitHub Deployment, in the environment, with the URL and a success status,
+ * holding the posted comment's id, or none when GitHub refused it or gave no
+ * id. A refusal only warns ("If posting the comment fails, the step warns and
+ * carries on", README.md). A deploy step that fails fails the run with its own
+ * reason, and neither comments nor records.
  *
  * How the oracle knows. A history is this repository's pull requests, those
  * of others that merge its branches, a run, the inputs, wrangler's output and
@@ -69,10 +70,14 @@
  * Limits. The limit is counted in UTF-16 units; GitHub's own message says
  * "characters", so a comment full of emoji may be cut earlier than GitHub
  * needs. A `workflow_run` that neither a push nor a pull request started fails
- * with no candidates, as one a pull request started does. GitHub always accepts the deployment. A comment posted without an id
- * isn't judged for a warning. The check reads backtick fences only, and wants
- * the shortest safe one when output is cut. Pull requests come in the order
- * GitHub lists them; a query that asks for another isn't understood.
+ * with no candidates, as one a pull request started does. GitHub always accepts
+ * the deployment. A comment posted without an id isn't judged for a warning.
+ * The check reads backtick fences only, and wants the shortest safe one when
+ * output is cut. Pull requests come in the order GitHub lists them; a query
+ * that asks for another isn't understood. The output is found by its heading,
+ * and the line about a cut by the word "cut", in plain words. A `workflow_run`
+ * names no ref type, so one started by pushing a tag isn't told from one for a
+ * branch of that name. The deploy step never ends while a lookup is unanswered.
  */
 
 import type {DocumentNode} from 'graphql'
@@ -104,8 +109,12 @@ const LAW_RECORD = 'deploy-comment/record matches comment'
 
 // --- Histories ---------------------------------------------------------------
 
-/** Where a commit is: this repository, a fork, or a repository since deleted. */
-type Head = 'own' | 'fork' | 'gone'
+/**
+ * Where a commit is: this repository, a stranger's fork of it, the parent it
+ * is itself a fork of, a fork with the same owner, or a repository since
+ * deleted.
+ */
+type Head = 'own' | 'fork' | 'parent' | 'sibling' | 'gone'
 
 /** A pull request in this repository, numbered by its place in the list. */
 type Pull = {
@@ -159,6 +168,8 @@ type History = {
     | 'no payload'
     | 'no edge'
     | 'no node'
+  /** Why GitHub refuses the comment, when it does. */
+  refusal: keyof typeof REFUSALS
   output: Output
   commentOutput: boolean
   product: 'pages' | 'workers'
@@ -168,6 +179,51 @@ type History = {
   /** Whether this repository is itself a fork of another. */
   ownIsFork: boolean
 }
+
+/** Reasons GitHub refuses a comment, by GraphQL error type: its message. */
+const REFUSALS = {
+  RATE_LIMITED: 'API rate limit exceeded',
+  // A token without `pull-requests: write`.
+  FORBIDDEN: 'Resource not accessible by integration',
+  // The pull request is gone, or the token can't see it.
+  NOT_FOUND: 'Could not resolve to a node with the global id',
+  // A locked conversation, say.
+  UNPROCESSABLE: 'Unable to create comment because issue is locked'
+} as const
+
+/** The other events that trigger workflows, by GitHub's table of them. */
+const OTHER_STARTERS = [
+  'branch_protection_rule',
+  'check_run',
+  'check_suite',
+  'create',
+  'delete',
+  'deployment',
+  'deployment_status',
+  'discussion',
+  'discussion_comment',
+  'fork',
+  'gollum',
+  'image_version',
+  'issue_comment',
+  'issues',
+  'label',
+  'merge_group',
+  'milestone',
+  'page_build',
+  'public',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'pull_request_target',
+  'registry_package',
+  'release',
+  'repository_dispatch',
+  'schedule',
+  'status',
+  'watch',
+  'workflow_dispatch',
+  'workflow_run'
+] as const
 
 const BRANCHES = ['main', 'dev', 'v1'] as const
 const branch = fc.constantFrom(...BRANCHES)
@@ -193,7 +249,15 @@ const run: fc.Arbitrary<Run> = fc.oneof(
     weight: 3,
     arbitrary: fc.record({
       kind: fc.constant('pull_request' as const),
-      from: fc.constantFrom('own', 'own', 'fork', 'gone'),
+      from: fc.constantFrom(
+        'own',
+        'own',
+        'own',
+        'fork',
+        'parent',
+        'sibling',
+        'gone'
+      ),
       action: fc.constantFrom('opened', 'synchronize', 'closed')
     })
   },
@@ -209,15 +273,20 @@ const run: fc.Arbitrary<Run> = fc.oneof(
     weight: 5,
     arbitrary: fc.record({
       kind: fc.constant('workflow_run' as const),
-      by: fc.constantFrom(
-        'push',
-        'pull_request',
-        'pull_request_target',
-        'schedule',
-        'workflow_dispatch',
-        'workflow_run'
+      by: fc.oneof(
+        fc.constantFrom('push', 'push', 'pull_request'),
+        fc.constantFrom(...OTHER_STARTERS)
       ),
-      from: fc.constantFrom('own', 'own', 'own', 'fork', 'gone'),
+      from: fc.constantFrom(
+        'own',
+        'own',
+        'own',
+        'own',
+        'fork',
+        'parent',
+        'sibling',
+        'gone'
+      ),
       branch
     })
   },
@@ -277,6 +346,12 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
     'no edge',
     'no node'
   ),
+  refusal: fc.constantFrom(
+    'RATE_LIMITED',
+    'FORBIDDEN',
+    'NOT_FOUND',
+    'UNPROCESSABLE'
+  ),
   output: fc.oneof(
     {
       weight: 6,
@@ -332,6 +407,8 @@ const HEAD_SHA = 'a'.repeat(40)
 const MOVED_SHA = 'b'.repeat(40)
 /** The default branch's tip, which `GITHUB_SHA` names on a `workflow_run`. */
 const TIP_SHA = 'c'.repeat(40)
+/** The merge of a pull request, which `GITHUB_SHA` names on its event. */
+const MERGE_SHA = 'd'.repeat(40)
 
 /** The number of the pull request a `pull_request` event is about. */
 const EVENT_PULL_NUMBER = 100
@@ -377,7 +454,7 @@ const detailLines = ({
     `**Event Name:** ${kind}`,
     `**Environment:** ${deployment.environment}`,
     `**${product === 'pages' ? 'Project' : 'Worker'}:** ${deployment.name}`,
-    `**Built with commit:** ${HEAD_SHA}`,
+    `**Built with commit:** ${kind === 'pull_request' ? MERGE_SHA : HEAD_SHA}`,
     `**Preview URL:** ${deployment.url}`,
     `**Branch Preview URL:** ${deployment.alias}`
   ]
@@ -446,15 +523,15 @@ type Expected = {
   target: Target
   details: ReadonlyArray<string>
   output: string | undefined
-  /** Whether a comment with all of `output` is within the limit. */
-  outputFits: boolean
   /** Whether GitHub posts the comment, refuses it, or answers without an id. */
   comment: 'posted' | 'refused' | 'no id' | undefined
+  /** What the warning about a refused comment has to say. */
+  refusal: string
   reach: ReadonlyArray<string>
 }
 
-/** The reasons the stand-in GitHub gives for a refused or broken request. */
-const REFUSAL = 'API rate limit exceeded'
+/** The reasons the stand-in GitHub gives for a refused or broken lookup. */
+const REFUSAL = REFUSALS.RATE_LIMITED
 const BREAKAGE = '502'
 /** Why the deploy step fails, when it does. */
 const DEPLOY_FAILURE = 'wrangler exited with code 1'
@@ -628,6 +705,21 @@ const COMMENTS: Record<History['answer'], 'posted' | 'refused' | 'no id'> = {
   'no node': 'no id'
 }
 
+/** The reason a refused comment fails with, as GitHub or the network gives it. */
+const refusalOf = ({answer, refusal: type}: History): string => {
+  switch (answer) {
+    case 'breaks': {
+      return BREAKAGE
+    }
+    case 'offline': {
+      return 'fetch failed'
+    }
+    default: {
+      return REFUSALS[type]
+    }
+  }
+}
+
 /** The states a history entered, named once for the laws' histories. */
 const reachOf = (
   history: History,
@@ -652,6 +744,10 @@ const reachOf = (
     "a fork's pull request":
       event.kind === 'pull_request' && event.from === 'fork',
     'a head whose repository is gone': 'from' in event && event.from === 'gone',
+    'a head in the parent repository':
+      'from' in event && event.from === 'parent',
+    'a head in a fork with the same owner':
+      'from' in event && event.from === 'sibling',
     'a fork with pr-number set':
       isForeignHead(history) && pullRequestNumber !== undefined,
     'an own pull request in a repository that is a fork':
@@ -701,6 +797,11 @@ const reachOf = (
       failsFor(NO_MATCH),
     'a dispatch started a workflow_run with none':
       byEvent && event.by === 'workflow_dispatch' && failsFor(NO_MATCH),
+    'another event started a workflow_run with none':
+      byEvent &&
+      event.by !== 'push' &&
+      event.by !== 'pull_request' &&
+      failsFor(NO_MATCH),
     'a push started a workflow_run with none':
       byEvent && event.by === 'push' && target.is === 'none',
     'a pull request started a workflow_run with none':
@@ -733,6 +834,10 @@ const reachOf = (
       commented && !outputFits && history.commentOutput,
     'a comment without its output': commented && !history.commentOutput,
     'a refused comment': commented && COMMENTS[history.answer] === 'refused',
+    'a comment refused for a missing permission':
+      commented &&
+      history.answer === 'refused' &&
+      history.refusal === 'FORBIDDEN',
     'a comment posted without an id':
       commented && COMMENTS[history.answer] === 'no id'
   }
@@ -748,9 +853,9 @@ const model = (history: History): Expected => {
     target,
     details: detailLines(history),
     output: history.commentOutput ? output : undefined,
-    outputFits,
     comment:
       target.is === 'pull request' ? COMMENTS[history.answer] : undefined,
+    refusal: refusalOf(history),
     reach: reachOf(history, target, outputFits)
   }
 }
@@ -965,7 +1070,7 @@ const resolvers = (history: History, sent: Sent) => {
           throw new ConnectionBroken()
         }
         case 'refused': {
-          throw refusal('RATE_LIMITED', REFUSAL)
+          throw refusal(history.refusal, REFUSALS[history.refusal])
         }
         case 'no data':
         case 'no payload': {
@@ -1087,6 +1192,8 @@ const WIRE_NULL = JSON.parse('null') as null
 
 const OWN_ID = 1
 const FORK_ID = 2
+const PARENT_ID = 3
+const SIBLING_ID = 4
 
 /** A head's repository as a webhook writes it: `null` once it is deleted. */
 const headRepository = (head: Head, ownIsFork: boolean) => {
@@ -1099,6 +1206,22 @@ const headRepository = (head: Head, ownIsFork: boolean) => {
         id: FORK_ID,
         node_id: 'R_fork',
         full_name: 'stranger/r',
+        fork: true
+      }
+    }
+    case 'parent': {
+      return {
+        id: PARENT_ID,
+        node_id: 'R_parent',
+        full_name: 'upstream/r',
+        fork: false
+      }
+    }
+    case 'sibling': {
+      return {
+        id: SIBLING_ID,
+        node_id: 'R_sibling',
+        full_name: 'o/r-fork',
         fork: true
       }
     }
@@ -1131,9 +1254,13 @@ const listedPull = (
   }
 })
 
+/** Whether this repository is a fork: one with a parent always is. */
+const ownIsFork = ({run: event, ownIsFork: isFork}: History) =>
+  isFork || ('from' in event && event.from === 'parent')
+
 /** The event file GitHub writes for the run, and the variables beside it. */
 const eventOf = (history: History) => {
-  const {run: event, pulls, foreign, nullEntry, ownIsFork} = history
+  const {run: event, pulls, foreign, nullEntry} = history
   switch (event.kind) {
     case 'pull_request': {
       return {
@@ -1146,7 +1273,7 @@ const eventOf = (history: History) => {
             head: {
               ref: 'dev',
               sha: HEAD_SHA,
-              repo: headRepository(event.from, ownIsFork)
+              repo: headRepository(event.from, ownIsFork(history))
             }
           }
         }
@@ -1161,7 +1288,7 @@ const eventOf = (history: History) => {
             event: event.by,
             head_branch: event.branch,
             head_sha: HEAD_SHA,
-            head_repository: headRepository(event.from, ownIsFork),
+            head_repository: headRepository(event.from, ownIsFork(history)),
             pull_requests: [
               ...(nullEntry ? [WIRE_NULL] : []),
               ...foreign.map(entry => listedPull(entry.number, entry, FORK_ID)),
@@ -1202,17 +1329,18 @@ const stage = (history: History) => {
     EVENT_FILE,
     JSON.stringify({
       ...payload,
-      repository: headRepository('own', history.ownIsFork)
+      repository: headRepository('own', ownIsFork(history))
     })
   )
   vi.stubEnv('GITHUB_EVENT_NAME', history.run.kind)
   vi.stubEnv('GITHUB_EVENT_PATH', EVENT_FILE)
   vi.stubEnv('GITHUB_REPOSITORY', 'o/r')
   vi.stubEnv('GITHUB_REF_NAME', refName)
-  vi.stubEnv(
-    'GITHUB_SHA',
-    history.run.kind === 'workflow_run' ? TIP_SHA : HEAD_SHA
-  )
+  const runnerShas: Partial<Record<Run['kind'], string>> = {
+    workflow_run: TIP_SHA,
+    pull_request: MERGE_SHA
+  }
+  vi.stubEnv('GITHUB_SHA', runnerShas[history.run.kind] ?? HEAD_SHA)
 }
 
 /** Turns with nothing in flight after which GitHub has nothing left to answer. */
@@ -1506,15 +1634,16 @@ const checkArrives: Check = (_history, trace, expected) => {
 
 /**
  * The output section as CommonMark reads it: the lines before the code block,
- * and the text in it. A block opens with a fence and closes at the first line
+ * and the text in it. A block opens with a fence, which may name the text's
+ * language, and closes at the first line
  * that is only a fence at least as long, indented by at most three spaces. The
  * line ending before it is one character, so a `\r` the output ends with is
  * the output's.
  */
 const readSection = (section: string) => {
-  const opening = /(?:^|\n)(`{3,})\n/u.exec(section)
-  const fence = opening?.[1]
-  if (!opening || fence === undefined) {
+  const opening = /(?:^|\n)(`{3,})([a-z]*)\n/u.exec(section)
+  const [, fence, language] = opening ?? []
+  if (!opening || fence === undefined || language === undefined) {
     return
   }
   const start = opening.index + opening[0].length
@@ -1527,7 +1656,8 @@ const readSection = (section: string) => {
     return
   }
   return {
-    before: section.slice(0, start - fence.length - 1),
+    before: section.slice(0, start - fence.length - language.length - 1),
+    language,
     text: rest.slice(0, closing.index),
     after: rest.slice(closing.index + closing[0].length)
   }
@@ -1574,7 +1704,7 @@ const checkOutput: Check = (_history, trace, expected) => {
   if (body === undefined) {
     return pass
   }
-  const {details, output, outputFits} = expected
+  const {details, output} = expected
   const detailLength = details.join('\n').length
   const section = body.slice(detailLength)
   if (output === undefined) {
@@ -1590,23 +1720,20 @@ const checkOutput: Check = (_history, trace, expected) => {
   if (!read.before.startsWith(heading)) {
     return outputViolation('the output has no heading')
   }
-  if (!outputFits) {
-    const {before, text} = read
-    return checkCut(
-      output,
-      text,
-      before,
-      COMMENT_LIMIT - detailLength - before.length
-    )
+  const {before, text, language} = read
+  const room = COMMENT_LIMIT - detailLength - language.length
+  if (heading.length + blockLength(output) > room) {
+    return checkCut(output, text, before, room - before.length)
   }
   return (
-    differs('comments', LAW_OUTPUT, read.text, output) ??
-    differs('comments', LAW_OUTPUT, read.before, heading) ??
+    differs('comments', LAW_OUTPUT, text, output) ??
+    differs('comments', LAW_OUTPUT, before, heading) ??
     pass
   )
 }
 
-const checkRecord: Check = (history, trace, {target, comment}) => {
+const checkRecord: Check = (history, trace, expected) => {
+  const {target, comment, refusal: reason} = expected
   if (target.is === 'deploy failed') {
     return checkFailed(
       LAW_RECORD,
@@ -1637,9 +1764,7 @@ const checkRecord: Check = (history, trace, {target, comment}) => {
   }
   const owed = comment === 'refused' ? 1 : 0
   return warnings.length === owed &&
-    warnings.every(message =>
-      [REFUSAL, BREAKAGE, 'fetch failed'].some(why => message.includes(why))
-    )
+    warnings.every(message => message.includes(reason))
     ? pass
     : violation(
         'warnings',
@@ -1735,6 +1860,28 @@ const situations: ReadonlyArray<{
     enters: ['a head whose repository is gone'],
     given: {run: workflowRunOf('pull_request', 'gone')}
   },
+  {
+    name: "a deleted repository's pull request",
+    enters: ['a head whose repository is gone'],
+    given: {run: {kind: 'pull_request', from: 'gone', action: 'opened'}}
+  },
+  ...(
+    [
+      ['parent', 'a head in the parent repository'],
+      ['sibling', 'a head in a fork with the same owner']
+    ] as const
+  ).flatMap(([from, state]) => [
+    {
+      name: `${state}, on a pull request`,
+      enters: [state],
+      given: {run: {kind: 'pull_request', from, action: 'opened'} as const}
+    },
+    {
+      name: `${state}, on a workflow_run`,
+      enters: [state],
+      given: {run: workflowRunOf('pull_request', from)}
+    }
+  ]),
   {
     name: 'an own pull request where this repository is a fork',
     enters: ['an own pull request in a repository that is a fork'],
@@ -1892,6 +2039,11 @@ const situations: ReadonlyArray<{
     given: {answer: 'refused'}
   },
   {
+    name: 'the token may not comment',
+    enters: ['a comment refused for a missing permission'],
+    given: {answer: 'refused', refusal: 'FORBIDDEN'}
+  },
+  {
     name: 'GitHub answers the comment with no id',
     enters: ['a comment posted without an id'],
     given: {answer: 'no node'}
@@ -1940,6 +2092,11 @@ const situations: ReadonlyArray<{
     enters: ['a dispatch started a workflow_run with none'],
     given: {run: workflowRunOf('workflow_dispatch')}
   },
+  ...OTHER_STARTERS.filter(by => by !== 'workflow_dispatch').map(by => ({
+    name: `${by} started a workflow_run, and no pull request`,
+    enters: ['another event started a workflow_run with none'],
+    given: {run: workflowRunOf(by)}
+  })),
   {
     name: 'the GitHub Environment is missing',
     enters: ['a GitHub Environment that does not exist'],
@@ -1958,7 +2115,7 @@ const constructed = situations.map(({given, ...situation}) => ({
 }))
 
 const LIMITS =
-  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut. Pull requests come in the order GitHub lists them."
+  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. The deploy step never ends while a lookup is unanswered."
 
 const DECISION = 'Decisions by Andy Kenward (GitHub andykenward), 2026-12-22'
 
@@ -2077,7 +2234,7 @@ oracleProperty({
   law: {
     statement:
       'For every deployment and every output, the comment is at most 65,536 characters and starts with every detail line: the product, event, Cloudflare environment, project or Worker, commit, URL and alias URL.',
-    authority: `README.md: "Comment the deployment URL on the pull request"; GitHub's refusal, "Body is too long (maximum is 65536 characters)". ${DECISION}.`,
+    authority: `README.md: "Comment the deployment URL on the pull request"; GitHub's refusal, "Body is too long (maximum is 65536 characters)". ${DECISION}: every comment fits and has every detail line, the URLs included, whatever the output. The commit is the run's, as context.oracle.ts reads it: GITHUB_SHA, a pull request's merge commit, or a workflow_run's head_sha.`,
     limits: LIMITS
   },
   check: checkArrives,
@@ -2123,7 +2280,11 @@ oracleProperty({
       name: 'splits an emoji',
       law: LAW_OUTPUT,
       history: {constructed: 'a long output of emoji'},
-      corrupt: bodyAs(body => body.replace('```\n\uD83C', '```\n'))
+      corrupt: bodyAs(body => {
+        // The first half of the block's first character.
+        const start = body.search(/\n\p{Extended_Pictographic}/u) + 1
+        return body.slice(0, start) + body.slice(start + 1)
+      })
     },
     {
       name: 'cuts without saying so',
@@ -2147,7 +2308,7 @@ oracleProperty({
   law: {
     statement:
       "For every deploy that succeeds, one GitHub Deployment is recorded in the GitHub Environment, on the run's ref, with the deployment's URL and a success status that links to it, holding the posted comment's id, or none when nothing was posted or GitHub returned no id; a comment GitHub refuses only warns, once, with the reason. A deploy step that fails fails the run with its own reason, with no comment and no GitHub Deployment.",
-    authority: `README.md, "How it works": "If posting the comment fails, the step warns and carries on, so the deployment is still recorded", "with a success status that links to the deployment URL", and step 2, on a failed build; delete/README.md, which finds the comment by that id. ${DECISION}.`,
+    authority: `README.md, "How it works": "If posting the comment fails, the step warns and carries on, so the deployment is still recorded", "with a success status that links to the deployment URL", and step 2, on a failed build; delete/README.md, which finds the comment by that id. ${DECISION}: the record holds the posted comment's id, and a comment GitHub refuses, whatever its reason, only warns and leaves the record without one.`,
     limits: LIMITS
   },
   check: checkRecord,

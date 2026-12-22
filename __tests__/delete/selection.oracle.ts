@@ -3,8 +3,8 @@
  * a branch to delete and which to keep, given what GitHub lists and the
  * `keep-latest`, `cloudflare-product` and `github-environment` inputs. It is
  * checked on the requests `run` in `src/delete/main.ts` sends and the lines
- * it logs, and owns `runDeploymentsToDelete`, `runLogSelection` and
- * `payloadProduct`.
+ * it logs, and owns `runDeploymentsToDelete`, `runLogSelection`, `runList`,
+ * `payloadProduct` and, with `deploy.oracle.ts`, `isForkEvent`.
  *
  * ```ts
  * // main, newest first: Pages P3, Workers W2, Pages P2, Workers W1, Pages P1
@@ -33,9 +33,9 @@
  * The laws, each checked on every run of a history: the first, and the re-runs
  * that follow until one deletes nothing. The kept window: for every listing,
  * the action never deletes, on GitHub or on Cloudflare (a Workers Preview
- * deleted whole takes what is in it), a deployment in its group's window, one of a product
- * `cloudflare-product` leaves out, or one whose payload it didn't write
- * ("Number of the newest deployments of each Cloudflare product (Pages,
+ * deleted whole takes what is in it), a deployment in its group's window, one
+ * of a product `cloudflare-product` leaves out, or one whose payload it didn't
+ * write ("Number of the newest deployments of each Cloudflare product (Pages,
  * Workers) to keep", delete/README.md, Inputs). The rest go: every other
  * deployment it made, of a selected product, is deleted exactly once, on GitHub
  * and, except a Workers production version, on Cloudflare; with more than 500
@@ -48,43 +48,50 @@
  * listed; a payload of the action's shape that doesn't decode is named in a
  * warning instead, the first 10 by name. It says what it keeps: with anything
  * listed and `keep-latest` above 0, one line states the window. A Workers
- * Preview goes whole only when this run deletes all of it, or at
- * `keep-latest` 0 with no `github-environment`, and each one that goes is
- * named in the log. A refused deletion fails the step, after the other
- * deletions and a job summary row for each, ❌ with its error for the refused
- * one; a PR comment that can't be deleted leaves its row ✅, with the reason.
- * Deletions run 5 at a time. A run for a commit in a fork deletes nothing and
- * warns: its branch name is the fork's to choose. (Decision by Andy Kenward, GitHub andykenward,
- * 2026-12-18, as are the per-environment window, the skip, the single
- * deletion, the log lines, the malformed-payload warning and its cap; the
- * failure is also the README's flowchart.) The edges: exactly 500 due is no
- * warning; 501 is. The rest law's exact deletions imply the window law; the
- * window law stays apart so a failure names the deployment that had to stay.
+ * Preview goes whole only when this run deletes all of it, or at `keep-latest`
+ * 0 with no `github-environment`, and each one that goes is named in the log. A
+ * refused deletion fails the step, after the other deletions and a job summary
+ * row for each, ❌ with its error for the refused one; a PR comment that can't
+ * be deleted leaves its row ✅, with the reason. Deletions run 5 at a time.
+ * (Decision by Andy Kenward, GitHub andykenward, 2026-12-18, as are the
+ * per-environment window, the skip, the single deletion, the log lines, the
+ * malformed-payload warning and its cap; the failure is also the README's
+ * flowchart.) A `pull_request` or `workflow_run` whose commit is in another
+ * repository deletes nothing and warns once: that repository chose the branch's
+ * name (Decision by Andy Kenward, GitHub andykenward, 2026-12-22: forks are not
+ * supported). One for this repository's own commit deletes as a dispatch does.
+ * The edges: exactly 500 due is no warning; 501 is. The rest law's exact
+ * deletions imply the window law; the window law stays apart so a failure names
+ * the deployment that had to stay.
  *
  * How the oracle knows. A history is what GitHub holds for the branch (a few
  * recent deployments, an older run of a repeating pattern up to 620 long,
  * deploys that land before page 2 is read), the three inputs, and up to two
- * deletions the stand-in refuses in the first run, on Cloudflare, on GitHub,
- * or only the PR comment. Payloads come in every form the action reads: Pages
- * V2 and legacy V1, Workers production and preview, each as an object or as
- * its JSON string, with or without a PR comment. Payloads it didn't write
- * come in several forms too: empty (GitHub Pages), another tool's keys,
- * `null`, plain text, an empty string, and near misses of the action's own
- * shapes, an empty id or name among them. The model groups each deployment
- * by the product and environment the history gave it, never by its payload,
- * and simulates each run on what GitHub still holds: the first run sees each deployment once, in the order
- * GitHub held them before the listing began, because a deploy that lands
+ * deletions the stand-in refuses in the first run, on Cloudflare, on GitHub, or
+ * only the PR comment. Payloads come in every form the action reads: Pages V2
+ * and legacy V1, Workers production and preview, each as an object or as its
+ * JSON string, with or without a PR comment. Payloads it didn't write come in
+ * several forms too: empty (GitHub Pages), another tool's keys, `null`, plain
+ * text, an empty string, and near misses of the action's own shapes, an empty
+ * id or name among them. The model groups each deployment by the product and
+ * environment the history gave it, never by its payload, and simulates each run
+ * on what GitHub still holds: the first run sees each deployment once, in the
+ * order GitHub held them before the listing began, because a deploy that lands
  * mid-listing only repeats deployments on later pages, never hides one; a
  * re-run sees what is left, landed deploys included. The driver runs the real
  * `run` and `DeleteLayer` against a stand-in GitHub and Cloudflare that
  * remember deletions: deleting something twice gets the not-found answer each
  * API gives. They accept only requests with the token, the `INACTIVE` status
- * for the deployment, its comment when the payload records one, and `force`
- * on a Pages deletion. The driver records, per run, every deactivate-and-delete
+ * for the deployment, its comment when the payload records one, and `force` on
+ * a Pages deletion. The driver records, per run, every deactivate-and-delete
  * mutation, every Cloudflare deletion request and every Cloudflare deployment
  * gone, a whole Preview's included, the deletions in flight, the step's result
  * or failure message, the summary's rows, the warnings and the log lines,
  * reading the log through a stand-in `@actions/core` `info` and `warning`.
+ * Every run is a dispatch of `main`, except in the fork law's histories: a
+ * listing with a `pull_request` or `workflow_run` whose head is a `main` in
+ * this repository, a stranger's fork, the parent, a fork with the same owner,
+ * or a repository that is gone.
  *
  * Limits. "Newest" is GitHub's listing order: the code doesn't sort, and the
  * oracle serves newest-first listings only. Each law's `limits` says what
@@ -3172,11 +3179,20 @@ oracleProperty({
 
 // --- A run for a fork's commit ------------------------------------------------
 
-/** Where the run's commit is: here, in a fork, or in a deleted repository. */
-type Head = 'own' | 'fork' | 'gone'
+/**
+ * Where the run's commit is: here, in a stranger's fork, in the parent this
+ * repository is a fork of, in a fork with the same owner, or in a repository
+ * since deleted.
+ */
+const HEADS = ['own', 'fork', 'parent', 'sibling', 'gone'] as const
+type Head = (typeof HEADS)[number]
+
+/** The events whose commit may be in another repository. */
+const FORK_EVENTS = ['pull_request', 'workflow_run'] as const
+
 type ForkRun = {
   listing: History
-  event: 'pull_request' | 'workflow_run'
+  event: (typeof FORK_EVENTS)[number]
   head: Head
   /** Whether this repository is itself a fork of another. */
   ownIsFork: boolean
@@ -3191,8 +3207,20 @@ const FORK_EVENT_PATH = path.join(path.dirname(SUMMARY_PATH), 'event.json')
 /** The event file: whoever owns the head, its branch is called `main`. */
 const forkEvent = ({event, head, ownIsFork}: ForkRun): TriggeredBy => {
   const repositories = {
-    own: {id: OWN_ID, node_id: 'R_own', fork: ownIsFork},
-    fork: {id: OWN_ID + 1, node_id: 'R_fork', fork: true},
+    own: {
+      id: OWN_ID,
+      node_id: 'R_own',
+      full_name: 'owner/repo',
+      fork: ownIsFork || head === 'parent'
+    },
+    fork: {id: 2, node_id: 'R_fork', full_name: 'stranger/repo', fork: true},
+    parent: {id: 3, node_id: 'R_up', full_name: 'upstream/repo', fork: false},
+    sibling: {
+      id: 4,
+      node_id: 'R_sib',
+      full_name: 'owner/repo-fork',
+      fork: true
+    },
     gone: WIRE_NULL
   }
   const sha = 'b'.repeat(40)
@@ -3228,19 +3256,31 @@ const forkRunDriver = async (
   const world = worldAtStart(listing)
   const run = await runOnce(listing, world, undefined, forkEvent(forkRun))
   observe('github deletions', sorted(run.github))
-  observe('cloudflare destroyed', sorted(run.destroyed))
+  observe('cloudflare deletions', sorted(run.cloudflare))
+  observe('previews deleted', sorted(run.previewsDeleted))
   observe('step', run.step)
-  observe(
-    'fork warnings',
-    run.warnings.filter(
-      line => /\bfork\b/u.test(line) && line.includes("'main'")
-    ).length
-  )
+  observe('warnings', run.warnings)
 }
 
-/** What the same run deletes on GitHub when the commit is this repository's. */
-const forkRunDue = ({listing}: ForkRun) =>
-  model({...listing, refusals: []}).runs[0]!.githubDeleted
+/** What the same run does when the commit is this repository's. */
+const forkRunOwn = ({listing}: ForkRun) =>
+  model({...listing, refusals: []}).runs[0]!
+
+/** A warning that says whose commit it is, and names the branch. */
+const isForkWarning = (line: string) =>
+  /\bfork\b/u.test(line) && line.includes("'main'")
+
+/** A listing the other laws construct, for a run of this repository's own. */
+const ownListing =
+  (event: ForkRun['event'], name: string) =>
+  (base: ForkRun): ForkRun => ({
+    ...base,
+    head: 'own',
+    event,
+    listing: histories.constructed
+      .find(history => history.name === name)!
+      .build(base.listing)
+  })
 
 const forkRunHistory =
   (head: Head, event: ForkRun['event']) =>
@@ -3260,15 +3300,22 @@ const forkRunHistory =
     }
   })
 
+type ForkRunExpected = {
+  github: Array<string>
+  cloudflare: Array<string>
+  previews: Array<string>
+  reach: Array<string>
+}
+
 oracleProperty({
   id: 'delete-selection/fork',
   law: {
     statement:
-      "For every listing, a pull_request or workflow_run run whose commit is in another repository, or in one that was deleted, deletes nothing, on Cloudflare or GitHub, passes, and warns once, naming the fork and the branch; the same run for this repository's own commit deletes what the selection laws say, and does not warn.",
+      "For every listing, a pull_request or workflow_run run whose commit is in another repository, or in one that was deleted, deletes nothing, on Cloudflare or GitHub, passes, and warns once, naming the fork and the branch; the same run for this repository's own commit deletes, on GitHub and Cloudflare, what the selection laws say, and does not warn about a fork.",
     authority:
       'delete/README.md, "Quick start", on forks. Decisions by Andy Kenward (GitHub andykenward), 2026-12-22: forks are not supported, because of what their runs could do with the secrets; and the review finding that a fork can name a branch of this repository is to be fixed. Deleting nothing with a warning, rather than failing, follows what a run about a tag does.',
     limits:
-      "The head's branch is always named main, the branch whose deployments GitHub lists here. No deletion is refused. Only pull_request and workflow_run can carry a commit of another repository."
+      "The head's branch is always named main, the branch whose deployments GitHub lists here. No deletion is refused, and only the first run is judged. Only pull_request and workflow_run can carry a commit of another repository."
   },
   owns: [
     'src/delete/main.ts#run',
@@ -3278,71 +3325,92 @@ oracleProperty({
   histories: {
     arbitrary: fc.record({
       listing: arbitrary,
-      event: fc.constantFrom('pull_request', 'workflow_run'),
-      head: fc.constantFrom('own', 'fork', 'gone'),
+      event: fc.constantFrom(...FORK_EVENTS),
+      head: fc.constantFrom(...HEADS),
       ownIsFork: fc.boolean()
     }),
     runs: 20,
     fixedSeeds: [20_261_222],
     bases: 2,
-    states: [
-      'fork, pull_request, something due',
-      'fork, workflow_run, something due',
-      'gone, pull_request, something due',
-      'gone, workflow_run, something due',
-      'own, pull_request, something due',
-      'own, workflow_run, something due'
-    ],
-    constructed: (['fork', 'gone', 'own'] as const).flatMap(head =>
-      (['pull_request', 'workflow_run'] as const).map(event => ({
+    states: FORK_EVENTS.flatMap(event => [
+      ...HEADS.map(head => `${head}, ${event}, something due`),
+      `own, ${event}, a Preview deleted whole`,
+      `own, ${event}, a Preview kept`
+    ]),
+    constructed: FORK_EVENTS.flatMap(event => [
+      ...HEADS.map(head => ({
         name: `${head} commit, ${event}`,
         enters: [`${head}, ${event}, something due`],
         build: forkRunHistory(head, event)
-      }))
-    )
+      })),
+      {
+        name: `own commit, ${event}, another branch's Preview too`,
+        enters: [`own, ${event}, a Preview deleted whole`],
+        build: ownListing(event, 'another branch deploys to the Preview')
+      },
+      {
+        name: `own commit, ${event}, a Preview with one to keep`,
+        enters: [`own, ${event}, a Preview kept`],
+        build: ownListing(
+          event,
+          "a window's deployment shares a Preview with one due"
+        )
+      }
+    ])
   },
-  model: (forkRun: ForkRun) => {
-    const due = forkRunDue(forkRun)
-    const isOwn = forkRun.head === 'own'
+  model: (forkRun: ForkRun): ForkRunExpected => {
+    const own = forkRunOwn(forkRun)
+    const {head, event} = forkRun
+    const isOwn = head === 'own'
     return {
-      deleted: isOwn ? sorted(due) : [],
-      warned: isOwn ? 0 : 1,
-      reach:
-        due.length > 0
-          ? [`${forkRun.head}, ${forkRun.event}, something due`]
-          : []
+      github: isOwn ? own.githubDeleted : [],
+      cloudflare: isOwn ? own.cloudflareDeleted : [],
+      previews: isOwn ? own.previewsDeleted : [],
+      reach: [
+        ...(own.githubDeleted.length > 0 ? ['something due'] : []),
+        ...(isOwn && own.previewsDeleted.length > 0
+          ? ['a Preview deleted whole']
+          : []),
+        ...(isOwn && own.previewKept.length > 0 ? ['a Preview kept'] : [])
+      ].map(state => `${head}, ${event}, ${state}`)
     }
   },
-  reached: (
-    _forkRun,
-    _trace,
-    expected: {deleted: Array<string>; warned: number; reach: Array<string>}
-  ) => expected.reach,
+  reached: (_forkRun, _trace, expected: ForkRunExpected) => expected.reach,
   driver: forkRunDriver,
   timeout: 300_000,
-  check: ({head}, trace, expected) =>
-    differs(
-      'github deletions',
-      LAW_FORK,
-      value(trace, 'github deletions'),
-      expected.deleted
-    ) ??
-    (head === 'own'
-      ? undefined
-      : differs(
-          'cloudflare destroyed',
-          LAW_FORK,
-          value(trace, 'cloudflare destroyed'),
-          []
-        )) ??
-    differs('step', LAW_FORK, value(trace, 'step'), 'passed') ??
-    differs(
-      'fork warnings',
-      LAW_FORK,
-      value(trace, 'fork warnings'),
-      expected.warned
-    ) ??
-    pass,
+  check: ({head}, trace, expected) => {
+    const warnings = value(trace, 'warnings') as Array<string>
+    const forkWarnings = warnings.filter(line => isForkWarning(line))
+    return (
+      differs(
+        'github deletions',
+        LAW_FORK,
+        value(trace, 'github deletions'),
+        expected.github
+      ) ??
+      differs(
+        'cloudflare deletions',
+        LAW_FORK,
+        value(trace, 'cloudflare deletions'),
+        expected.cloudflare
+      ) ??
+      differs(
+        'previews deleted',
+        LAW_FORK,
+        value(trace, 'previews deleted'),
+        expected.previews
+      ) ??
+      differs('step', LAW_FORK, value(trace, 'step'), 'passed') ??
+      differs(
+        'warnings',
+        LAW_FORK,
+        // For another repository's commit, the one warning is all it says.
+        head === 'own' ? forkWarnings : [warnings.length, forkWarnings.length],
+        head === 'own' ? [] : [1, 1]
+      ) ??
+      pass
+    )
+  },
   calibrations: [
     {
       name: "deletes this repository's main for a fork's main",
@@ -3354,7 +3422,16 @@ oracleProperty({
       name: 'says nothing about the fork',
       law: LAW_FORK,
       history: {constructed: 'gone commit, pull_request'},
-      corrupt: trace => corruptValue(trace, 'fork warnings', () => 0)
+      corrupt: trace => corruptValue(trace, 'warnings', () => [])
+    },
+    {
+      name: 'takes a whole Preview, with a deployment to keep, on a pull request',
+      law: LAW_FORK,
+      history: {
+        constructed: 'own commit, pull_request, a Preview with one to keep'
+      },
+      corrupt: trace =>
+        corruptValue(trace, 'previews deleted', () => ['preview-a'])
     }
   ]
 })
