@@ -25,7 +25,7 @@ inputs:
     description: 'Existing GitHub Environment to record the deployment in, e.g. production or preview. The action cannot create it: create it in the repository settings first.'
     required: true
   pr-number:
-    description: 'Pull request number to comment on. If not set, it is detected from the event; for workflow_dispatch and workflow_run the step fails when no pull request matches. Set it for pull requests from forks under workflow_run.'
+    description: 'Pull request number to comment on. If not set, it is detected from the event; for workflow_dispatch and workflow_run the step fails when no pull request matches. Deploying pull requests from forks is not supported.'
     required: false
   working-directory:
     description: 'Directory to run Wrangler from, e.g. where your functions folder lives. Defaults to the job working directory.'
