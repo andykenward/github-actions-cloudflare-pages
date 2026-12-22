@@ -36,7 +36,7 @@ Cloudflare can deploy without GitHub Actions: [Workers Builds] for Workers, and 
 
 Use these actions when you want:
 
-- **The deploy as a step in your workflow** — after your tests and build, with your GitHub secrets, on the events you choose, including `workflow_dispatch` and fork-safe [`workflow_run`](#fork-pull-requests-with-workflow_run).
+- **The deploy as a step in your workflow** — after your tests and build, with your GitHub secrets, on the events you choose, including `workflow_dispatch` and [`workflow_run`](#deploy-after-another-workflow-with-workflow_run).
 - **GitHub Deployments** — every deploy recorded in a GitHub Environment, shown on the pull request and on the repository's Environments page.
 - **The URL in later steps** — for example, to run end-to-end tests against the preview.
 - **Cleanup** — the [delete action](./delete/README.md) removes a pull request's preview, GitHub Deployments and comment when it closes, and `keep-latest` trims old ones.
@@ -183,18 +183,18 @@ Or point the agent at this section.
 
 2. **Pick the workflow** for how the project receives changes:
 
-   | Situation                                                                | Start from                                                                                                                    |
-   | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-   | Pushes to `main`, and pull requests from branches in the same repository | [Quick start](#quick-start)                                                                                                   |
-   | Pull requests from forks                                                 | [Fork pull requests with `workflow_run`](#fork-pull-requests-with-workflow_run) and [Custom branch name](#custom-branch-name) |
-   | Removing preview deployments when a pull request closes                  | The [delete action](./delete/README.md#quick-start)                                                                           |
-   | Deploying a Cloudflare Worker rather than a Pages project                | The [workers action](./workers/README.md#quick-start)                                                                         |
+   | Situation                                                                | Start from                                            |
+   | ------------------------------------------------------------------------ | ----------------------------------------------------- |
+   | Pushes to `main`, and pull requests from branches in the same repository | [Quick start](#quick-start)                           |
+   | Pull requests from forks                                                 | Not supported: [skip them](#pull-requests-from-forks) |
+   | Removing preview deployments when a pull request closes                  | The [delete action](./delete/README.md#quick-start)   |
+   | Deploying a Cloudflare Worker rather than a Pages project                | The [workers action](./workers/README.md#quick-start) |
 
 3. **Fit it to the project:**
    - Add the project's build step before the deploy step, and set `directory` to its output (relative to `working-directory`).
    - Keep `uses:` pinned to the full commit SHA shown in these examples.
    - Use only environment names that exist.
-   - Never build `pr-number` or `branch` from `github.event.workflow_run.pull_requests[0]` — it's empty for pull requests from forks.
+   - Never deploy a pull request from a fork, through `workflow_run` or `pull_request_target` either — [it exposes the Cloudflare API token](#pull-requests-from-forks).
 
 4. **Check the first run:** the step's `url` output, the job summary, the pull request comment, and a new deployment under the repository's Environments.
 
@@ -230,13 +230,13 @@ sequenceDiagram
 
 ### Which pull request gets the comment
 
-| Trigger                           | Pull request commented on                                                                                                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pr-number` input set (any event) | That pull request. The step fails if the value isn't a valid pull request number.                                                                                                                                                                             |
-| `pull_request`                    | The event's pull request. No comment when the pull request is `closed`.                                                                                                                                                                                       |
-| `workflow_dispatch`               | The first open pull request whose head is the run's branch. If there is none (a production deploy from the default branch, say), the deploy goes ahead without a comment and logs a notice.                                                                   |
-| `workflow_run`                    | The one pull request in the event's `pull_requests` that matches its head branch and commit. The step fails if there are none or several. For pull requests from forks the list is always empty, so [set `pr-number`](#fork-pull-requests-with-workflow_run). |
-| `push`                            | None.                                                                                                                                                                                                                                                         |
+| Trigger                           | Pull request commented on                                                                                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pr-number` input set (any event) | That pull request. The step fails if the value isn't a valid pull request number.                                                                                                              |
+| `pull_request`                    | The event's pull request. No comment when the pull request is `closed`.                                                                                                                        |
+| `workflow_dispatch`               | The first open pull request whose head is the run's branch. If there is none (a production deploy from the default branch, say), the deploy goes ahead without a comment and logs a notice.    |
+| `workflow_run`                    | The one pull request in the event's `pull_requests` that matches its head branch and commit. The step fails if there are none or several. [Forks aren't supported](#pull-requests-from-forks). |
+| `push`                            | None.                                                                                                                                                                                          |
 
 ## Inputs
 
@@ -273,31 +273,38 @@ Ready-to-use GitHub Workflow Templates live in [.github/workflow-templates/](.gi
 - [deploy.yml](.github/workflow-templates/deploy.yml)
 - [delete.yml](.github/workflow-templates/delete.yml)
 
-### Fork pull requests with `workflow_run`
+### Deploy after another workflow with `workflow_run`
 
-Pull requests from forks don't have access to secrets in the initial `pull_request` workflow. Use a second workflow triggered by `workflow_run` to deploy from the original repository context after the first workflow succeeds, and set the `pr-number` input. For pull requests from forks, `workflow_run` lists no pull requests, so without `pr-number` the action can't find the pull request and the step fails.
+To deploy only once another workflow has passed, trigger on `workflow_run`. The action uses the triggering run's branch and commit, and comments on that run's pull request. This is for pull requests from branches in your own repository, so keep the `head_repository` check: without it, the job also runs [a fork's code with your secrets](#pull-requests-from-forks).
 
 ```yaml
-name: Deploy PR Preview (Fork Safe)
+name: Cloudflare Pages Preview
 on:
   workflow_run:
     workflows: ['CI']
     types: [completed]
 
+permissions: {}
+
 jobs:
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # Only for a pull request from this repository, never from a fork.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # The action waits up to 10 minutes for Cloudflare.
     permissions:
+      actions: read # Only required for a private repo.
       contents: read
       deployments: write
       pull-requests: write
-    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.event.workflow_run.head_repository.full_name }}
           ref: ${{ github.event.workflow_run.head_sha }}
-
+      # Install dependencies and build the site here.
       - name: Deploy to Cloudflare Pages
         uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
         with:
@@ -307,68 +314,34 @@ jobs:
           directory: dist
           github-token: ${{ secrets.GITHUB_TOKEN }}
           github-environment: preview
-          pr-number: # The PR number
 ```
-
-The action supports the `workflow_run` event and uses its head commit SHA and branch for the deployment metadata.
 
 ### Custom branch name
 
-You can override the automatically detected branch name with the `branch` input. This is useful with `workflow_run`: a fork pull request opened from the fork's `main` branch would otherwise deploy to your project's production branch and overwrite the production deployment. Giving each pull request its own branch name (for example `pr-123`) keeps it on a separate Cloudflare Pages preview.
-
-**Do not** build the branch name from `github.event.workflow_run.pull_requests[0].number` — that array is empty for pull requests from forks ([community discussion #25220](https://github.com/orgs/community/discussions/25220)), which is the exact case this is meant to cover. Instead, save the PR number in the triggering `pull_request` workflow and read it back from an artifact in the `workflow_run` workflow.
-
-In the `pull_request` workflow (the one named in `workflows:` of the `workflow_run` trigger), save the PR number alongside your build output:
+Set the `branch` input to override the automatically detected branch name. For example, to give each pull request a Cloudflare Pages preview named after its number, such as `pr-123`, while pushes keep their branch name:
 
 ```yaml
-- name: Save PR number
-  run: echo "${{ github.event.number }}" > pr-number.txt
-
-- name: Upload PR number
-  uses: actions/upload-artifact@v4
-  with:
-    name: pr-number
-    path: pr-number.txt
+branch: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
 ```
 
-Then, in the `workflow_run` workflow, download it and pass it to both `branch` and `pr-number`:
+## Pull requests from forks
+
+<a id="fork-pull-requests-with-workflow_run"></a>
+
+Deploying a pull request from a fork is **not supported**, because it would run a stranger's code with your Cloudflare API token.
+
+GitHub gives a fork's `pull_request` run no secrets, so the deploy step fails there. Skip the job instead:
 
 ```yaml
 jobs:
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    permissions:
-      actions: read
-      contents: read
-      deployments: write
-      pull-requests: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download PR number
-        uses: actions/download-artifact@v4
-        with:
-          name: pr-number
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Read PR number
-        id: pr
-        run: echo "number=$(cat pr-number.txt)" >> "$GITHUB_OUTPUT"
-
-      - name: Deploy to Cloudflare Pages
-        uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
-        with:
-          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          cloudflare-project-name: ${{ vars.CLOUDFLARE_PROJECT_NAME }}
-          directory: dist
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          github-environment: preview
-          branch: pr-${{ steps.pr.outputs.number }}
-          pr-number: ${{ steps.pr.outputs.number }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 ```
 
-This creates a Cloudflare Pages preview deployment with a branch name like `pr-123`, so each pull request — including those from forks — gets its own preview environment instead of overwriting production.
+> [!WARNING]
+> Don't work around this with `workflow_run` or `pull_request_target`. Those runs get your secrets even when a fork's pull request started them, and GitHub says they [must not check out untrusted code](https://docs.github.com/en/actions/reference/security/secure-use). A fork controls everything in its checkout: its build scripts, and also files such as `node_modules` and `.npmrc`, which can replace the Wrangler that this action runs with your token. The action doesn't check for this, so the workflow has to.
+
+Earlier versions of this README had an example that did this ("Deploy PR Preview (Fork Safe)"). If you copied it, add the `head_repository` check from [the example above](#deploy-after-another-workflow-with-workflow_run). If it has run for a pull request from someone you don't trust, also replace your Cloudflare API token.
 
 ## Pull request comment
 
@@ -398,7 +371,7 @@ A failed step's annotation carries a one-line message; turn on [step debug logs]
 
 | Message                                                                                                     | Cause and fix                                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Input required and not supplied: <input>`                                                                  | A required input is empty or only whitespace. Check the secret or variable exists — on a fork's `pull_request` run, secrets are empty, so deploy with [`workflow_run`](#fork-pull-requests-with-workflow_run).       |
+| `Input required and not supplied: <input>`                                                                  | A required input is empty or only whitespace. Check the secret or variable exists — on a fork's `pull_request` run, secrets are empty, so [skip the job](#pull-requests-from-forks).                                 |
 | `Input '<input>' is invalid: …`                                                                             | The input has the wrong format; the rest of the message says what was expected.                                                                                                                                      |
 | `GitHub Action event name '<name>' not supported.`                                                          | Trigger on one of the [supported events](#supported-events).                                                                                                                                                         |
 | `GitHub Environment: Not created for <name>`                                                                | The environment doesn't exist — [create it](#2-github-environments-required), or fix the `github-environment` expression.                                                                                            |
@@ -409,7 +382,7 @@ A failed step's annotation carries a one-line message; turn on [step debug logs]
 | `Input 'pr-number' is invalid: …`                                                                           | `pr-number` must be a positive whole number no larger than 2147483647.                                                                                                                                               |
 | `Input 'working-directory' is invalid: Directory not found: <dir>`                                          | `working-directory` doesn't exist. Check the path is relative to the repository root.                                                                                                                                |
 | `No pull request node id found for pr-number input: <number>`                                               | No pull request with that number exists in this repository.                                                                                                                                                          |
-| `No pull request found in workflow_run event matching head branch and sha`                                  | The run has no matching pull request — always the case for forks. Set `pr-number` ([example](#custom-branch-name)).                                                                                                  |
+| `No pull request found in workflow_run event matching head branch and sha`                                  | The run has no matching pull request: set `pr-number`. If it came from a fork, [don't deploy it](#pull-requests-from-forks).                                                                                         |
 | `Multiple pull requests found in workflow_run event matching head branch and sha`                           | Several pull requests share the commit. Set `pr-number`.                                                                                                                                                             |
 | `Status Of Deployment: timed out after 10m waiting for the deploy stage to complete.`                       | Cloudflare didn't finish within 10 minutes. Check the build in the Cloudflare dashboard. When the last poll failed, `Last error: …` follows with Cloudflare's answer.                                                |
 | `Status Of Deployment: Cloudflare answered with deployment <id>, not <id>.`                                 | Cloudflare returned another deployment than the one Wrangler reported. Re-run the job; if it persists, report it with both ids.                                                                                      |

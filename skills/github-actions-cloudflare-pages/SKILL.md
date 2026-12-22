@@ -1,6 +1,6 @@
 ---
 name: github-actions-cloudflare-pages
-description: Set up the andykenward/github-actions-cloudflare-pages GitHub Action to deploy a site to Cloudflare Pages — production deploys from the default branch, preview deploys with a pull request comment, fork-safe workflow_run deploys, cleanup with its delete action, and Cloudflare Workers deploys with its workers action. Use when adding, fixing or reviewing a GitHub Actions workflow that deploys to Cloudflare Pages or Workers with this action.
+description: Set up the andykenward/github-actions-cloudflare-pages GitHub Action to deploy a site to Cloudflare Pages — production deploys from the default branch, preview deploys with a pull request comment, cleanup with its delete action, and Cloudflare Workers deploys with its workers action. Use when adding, fixing or reviewing a GitHub Actions workflow that deploys to Cloudflare Pages or Workers with this action.
 ---
 
 # Deploy to Cloudflare Pages with andykenward/github-actions-cloudflare-pages
@@ -12,7 +12,7 @@ Full docs: [README](https://github.com/andykenward/github-actions-cloudflare-pag
 - The build command and its output directory → `directory`. If Pages Functions live in a subfolder (`functions/` not at the repo root), that folder → `working-directory`, and `directory` is relative to it.
 - The default branch → the production branch.
 - Whether the user needs this action at all. If they only want a preview URL comment on each pull request and production deploys on merge, with no GitHub Actions workflow, Cloudflare's own Git integration (Workers Builds, or Pages) does that — say so and ask. This action is for deploys as a workflow step, GitHub Deployment records, the URL as a step output, and cleanup. See [This action or Cloudflare's Git integration?](https://github.com/andykenward/github-actions-cloudflare-pages#this-action-or-cloudflares-git-integration).
-- Whether pull requests come from forks. Forks need the `workflow_run` variant (step 3).
+- Whether pull requests come from forks. Deploying those is not supported (step 3).
 - The Cloudflare account ID and Pages project name — ask the user if they aren't in the repo.
 
 ## 2. Do the steps outside the workflow file
@@ -74,7 +74,7 @@ jobs:
           github-environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'preview' }}
 ```
 
-**Pull requests from forks**: fork runs get no secrets, so deploy from a second workflow triggered by `workflow_run`. Follow the README's [fork example](https://github.com/andykenward/github-actions-cloudflare-pages#fork-pull-requests-with-workflow_run) and [custom branch name](https://github.com/andykenward/github-actions-cloudflare-pages#custom-branch-name): save the PR number as an artifact in the `pull_request` workflow, then pass it to `pr-number` and `branch: pr-<number>`.
+**Pull requests from forks**: not supported, because it would run a stranger's code with the Cloudflare API token. Fork runs get no secrets, so skip the job with `if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}`. Never work around that with `workflow_run` or `pull_request_target`, even if asked for fork previews: explain [why](https://github.com/andykenward/github-actions-cloudflare-pages#pull-requests-from-forks) instead. A `workflow_run` deploy of the repository's own pull requests needs the `head_repository` check in the README's [example](https://github.com/andykenward/github-actions-cloudflare-pages#deploy-after-another-workflow-with-workflow_run).
 
 **Cleanup**: to delete a pull request's preview deployments when it closes, add a second workflow:
 
@@ -117,7 +117,7 @@ If the project deploys a Worker (it has a `wrangler.jsonc`, `wrangler.json` or `
 
 - Keep `uses:` pinned to a full commit SHA with its `#vX.Y.Z` comment. To upgrade, find the latest release with `gh release view --repo andykenward/github-actions-cloudflare-pages --json tagName`, then its commit with `gh api repos/andykenward/github-actions-cloudflare-pages/commits/<tag> --jq .sha`.
 - Trigger only on `push`, `pull_request`, `workflow_dispatch` or `workflow_run` — any other event fails the step.
-- Never build `pr-number` or `branch` from `github.event.workflow_run.pull_requests[0]`: it is empty for pull requests from forks.
+- Never deploy a pull request from a fork. An existing `workflow_run` or `pull_request_target` deploy without a check for forks is a security problem: tell the user.
 - For `workflow_run`, the step fails when no pull request matches: set `pr-number`, or use `push` if a comment isn't wanted. A `workflow_dispatch` with no open pull request on its branch deploys without a comment.
 - Use only `github-environment` names that exist, and keep `timeout-minutes` at 15 or more.
 - Cloudflare decides production vs preview from the branch, not from `github-environment` — the project's production branch must be the one mapped to `production`.
@@ -134,13 +134,13 @@ After the first run (`gh run watch`), check:
 
 A failed, canceled or skipped Cloudflare build fails the step with `Create Deployment: the Cloudflare Pages build failed. Build log: <url>` — open that link for Cloudflare's build output. The full list of messages is in the [README](https://github.com/andykenward/github-actions-cloudflare-pages#troubleshooting).
 
-| Log message                                                                | Fix                                                                                               |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Input required and not supplied: <input>`                                 | Set the input. On a fork's `pull_request` run secrets are empty — use the `workflow_run` variant. |
-| `GitHub Environment: Not created for <name>`                               | Create the environment (step 2), or fix the `github-environment` expression.                      |
-| `GitHub Action event name '<name>' not supported.`                         | Trigger on `push`, `pull_request`, `workflow_dispatch` or `workflow_run`.                         |
-| `No pull request found in workflow_run event matching head branch and sha` | A fork or branch with no pull request — pass `pr-number` (see the fork example).                  |
-| `… waiting for the deploy stage to complete`                               | Cloudflare didn't finish within 10 minutes — check the build in the Cloudflare dashboard.         |
-| `Cloudflare answered with deployment <id>, not <id>.`                      | Cloudflare returned another deployment than Wrangler reported — re-run the job.                   |
-| `Wrangler: timed out after 30m`                                            | The upload ran for 30 minutes — check `directory` isn't far larger than intended.                 |
-| The job is cancelled at its time limit                                     | Raise `timeout-minutes` to cover earlier steps, the upload and the 10-minute wait.                |
+| Log message                                                                | Fix                                                                                       |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `Input required and not supplied: <input>`                                 | Set the input. On a fork's `pull_request` run secrets are empty — skip the job for forks. |
+| `GitHub Environment: Not created for <name>`                               | Create the environment (step 2), or fix the `github-environment` expression.              |
+| `GitHub Action event name '<name>' not supported.`                         | Trigger on `push`, `pull_request`, `workflow_dispatch` or `workflow_run`.                 |
+| `No pull request found in workflow_run event matching head branch and sha` | A branch with no pull request — pass `pr-number`. A fork: don't deploy it.                |
+| `… waiting for the deploy stage to complete`                               | Cloudflare didn't finish within 10 minutes — check the build in the Cloudflare dashboard. |
+| `Cloudflare answered with deployment <id>, not <id>.`                      | Cloudflare returned another deployment than Wrangler reported — re-run the job.           |
+| `Wrangler: timed out after 30m`                                            | The upload ran for 30 minutes — check `directory` isn't far larger than intended.         |
+| The job is cancelled at its time limit                                     | Raise `timeout-minutes` to cover earlier steps, the upload and the 10-minute wait.        |

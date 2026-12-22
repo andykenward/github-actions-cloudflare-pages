@@ -84,7 +84,7 @@ cleanup:
         keep-latest: 2
 ```
 
-`keep-latest` counts each Cloudflare product in each GitHub Environment separately, so a site running both Pages and Workers keeps the newest 2 of each, and a preview recorded on `main` (for example by a fork pull request's `workflow_run` deploy) never pushes out a production deployment. Environment names are compared ignoring case, as GitHub does, so `Production` and `production` count as one. A deployment GitHub lists twice — a deploy landing while the action pages through the list — is counted and deleted once.
+`keep-latest` counts each Cloudflare product in each GitHub Environment separately, so a site running both Pages and Workers keeps the newest 2 of each, and a preview recorded on `main` (for example by a run on `main` that deploys to a preview environment) never pushes out a production deployment. Environment names are compared ignoring case, as GitHub does, so `Production` and `production` count as one. A deployment GitHub lists twice — a deploy landing while the action pages through the list — is counted and deleted once.
 
 ## Permissions
 
