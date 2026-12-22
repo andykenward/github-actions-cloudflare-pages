@@ -9,6 +9,7 @@ import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
 import {DEPLOY_ENTRY, wranglerOutput} from '@/fixtures/wrangler-workers.js'
 import {
+  DeploymentStatusState,
   GetEnvironmentAndRefDocument,
   GetOpenPullRequestsByBranchDocument
 } from '@/gql/graphql.js'
@@ -107,7 +108,8 @@ describe('workers on workflow_dispatch', () => {
             name: 'production',
             id: 'EN_kwDOJn0nrM5D_l8n',
             refId: REF_ID
-          }
+          },
+          state: DeploymentStatusState.Success
         })
       }).pipe(Effect.provide(WorkersLayer))
     }

@@ -1,0 +1,8 @@
+---
+'github-actions-cloudflare-pages': patch
+---
+
+Fix deploys that kept uploading after the action stopped them, and handle a cancelled job:
+
+- When a check fails (such as a missing GitHub Environment) or the upload times out, Wrangler is now really stopped. Before, only `npx` was, so the step failed but the deployment could still go live.
+- When the job is cancelled, the action stops Wrangler. If Wrangler had already reported its deployment, the action records it as a GitHub Deployment with an error status, so the delete action can remove it, and warns. Before, nothing recorded it.

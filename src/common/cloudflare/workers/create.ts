@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
@@ -11,6 +12,7 @@ import type {Summary} from '@/common/summary.js'
 import {getWorkersLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {
   deploymentSummaryGitRows,
+  ReportDeployment,
   setDeploymentOutputs
 } from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
@@ -178,51 +180,68 @@ const createWorkersDeploymentSummary =
       ])
 
 /**
- * Runs the wrangler command for `environment` and turns its entry into a
- * `Deployment`. The Worker's name comes from wrangler's entry, or from the
- * `cloudflare-worker-name` input for a wrangler that leaves it out.
+ * Wrangler's entry as a `Deployment`. The Worker's name comes from the entry,
+ * or from the `cloudflare-worker-name` input for a wrangler that leaves it out.
  */
+const createWorkersDeploymentResult = (
+  entry: PreviewEntry | DeployEntry,
+  accountId: string,
+  workerNameInput: string | undefined
+): Result.Result<Deployment, WorkersDeploymentError> => {
+  // An empty name is no name: it would go into Cloudflare API paths.
+  const workerName = entry.worker_name || workerNameInput
+  if (workerName === undefined) {
+    return Result.fail(
+      new WorkersDeploymentError({
+        message: `${PREFIX} wrangler didn't report the Worker's name. Set cloudflare-worker-name.`
+      })
+    )
+  }
+  if (entry.type === 'deploy') {
+    return Result.succeed(
+      createWorkersDeploymentProduction(entry, accountId, workerName)
+    )
+  }
+  const url = entry.deployment_urls?.[0]
+  if (url === undefined) {
+    return Result.fail(
+      new WorkersDeploymentError({
+        message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
+      })
+    )
+  }
+  return Result.succeed(
+    createWorkersDeploymentPreview(entry, url, accountId, workerName)
+  )
+}
+
+/** Runs the wrangler command and turns its entry into a `Deployment`. */
 const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
-  function* (options: Parameters<typeof wranglerWorkers>[0]) {
-    const {accountId, workerName: workerNameInput, previewName} = options
-    const {stdout, entry} = yield* wranglerWorkers(options)
+  function* (options: Omit<Parameters<typeof wranglerWorkers>[0], 'onEntry'>) {
+    const {accountId, workerName, previewName} = options
+    const reportDeployment = yield* ReportDeployment
+    const {stdout, entry} = yield* wranglerWorkers({
+      ...options,
+      onEntry: reported => {
+        const result = createWorkersDeploymentResult(
+          reported,
+          accountId,
+          workerName
+        )
+        if (Result.isSuccess(result)) {
+          reportDeployment(result.success)
+        }
+      }
+    })
     if (entry === undefined) {
       return yield* WorkersDeploymentError.noEntry(
         previewName === undefined ? 'deploy' : 'preview'
       )
     }
-    // An empty name is no name: it would go into Cloudflare API paths.
-    const workerName = entry.worker_name || workerNameInput
-    if (workerName === undefined) {
-      return yield* new WorkersDeploymentError({
-        message: `${PREFIX} wrangler didn't report the Worker's name. Set cloudflare-worker-name.`
-      })
-    }
-    if (entry.type === 'deploy') {
-      return {
-        deployment: createWorkersDeploymentProduction(
-          entry,
-          accountId,
-          workerName
-        ),
-        stdout
-      }
-    }
-    const url = entry.deployment_urls?.[0]
-    if (url === undefined) {
-      return yield* new WorkersDeploymentError({
-        message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
-      })
-    }
-    return {
-      deployment: createWorkersDeploymentPreview(
-        entry,
-        url,
-        accountId,
-        workerName
-      ),
-      stdout
-    }
+    const deployment = yield* Effect.fromResult(
+      createWorkersDeploymentResult(entry, accountId, workerName)
+    )
+    return {deployment, stdout}
   }
 )
 

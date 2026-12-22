@@ -12,7 +12,10 @@ import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
 import {DeployLayer, run} from '@/deploy/main.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
+import {
+  DeploymentStatusState,
+  GetEnvironmentAndRefDocument
+} from '@/gql/graphql.js'
 import {INPUT_KEY_WRANGLER_COMMENT_OUTPUT} from '@/input-keys'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
 import {
@@ -126,7 +129,8 @@ describe('deploy', () => {
               name: 'unlike-dev (Preview)',
               id: 'EN_kwDOJn0nrM5D_l8n',
               refId: REF_ID
-            }
+            },
+            state: DeploymentStatusState.Success
           })
         }).pipe(Effect.provide(DeployLayer))
       )

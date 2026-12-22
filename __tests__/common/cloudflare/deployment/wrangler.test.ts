@@ -6,25 +6,26 @@ import {debug, info} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type * as utils from '@/common/utils.js'
-import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 
 import {
   deploymentIdFrom,
   wranglerPagesDeploy
 } from '@/common/cloudflare/deployment/wrangler.js'
 import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
+import {ReportDeployment} from '@/common/deployment.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME
 } from '@/tests/helpers/api.js'
-import {wranglerReporting} from '@/tests/helpers/wrangler.js'
+import {wranglerCancelled, wranglerReporting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@actions/core'))
@@ -120,7 +121,7 @@ describe('wranglerPagesDeploy', () => {
         vi.mocked(execFileAsync).mockImplementationOnce(
           wranglerReporting(MOCK_DEPLOYMENT_ID, file => {
             outputFile = file
-          }) as never
+          })
         )
 
         const result = yield* wranglerPagesDeploy(DEPLOY_ARGS)
@@ -170,19 +171,21 @@ describe('wranglerPagesDeploy', () => {
       )
       const size = 2 * 1024 * 1024
       // A real child process, run with the options wrangler gets.
-      vi.mocked(execFileAsync).mockImplementationOnce(((
-        _file: string,
-        _args: ReadonlyArray<string>,
-        options: ExecFileOptions
-      ) =>
-        execFileAsyncReal(
-          process.execPath,
-          [
-            '-e',
-            `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
-          ],
-          {...options, cwd: runnerTemp}
-        )) as never)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        (
+          _file: string,
+          _args: ReadonlyArray<string>,
+          options: Parameters<typeof utils.execFileAsync>[2]
+        ) =>
+          execFileAsyncReal(
+            process.execPath,
+            [
+              '-e',
+              `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
+            ],
+            {...options, cwd: runnerTemp}
+          )
+      )
 
       const {stdout} = yield* wranglerPagesDeploy(DEPLOY_ARGS)
 
@@ -191,6 +194,58 @@ describe('wranglerPagesDeploy', () => {
     })
   })
 
+  it.live.each([
+    {title: 'its URL', url: 'https://1a2b.project.pages.dev'},
+    {title: 'the dashboard when it has no URL', url: undefined}
+  ])(
+    'when interrupted, waits for wrangler to end and reports its deployment with $title',
+    ({url}) => {
+      vi.stubEnv('RUNNER_TEMP', runnerTemp)
+
+      return Effect.gen(function* () {
+        expect.assertions(2)
+
+        const started = Promise.withResolvers<void>()
+        const events: Array<string> = []
+        vi.mocked(execFileAsync).mockImplementationOnce(
+          wranglerCancelled(
+            line({
+              type: 'pages-deploy-detailed',
+              deployment_id: MOCK_DEPLOYMENT_ID,
+              url
+            }),
+            started.resolve,
+            () => events.push('ended')
+          )
+        )
+        const report = vi.fn<() => void>(() => events.push('reported'))
+
+        const fiber = yield* Effect.forkChild(
+          wranglerPagesDeploy(DEPLOY_ARGS).pipe(
+            Effect.provideService(ReportDeployment, report)
+          )
+        )
+        yield* Effect.promise(() => started.promise)
+        yield* Fiber.interrupt(fiber)
+
+        const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/pages/view/${MOCK_PROJECT_NAME}/${MOCK_DEPLOYMENT_ID}`
+
+        expect(events).toStrictEqual(['ended', 'reported'])
+        expect(report).toHaveBeenCalledExactlyOnceWith({
+          product: 'Cloudflare Pages',
+          id: MOCK_DEPLOYMENT_ID,
+          url: url ?? logUrl,
+          logUrl,
+          cloudflare: {
+            id: MOCK_DEPLOYMENT_ID,
+            accountId: MOCK_ACCOUNT_ID,
+            projectName: MOCK_PROJECT_NAME
+          }
+        })
+      })
+    }
+  )
+
   it.effect('fails when the output file cannot be read', () => {
     vi.stubEnv('RUNNER_TEMP', runnerTemp)
 
@@ -198,14 +253,16 @@ describe('wranglerPagesDeploy', () => {
       expect.assertions(1)
 
       // A directory where the file should be: `EISDIR` on read, not `ENOENT`.
-      vi.mocked(execFileAsync).mockImplementationOnce((async (
-        _file: string,
-        _args: ReadonlyArray<string>,
-        {env}: {env: NodeJS.ProcessEnv}
-      ) => {
-        await mkdir(env['WRANGLER_OUTPUT_FILE_PATH'] ?? '')
-        return {stdout: 'success', stderr: ''}
-      }) as never)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        async (
+          _file: string,
+          _args: ReadonlyArray<string>,
+          {env}: {env: NodeJS.ProcessEnv}
+        ) => {
+          await mkdir(env['WRANGLER_OUTPUT_FILE_PATH'] ?? '')
+          return {stdout: 'success', stderr: ''}
+        }
+      )
 
       const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
 
@@ -226,7 +283,7 @@ describe('wranglerPagesDeploy', () => {
         expect.assertions(2)
 
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {}) as never
+          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
         )
         vi.mocked(rm).mockRejectedValueOnce(new Error('EBUSY: resource busy'))
 

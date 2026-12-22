@@ -1,6 +1,7 @@
 import {setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
 import {
@@ -8,6 +9,7 @@ import {
   isPreviewName,
   targetUrl
 } from '@/common/cloudflare/workers/create.js'
+import {ReportDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
@@ -18,7 +20,7 @@ import {
   wranglerOutput
 } from '@/fixtures/wrangler-workers.js'
 import {MOCK_ACCOUNT_ID} from '@/tests/helpers/api.js'
-import {wranglerWriting} from '@/tests/helpers/wrangler.js'
+import {wranglerCancelled, wranglerWriting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
@@ -82,6 +84,41 @@ describe('createWorkersDeployment', () => {
         'alias',
         PREVIEW_ENTRY.preview_urls[0]
       )
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.live.each([
+    {title: 'a Preview', entry: PREVIEW_ENTRY, id: PREVIEW_ENTRY.deployment_id},
+    {
+      title: 'nothing when wrangler wrote no entry',
+      entry: undefined,
+      id: undefined
+    }
+  ])('when interrupted, reports $title', ({entry, id}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const started = Promise.withResolvers<void>()
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerCancelled(
+          entry ? wranglerOutput(entry) : '',
+          started.resolve,
+          () => {}
+        )
+      )
+      const reported: Array<string> = []
+
+      const fiber = yield* Effect.forkChild(
+        createWorkersDeployment({...OPTIONS, environment: 'preview'}).pipe(
+          Effect.provideService(ReportDeployment, deployment => {
+            reported.push(deployment.id)
+          })
+        )
+      )
+      yield* Effect.promise(() => started.promise)
+      yield* Fiber.interrupt(fiber)
+
+      expect(reported).toStrictEqual(id === undefined ? [] : [id])
     }).pipe(Effect.provide(CommonLayer))
   )
 

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {Deployment} from '@/common/deployment.js'
+import type {RecordedDeployment} from '@/common/deployment.js'
+import type {DeploymentStatusState} from '@/gql/graphql.js'
 
 import {
   CreateGitHubDeploymentDocument,
-  CreateGitHubDeploymentStatusDocument,
-  DeploymentStatusState
+  CreateGitHubDeploymentStatusDocument
 } from '@/gql/graphql.js'
 
 import type {Environment} from '../environment.js'
@@ -31,19 +31,21 @@ class GitHubDeploymentError extends Schema.TaggedError<
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(Payload))
 
 /**
- * Creates the GitHub Deployment for `deployment` in `environment`, then marks
- * it `SUCCESS`. Its payload records the Cloudflare deployment and the comment,
+ * Creates the GitHub Deployment for `deployment` in `environment`, then gives
+ * it the status `state`. Its payload records the Cloudflare deployment and the comment,
  * which is how the delete action later finds both.
  */
 export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
   function* ({
     deployment: {product, id, url, logUrl, cloudflare},
     commentId,
-    environment: {name, refId}
+    environment: {name, refId},
+    state
   }: {
-    deployment: Deployment
-    commentId: string | undefined
+    deployment: RecordedDeployment
+    commentId?: string | undefined
     environment: Environment
+    state: DeploymentStatusState
   }) {
     assert.ok(id.length > 0)
     // The description names `id`; the delete action finds `cloudflare.id`.
@@ -89,7 +91,7 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
           environment: name,
           url,
           logUrl,
-          state: DeploymentStatusState.Success
+          state
         })
       }
     })

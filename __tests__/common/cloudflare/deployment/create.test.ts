@@ -432,7 +432,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
       expect.assertions(1)
 
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerReporting(MOCK_DEPLOYMENT_ID, () => {}) as never
+        wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
       )
 
       // No list interceptor: a list request would fail, as net connect is off.
@@ -457,14 +457,16 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
       expect.assertions(2)
 
       let outputFile = ''
-      vi.mocked(execFileAsync).mockImplementationOnce(((
-        _file: string,
-        _args: ReadonlyArray<string>,
-        {env}: ExecFileOptions
-      ) => {
-        outputFile = env[WRANGLER_OUTPUT_FILE_PATH] ?? ''
-        return Promise.reject(new Error('Command failed'))
-      }) as never)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        (
+          _file: string,
+          _args: ReadonlyArray<string>,
+          {env}: ExecFileOptions
+        ) => {
+          outputFile = env[WRANGLER_OUTPUT_FILE_PATH] ?? ''
+          return Promise.reject(new Error('Command failed'))
+        }
+      )
 
       const error = yield* Effect.flip(
         createCloudflareDeployment({
@@ -493,7 +495,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
           'Unable to find environment variable for $GITHUB_STEP_SUMMARY. Check if your runtime environment supports job summaries.'
         vi.mocked(summary.write).mockRejectedValueOnce(new Error(message))
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {}) as never
+          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
         )
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENT,
@@ -541,7 +543,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
         expect.assertions(4)
 
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {}) as never
+          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
         )
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENT,

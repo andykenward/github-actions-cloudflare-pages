@@ -50,7 +50,8 @@ const create = (commentId: string | undefined) =>
   createGitHubDeployment({
     deployment: pagesDeployment(CLOUDFLARE_DEPLOYMENT, MOCK_ACCOUNT_ID),
     commentId,
-    environment: ENVIRONMENT
+    environment: ENVIRONMENT,
+    state: DeploymentStatusState.Success
   })
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
@@ -231,14 +232,12 @@ describe('createGitHubDeployment', () => {
             product: 'Cloudflare Workers',
             id: MOCK_WORKERS_DEPLOYMENT_ID,
             url,
-            alias: 'https://feature-x-worker.example.workers.dev',
-            environment: 'preview',
-            name: 'worker',
             logUrl,
             cloudflare: WORKERS_PREVIEW
           },
           commentId: undefined,
-          environment: ENVIRONMENT
+          environment: ENVIRONMENT,
+          state: DeploymentStatusState.Success
         })
       ).toBeUndefined()
     }).pipe(Effect.provide(CommonLayer))
@@ -259,14 +258,12 @@ describe('createGitHubDeployment', () => {
               product: 'Cloudflare Workers',
               id: MOCK_WORKERS_DEPLOYMENT_ID,
               url: 'https://3bf3e78f-worker.example.workers.dev',
-              alias: 'https://feature-x-worker.example.workers.dev',
-              environment: 'preview',
-              name: 'worker',
               logUrl: 'https://dash.cloudflare.com/mock-cloudflare-account-id',
               cloudflare
             },
             commentId: undefined,
-            environment: ENVIRONMENT
+            environment: ENVIRONMENT,
+            state: DeploymentStatusState.Success
           })
         )
 

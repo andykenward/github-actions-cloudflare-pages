@@ -4,22 +4,52 @@ import {debug} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
+import type {RecordedDeployment} from '@/common/deployment.js'
+
+import {ReportDeployment} from '@/common/deployment.js'
+
 import type {WranglerOptions} from '../wrangler.js'
 
+import {getCloudflareLogEndpoint} from '../api/endpoints.js'
 import {PREFIX, runWrangler, wranglerEntry} from '../wrangler.js'
 
 /**
  * The entry wrangler writes once it has created a Pages deployment. Only the
- * id is read; its other fields, and other entry types, are ignored.
+ * id and URL are read; its other fields, and other entry types, are ignored.
  */
 const PagesDeployDetailed = Schema.Struct({
   type: Schema.Literal('pages-deploy-detailed'),
-  deployment_id: Schema.String
+  deployment_id: Schema.String,
+  url: Schema.optional(Schema.String)
 })
 
 const decodeEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(PagesDeployDetailed)
 )
+
+/**
+ * What a cancelled run records of the deployment, before Cloudflare is asked
+ * about it: `undefined` when wrangler reported none.
+ */
+const reportedDeployment = (
+  output: string,
+  {accountId, projectName}: {accountId: string; projectName: string}
+): RecordedDeployment | undefined => {
+  const entry = wranglerEntry(output, decodeEntry)
+  if (entry === undefined) {
+    return undefined
+  }
+  const cloudflare = {id: entry.deployment_id, accountId, projectName}
+  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  const {url} = entry
+  return {
+    product: 'Cloudflare Pages',
+    id: cloudflare.id,
+    url: url !== undefined && URL.canParse(url) ? url : logUrl,
+    logUrl,
+    cloudflare
+  }
+}
 
 /** The deployment id in wrangler's output file contents, if it wrote one. */
 export const deploymentIdFrom = (output: string): string | undefined => {
@@ -46,6 +76,7 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
   commitHash: string
 }) {
   assert.ok(commitHash.length > 0)
+  const reportDeployment = yield* ReportDeployment
 
   const {stdout, output} = yield* runWrangler(
     [
@@ -58,7 +89,17 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
       '--commit-dirty=true',
       `--commit-hash=${commitHash}`
     ],
-    options
+    options,
+    contents =>
+      Effect.sync(() => {
+        const deployment = reportedDeployment(contents, {
+          accountId: options.accountId,
+          projectName
+        })
+        if (deployment) {
+          reportDeployment(deployment)
+        }
+      })
   )
 
   const deploymentId = deploymentIdFrom(output)

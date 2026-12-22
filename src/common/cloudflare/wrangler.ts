@@ -10,6 +10,7 @@ import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import {pipe} from 'effect/Function'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
@@ -177,39 +178,39 @@ export type WranglerOptions = {
   workingDirectory: string
 }
 
-/**
- * Runs a wrangler command with `npx`, returning its stdout and the contents
- * of its output file: one JSON object per line, empty when it wrote none.
- */
-export const runWrangler = Effect.fn('runWrangler')(function* (
+/** Runs the command, for at most `WranglerTimeout`. */
+const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
   commandArguments: ReadonlyArray<string>,
-  {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions
+  {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions,
+  outputFile: string
 ) {
-  assert.ok(wranglerVersion.length > 0)
-  assert.ok(commandArguments.length > 0)
-
-  const outputFile = path.join(yield* outputDirectory, 'output.jsonl')
-  // The child resolves the path from its own `cwd`, so it must be absolute.
-  assert.ok(path.isAbsolute(outputFile))
   const wranglerTimeout = yield* WranglerTimeout
+  let running: Promise<unknown> | undefined
 
   // Not wrangler's programmatic API: at 8 MB+ it can't be tree-shaken.
-  const {stdout, stderr} = yield* Effect.tryPromise({
-    try: signal =>
-      execFileAsync(
+  return yield* Effect.tryPromise({
+    try: signal => {
+      const result = execFileAsync(
         'npx',
         [`wrangler@${wranglerVersion}`, ...commandArguments],
         {
           env: runWranglerEnvironment(apiToken, accountId, outputFile),
           cwd: workingDirectory,
           maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
-          /** Interrupting the deploy (e.g. a failed check) kills wrangler. */
+          /** Interrupting the deploy (e.g. a failed check) stops wrangler. */
           signal
         }
-      ),
+      )
+      running = result
+      return result
+    },
     catch: WranglerError.from
   }).pipe(
-    // The interrupt aborts `signal`, which kills the child.
+    // An interrupt aborts `signal` but doesn't wait: until wrangler has ended
+    // it may still upload, and still write what it deployed.
+    Effect.onInterrupt(() =>
+      Effect.promise(() => Promise.allSettled([running]))
+    ),
     Effect.timeout(wranglerTimeout),
     Effect.catchTag(
       'TimeoutError',
@@ -220,13 +221,47 @@ export const runWrangler = Effect.fn('runWrangler')(function* (
         })
     )
   )
+})
+
+/**
+ * Runs a wrangler command with `npx`, returning its stdout and the contents
+ * of its output file: one JSON object per line, empty when it wrote none.
+ * `onOutput` gets those contents however wrangler ended. A cancelled run has
+ * no other way to learn what was deployed, so nothing interrupts the steps
+ * between wrangler's end and that call.
+ */
+export const runWrangler = Effect.fn('runWrangler')(function* (
+  commandArguments: ReadonlyArray<string>,
+  options: WranglerOptions,
+  onOutput: (output: string) => Effect.Effect<void>
+) {
+  assert.ok(options.wranglerVersion.length > 0)
+  assert.ok(commandArguments.length > 0)
+
+  const outputFile = path.join(yield* outputDirectory, 'output.jsonl')
+  // The child resolves the path from its own `cwd`, so it must be absolute.
+  assert.ok(path.isAbsolute(outputFile))
+
+  const [ended, read] = yield* Effect.uninterruptibleMask(restore =>
+    Effect.gen(function* () {
+      const processExit = yield* Effect.exit(
+        restore(runWranglerProcess(commandArguments, options, outputFile))
+      )
+      const outputExit = yield* Effect.exit(runWranglerOutput(outputFile))
+      if (Exit.isSuccess(outputExit)) {
+        yield* onOutput(outputExit.value)
+      }
+      return [processExit, outputExit] as const
+    })
+  )
+  const {stdout, stderr} = yield* ended
 
   // Wrangler's warnings go to stderr, which a successful run otherwise drops.
   if (stderr !== '') {
     logVerbatim(stderr)
   }
 
-  const output = yield* runWranglerOutput(outputFile)
+  const output = yield* read
 
   return {stdout, output}
 }, Effect.scoped)

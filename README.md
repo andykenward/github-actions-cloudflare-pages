@@ -224,6 +224,8 @@ sequenceDiagram
 4. **Comments** on the pull request, if there is one — see [below](#which-pull-request-gets-the-comment). Set `wrangler-comment-output: false` to leave the Wrangler output out of the comment. If posting the comment fails, the step warns and carries on, so the deployment is still recorded.
 5. **Records a [GitHub Deployment]** in `github-environment`, with a success status that links to the deployment URL and its Cloudflare build log.
 
+If the job is cancelled during the upload, the action stops Wrangler. If Wrangler has already reported its deployment, the action records it as a GitHub Deployment with an error status, so the [delete action](delete/README.md) can still remove it, and warns. A cancel in the moment between Cloudflare creating the deployment and Wrangler reporting it leaves a deployment that isn't recorded.
+
 ### Supported events
 
 `push`, `pull_request`, `workflow_dispatch` and `workflow_run`. Any other event fails the step.

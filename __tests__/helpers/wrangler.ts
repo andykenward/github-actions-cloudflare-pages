@@ -38,9 +38,30 @@ export const wranglerReporting =
 
 /**
  * An `execFileAsync` that behaves like wrangler: appends `contents` to
- * `WRANGLER_OUTPUT_FILE_PATH`, then succeeds with `stdout`. Typed `never`
- * to pass as `execFileAsync`'s implementation, which returns a
- * `PromiseWithChild` no mock has.
+ * `WRANGLER_OUTPUT_FILE_PATH`, then succeeds with `stdout`.
  */
-export const wranglerWriting = (contents: string, stdout = 'success'): never =>
-  appendingWrangler(contents, stdout) as never
+export const wranglerWriting = (contents: string, stdout = 'success') =>
+  appendingWrangler(contents, stdout)
+
+/**
+ * An `execFileAsync` that behaves like wrangler cancelled after its upload:
+ * once aborted it appends `contents`, and only then ends. `onStart` is called
+ * when it starts, `onEnd` when it ends.
+ */
+export const wranglerCancelled =
+  (contents: string, onStart: () => void, onEnd: () => void) =>
+  async (
+    file: string,
+    args: ReadonlyArray<string>,
+    options: ExecFileOptions & {signal: AbortSignal}
+  ): Promise<never> => {
+    await new Promise<void>(resolve => {
+      options.signal.addEventListener('abort', () => {
+        resolve()
+      })
+      onStart()
+    })
+    await appendingWrangler(contents, '')(file, args, options)
+    onEnd()
+    throw new DOMException('The operation was aborted', 'AbortError')
+  }

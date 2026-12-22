@@ -1,4 +1,5 @@
 import {setOutput} from '@actions/core'
+import * as Context from 'effect/Context'
 
 import type {Repo} from './github/context.js'
 import type {PayloadCloudflare} from './github/deployment/types.js'
@@ -26,6 +27,23 @@ export type Deployment = {
   /** Recorded in the payload, for the delete action to find it by. */
   cloudflare: PayloadCloudflare
 }
+
+/** The part of a deployment that its GitHub Deployment records. */
+export type RecordedDeployment = Pick<
+  Deployment,
+  'product' | 'id' | 'url' | 'logUrl' | 'cloudflare'
+>
+
+/**
+ * Called by a deploy step as soon as wrangler reports the deployment it
+ * created, which for Pages is minutes before the step ends. `runDeploy`
+ * provides it, to record the deployment of a run that is then cancelled.
+ */
+export const ReportDeployment = Context.Reference<
+  (deployment: RecordedDeployment) => void
+>('github-actions-cloudflare-pages/common/deployment/ReportDeployment', {
+  defaultValue: () => () => {}
+})
 
 /** What `Deployment.name` is, as the comment words it. */
 export const NAME_LABELS = {

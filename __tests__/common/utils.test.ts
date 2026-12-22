@@ -1,7 +1,11 @@
+import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import path from 'node:path'
+
 import {info} from '@actions/core'
 import {describe, expect, test, vi} from 'vitest'
 
-import {logVerbatim} from '@/common/utils.js'
+import {execFileAsync, logVerbatim} from '@/common/utils.js'
 
 vi.mock(import('@actions/core'))
 
@@ -33,5 +37,139 @@ describe(logVerbatim, () => {
     logVerbatim('b')
 
     expect(messages()[0]).not.toBe(messages()[3])
+  })
+})
+
+/** Whether `pid` was still running; a failed test leaves nothing behind. */
+const killIfRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 'SIGKILL')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Starts `script` in Node under a shell under a shell, as `npx` starts
+ * wrangler, and aborts once it has written its pid. Returns the pid and what
+ * the promise rejected with.
+ */
+const abortNested = async (script: string) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'exec-file-'))
+  const pidFile = path.join(directory, 'pid')
+  const controller = new AbortController()
+  const child = execFileAsync(
+    'sh',
+    ['-c', `sh -c '"$NODE" -e "$SCRIPT"; true'; true`],
+    {
+      env: {
+        ...process.env,
+        NODE: process.execPath,
+        SCRIPT: `${script}; require('fs').writeFileSync(process.env.PID_FILE, String(process.pid)); setInterval(() => {}, 1000)`,
+        PID_FILE: pidFile
+      },
+      cwd: directory,
+      maxBuffer: 1024,
+      signal: controller.signal
+    }
+  ).then(
+    () => 'resolved',
+    (error: unknown) => error
+  )
+  try {
+    const pid = await vi.waitFor(
+      async () => {
+        const written = Number(await readFile(pidFile, 'utf8'))
+        if (written === 0) {
+          throw new Error('no pid yet')
+        }
+        return written
+      },
+      {timeout: 5000}
+    )
+    controller.abort()
+    return {pid, error: await child}
+  } finally {
+    controller.abort()
+    await rm(directory, {recursive: true, force: true})
+  }
+}
+
+describe(execFileAsync, () => {
+  test.each([
+    {title: 'that ends on SIGTERM', script: '0'},
+    {
+      title: 'that ignores SIGTERM',
+      script: "process.on('SIGTERM', () => {})"
+    }
+  ])(
+    'stops a process $title under the shells before it rejects',
+    async ({script}) => {
+      expect.assertions(2)
+
+      const {pid, error} = await abortNested(script)
+      const wasRunning = killIfRunning(pid)
+
+      expect(wasRunning).toBe(false)
+      expect(error).toMatchObject({name: 'AbortError'})
+    },
+    10_000
+  )
+
+  test('rejects with the stderr and exit code of a command that fails', async () => {
+    expect.assertions(1)
+
+    await expect(
+      execFileAsync('sh', ['-c', 'echo out; echo bad >&2; exit 3'], {
+        env: process.env,
+        cwd: tmpdir(),
+        maxBuffer: 1024,
+        signal: new AbortController().signal
+      })
+    ).rejects.toMatchObject({
+      message: 'Command failed: sh -c echo out; echo bad >&2; exit 3\nbad\n',
+      code: 3,
+      stderr: 'bad\n'
+    })
+  })
+
+  test('stops a command that writes more than maxBuffer', async () => {
+    expect.assertions(1)
+
+    await expect(
+      execFileAsync('sh', ['-c', 'while :; do echo xxxxxxxxxxxxxxxx; done'], {
+        env: process.env,
+        cwd: tmpdir(),
+        maxBuffer: 1024,
+        signal: new AbortController().signal
+      })
+    ).rejects.toMatchObject({code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'})
+  })
+
+  test('rejects when the command does not exist', async () => {
+    expect.assertions(1)
+
+    await expect(
+      execFileAsync('no-such-command', [], {
+        env: process.env,
+        cwd: tmpdir(),
+        maxBuffer: 1024,
+        signal: new AbortController().signal
+      })
+    ).rejects.toMatchObject({code: 'ENOENT'})
+  })
+
+  test('starts nothing when already aborted', async () => {
+    expect.assertions(1)
+
+    await expect(
+      execFileAsync('no-such-command', [], {
+        env: process.env,
+        cwd: tmpdir(),
+        maxBuffer: 1024,
+        signal: AbortSignal.abort()
+      })
+    ).rejects.toMatchObject({name: 'AbortError'})
   })
 })
