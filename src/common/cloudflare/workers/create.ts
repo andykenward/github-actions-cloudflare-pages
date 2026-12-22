@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 
 import * as Effect from 'effect/Effect'
-import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 
 import type {Deployment} from '@/common/deployment.js'
@@ -186,26 +185,24 @@ const createWorkersDeploymentSummary =
  * Wrangler's entry as a `Deployment`. The Worker's name comes from the entry,
  * or from the `cloudflare-worker-name` input for a wrangler that leaves it out.
  */
-const createWorkersDeploymentResult = (
+const createWorkersDeploymentFromEntry = Effect.fn(
+  'createWorkersDeploymentFromEntry'
+)(function* (
   entry: PreviewEntry | DeployEntry,
   accountId: string,
   workerNameInput: string | undefined
-): Result.Result<Deployment, WorkersDeploymentError> => {
+) {
   // An empty name is no name: it would go into Cloudflare API paths.
   const workerName = entry.worker_name || workerNameInput
   if (workerName === undefined) {
-    return Result.fail(
-      new WorkersDeploymentError({
-        message: `${PREFIX} wrangler didn't report the Worker's name. Set cloudflare-worker-name.`
-      })
-    )
+    return yield* new WorkersDeploymentError({
+      message: `${PREFIX} wrangler didn't report the Worker's name. Set cloudflare-worker-name.`
+    })
   }
-  return Result.succeed(
-    entry.type === 'deploy'
-      ? createWorkersDeploymentProduction(entry, accountId, workerName)
-      : createWorkersDeploymentPreview(entry, accountId, workerName)
-  )
-}
+  return entry.type === 'deploy'
+    ? createWorkersDeploymentProduction(entry, accountId, workerName)
+    : createWorkersDeploymentPreview(entry, accountId, workerName)
+})
 
 /**
  * Tracks the Preview deployment wrangler is about to create. Not a production
@@ -280,9 +277,7 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
       ...options,
       onEntry: reported => {
         trackDeployment(
-          Effect.fromResult(
-            createWorkersDeploymentResult(reported, accountId, workerName)
-          )
+          createWorkersDeploymentFromEntry(reported, accountId, workerName)
         )
       }
     })
@@ -291,8 +286,10 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
         previewName === undefined ? 'deploy' : 'preview'
       )
     }
-    const deployment = yield* Effect.fromResult(
-      createWorkersDeploymentResult(entry, accountId, workerName)
+    const deployment = yield* createWorkersDeploymentFromEntry(
+      entry,
+      accountId,
+      workerName
     )
     if (entry.type === 'preview' && !entry.deployment_urls?.[0]) {
       return yield* new WorkersDeploymentError({

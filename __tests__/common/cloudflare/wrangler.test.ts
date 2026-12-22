@@ -2,8 +2,7 @@ import * as Schema from 'effect/Schema'
 import {describe, expect, test} from 'vitest'
 
 import {wranglerEntry} from '@/common/cloudflare/wrangler.js'
-
-const line = (entry: object): string => `${JSON.stringify(entry)}\n`
+import {wranglerOutput} from '@/fixtures/wrangler-workers.js'
 
 /** Accepts the entry of type `wanted`, as each command's decoder does. */
 const decode = Schema.decodeUnknownOption(
@@ -13,29 +12,32 @@ const decode = Schema.decodeUnknownOption(
 )
 
 describe(wranglerEntry, () => {
-  const other = line({type: 'wrangler-session', version: 1})
-  const wanted = line({type: 'wanted', version: 1, id: 'id'})
+  /** The wanted entry, after wrangler's session line. */
+  const output = wranglerOutput({type: 'wanted', version: 1, id: 'id'})
 
   test.each([
-    {title: 'the entry among others', output: other + wanted},
+    {title: 'the entry among others', output},
     {
       title: 'an entry after a Windows line ending',
-      output: other.replace('\n', '\r\n') + wanted
+      output: output.replace('\n', '\r\n')
     },
     {
       title: 'an entry after a line that is not JSON',
-      output: `{not json\n${wanted}`
+      output: `{not json\n${output}`
     }
-  ])('returns $title', ({output}) => {
+  ])('returns $title', ({output: contents}) => {
     expect.assertions(1)
-    expect(wranglerEntry(output, decode)).toStrictEqual({
+    expect(wranglerEntry(contents, decode)).toStrictEqual({
       type: 'wanted',
       id: 'id'
     })
   })
 
-  test.each(['', other])('returns undefined when there is none: %j', output => {
-    expect.assertions(1)
-    expect(wranglerEntry(output, decode)).toBeUndefined()
-  })
+  test.each(['', wranglerOutput()])(
+    'returns undefined when there is none: %j',
+    contents => {
+      expect.assertions(1)
+      expect(wranglerEntry(contents, decode)).toBeUndefined()
+    }
+  )
 })

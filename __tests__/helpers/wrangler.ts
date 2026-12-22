@@ -34,7 +34,7 @@ export const wranglerWriting =
  * `onOutputFile` receives the file's path.
  */
 export const wranglerReporting =
-  (deploymentId: string, onOutputFile: (file: string) => void) =>
+  (deploymentId: string, onOutputFile: (file: string) => void = () => {}) =>
   async (
     file: string,
     args: ReadonlyArray<string>,

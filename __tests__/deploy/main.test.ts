@@ -1,6 +1,5 @@
 import {setOutput, warning} from '@actions/core'
 import {it} from '@effect/vitest'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
@@ -8,7 +7,6 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {GetEnvironmentAndRefQuery} from '@/gql/graphql.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {CreatedLookupInterval} from '@/common/cloudflare/created.js'
 import {GitHubApi, GitHubApiError} from '@/common/github/api/client.js'
 import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
@@ -26,6 +24,7 @@ import {
   setMockApi
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
+import {NoLookupDelay} from '@/tests/helpers/layers.js'
 import {wranglerCancelled} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
@@ -222,7 +221,7 @@ describe('deploy', () => {
           expect(onEnd).toHaveBeenCalledTimes(1)
           expect(addComment).not.toHaveBeenCalled()
         }).pipe(
-          Effect.provideService(CreatedLookupInterval, Duration.zero),
+          Effect.provide(NoLookupDelay),
           Effect.provide(gitHubApi),
           Effect.provide(DeployLayer)
         )

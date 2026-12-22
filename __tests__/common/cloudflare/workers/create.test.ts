@@ -1,12 +1,10 @@
 import {setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {CreatedLookupInterval} from '@/common/cloudflare/created.js'
 import {
   createWorkersDeployment,
   isPreviewName,
@@ -26,9 +24,11 @@ import {
   getMockApi,
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_WORKERS_PREVIEW,
+  MOCK_API_PATH_WORKERS_PREVIEWS,
   MOCK_PREVIEW_ID,
   MOCK_WORKER_NAME
 } from '@/tests/helpers/api.js'
+import {NoLookupDelay} from '@/tests/helpers/layers.js'
 import {interruptedDeploy, wranglerWriting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
@@ -68,10 +68,7 @@ const interrupted = ({
   interruptedDeploy(
     createWorkersDeployment({...OPTIONS, branch: 'feature/x', ...options}),
     output
-  ).pipe(
-    Effect.provide(CommonLayer),
-    Effect.provideService(CreatedLookupInterval, Duration.zero)
-  )
+  ).pipe(Effect.provide(CommonLayer), Effect.provide(NoLookupDelay))
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -151,7 +148,6 @@ describe('createWorkersDeployment', () => {
   )
 
   describe('when interrupted before wrangler reports', () => {
-    const PREVIEWS = `/client/v4/accounts/${MOCK_ACCOUNT_ID}/workers/workers/${MOCK_WORKER_NAME}/previews`
     const LATER = '2999-01-01T00:00:00Z'
     const EARLIER = '2020-01-01T00:00:00Z'
     let mockApi: MockApi
@@ -168,11 +164,14 @@ describe('createWorkersDeployment', () => {
     const interceptPreview = (
       deployments: ReadonlyArray<ReturnType<typeof deployed>>
     ): void => {
-      mockApi.interceptCloudflare(`${PREVIEWS}/feature%2Fx`, {
-        success: true,
-        errors: null,
-        result: {id: MOCK_PREVIEW_ID}
-      })
+      mockApi.interceptCloudflare(
+        `${MOCK_API_PATH_WORKERS_PREVIEWS}/feature%2Fx`,
+        {
+          success: true,
+          errors: null,
+          result: {id: MOCK_PREVIEW_ID}
+        }
+      )
       mockApi.interceptCloudflare(
         `${MOCK_API_PATH_WORKERS_PREVIEW}/deployments`,
         {
@@ -235,7 +234,7 @@ describe('createWorkersDeployment', () => {
 
         for (let index = 0; index < 3; index++) {
           mockApi.interceptCloudflare(
-            `${PREVIEWS}/feature%2Fx`,
+            `${MOCK_API_PATH_WORKERS_PREVIEWS}/feature%2Fx`,
             RESPONSE_PREVIEW_NOT_FOUND,
             404
           )

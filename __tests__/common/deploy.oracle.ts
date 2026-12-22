@@ -965,13 +965,15 @@ const failureOf = (history: History, target: Target): Target | undefined => {
 /** The order of the moments a run can end at, before its comment. */
 const MOMENTS = {uploading: 0, stopping: 0, created: 1, reported: 2} as const
 
+const isMoment = (cut: History['cut']): cut is keyof typeof MOMENTS =>
+  cut in MOMENTS
+
 /**
  * Whether the deploy step ends by itself before the cut. In the same moment the
  * cut comes first.
  */
 const endsItself = ({deploy, ends, cut}: History) =>
-  deploy !== 'succeeds' &&
-  (!(cut in MOMENTS) || MOMENTS[ends] < MOMENTS[cut as keyof typeof MOMENTS])
+  deploy !== 'succeeds' && (!isMoment(cut) || MOMENTS[ends] < MOMENTS[cut])
 
 /**
  * How a deploy step that ends by itself ends the run. A failure it reports is
@@ -1013,12 +1015,7 @@ const endingOf = (history: History): Pick<Expected, 'target' | 'left'> => {
     return ownEnding(history)
   }
   const cancelled = {is: 'cancelled'} as const
-  if (
-    cut === 'uploading' ||
-    cut === 'stopping' ||
-    cut === 'created' ||
-    cut === 'reported'
-  ) {
+  if (isMoment(cut)) {
     return {
       target: held === 'past the cut' ? cancelled : (failure ?? cancelled),
       left: leftAt(history, cut)
@@ -2149,6 +2146,20 @@ const statusOwed = (state: 'SUCCESS' | 'ERROR', {url, logUrl}: Deployment) =>
 const descriptionOwed = ({product, id}: Deployment) =>
   `${product} Deployment: ${id}`
 
+/** The record a deployment owes, in the form of `recordOf`. */
+const recordOwed = (
+  deployment: Deployment,
+  {comment, status}: {comment: string; status: string}
+) => ({
+  cloudflare: deployment.cloudflare,
+  comment,
+  description: descriptionOwed(deployment),
+  environment: 'preview',
+  refId: 'REF_1',
+  url: deployment.url,
+  status
+})
+
 /** What a GitHub Deployment and its status say, in one value. */
 const recordOf = ({records, statuses}: Sent) =>
   records.map(({environment, refId, description, payload}, index) => {
@@ -2521,8 +2532,7 @@ const checkRecord: Check = (history, trace, expected) => {
   if (target.is !== 'none' && target.is !== 'pull request') {
     return pass
   }
-  const {url, cloudflare} = DEPLOYMENTS[history.product]
-  const environment = 'preview'
+  const deployment = DEPLOYMENTS[history.product]
   const seen = seenIn(trace)
   const {records, warnings} = seen
   const verdict =
@@ -2530,15 +2540,10 @@ const checkRecord: Check = (history, trace, expected) => {
       ok: true
     }) ??
     differs('records', LAW_RECORD, records, [
-      {
-        cloudflare,
+      recordOwed(deployment, {
         comment: comment === 'posted' ? COMMENT_ID : 'no comment',
-        description: descriptionOwed(DEPLOYMENTS[history.product]),
-        environment,
-        refId: 'REF_1',
-        url,
-        status: statusOwed('SUCCESS', DEPLOYMENTS[history.product])
-      }
+        status: statusOwed('SUCCESS', deployment)
+      })
     ])
   if (verdict || comment === 'no id') {
     return verdict ?? pass
@@ -2655,7 +2660,7 @@ const checkCutShort: Check = (history, trace, {target, left}) => {
   const isUnstarted = target.is === 'failure' && upload === 'not started'
   const unfinished = target.is === 'deploy stopped' ? 'failed' : 'stopped'
   const stopped = isUnstarted ? 'not started' : unfinished
-  const {url, cloudflare} = DEPLOYMENTS[history.product]
+  const deployment = DEPLOYMENTS[history.product]
   const isRecorded = left.told === 'recorded' || left.told === 'without status'
   return (
     differs(
@@ -2671,18 +2676,13 @@ const checkCutShort: Check = (history, trace, {target, left}) => {
       records,
       isRecorded
         ? [
-            {
-              cloudflare,
+            recordOwed(deployment, {
               comment: 'no comment',
-              description: descriptionOwed(DEPLOYMENTS[history.product]),
-              environment: 'preview',
-              refId: 'REF_1',
-              url,
               status:
                 left.told === 'recorded'
-                  ? statusOwed('ERROR', DEPLOYMENTS[history.product])
+                  ? statusOwed('ERROR', deployment)
                   : 'no status'
-            }
+            })
           ]
         : []
     ) ??

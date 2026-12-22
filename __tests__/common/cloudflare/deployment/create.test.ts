@@ -3,7 +3,6 @@ import path from 'node:path'
 
 import {info, setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
@@ -11,7 +10,6 @@ import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
-import {CreatedLookupInterval} from '@/common/cloudflare/created.js'
 import {createCloudflareDeployment} from '@/common/cloudflare/deployment/create.js'
 import {
   CLOUDFLARE_ACCOUNT_ID,
@@ -20,6 +18,7 @@ import {
 } from '@/common/cloudflare/wrangler.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
+import {wranglerOutput} from '@/fixtures/wrangler-workers.js'
 import RESPONSE_NOT_FOUND_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments-not-found.response.json' with {type: 'json'}
 import RESPONSE_DEPLOYMENTS_IDLE from '@/responses/api.cloudflare.com/pages/deployments/deployments.idle.response.json' with {type: 'json'}
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
@@ -34,7 +33,7 @@ import {
   onBranch,
   setMockApi
 } from '@/tests/helpers/api.js'
-import {NoPollDelay} from '@/tests/helpers/layers.js'
+import {NoLookupDelay, NoPollDelay} from '@/tests/helpers/layers.js'
 import {interruptedDeploy, wranglerReporting} from '@/tests/helpers/wrangler.js'
 
 const WRANGLER_VERSION = '4.0.0'
@@ -437,7 +436,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
       expect.assertions(1)
 
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
+        wranglerReporting(MOCK_DEPLOYMENT_ID)
       )
 
       // No list interceptor: a list request would fail, as net connect is off.
@@ -494,7 +493,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
           'Unable to find environment variable for $GITHUB_STEP_SUMMARY. Check if your runtime environment supports job summaries.'
         vi.mocked(summary.write).mockRejectedValueOnce(new Error(message))
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
+          wranglerReporting(MOCK_DEPLOYMENT_ID)
         )
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENT,
@@ -542,7 +541,7 @@ describe('createCloudflareDeployment with the deployment id wrangler reports', (
         expect.assertions(4)
 
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
+          wranglerReporting(MOCK_DEPLOYMENT_ID)
         )
         mockApi.interceptCloudflare(
           MOCK_API_PATH_DEPLOYMENT,
@@ -587,10 +586,7 @@ const interrupted = (contents?: string) =>
       wranglerVersion: WRANGLER_VERSION
     }),
     contents
-  ).pipe(
-    Effect.provide(CommonLayer),
-    Effect.provideService(CreatedLookupInterval, Duration.zero)
-  )
+  ).pipe(Effect.provide(CommonLayer), Effect.provide(NoLookupDelay))
 
 // oxlint-disable-next-line vitest/prefer-describe-function-title
 describe('createCloudflareDeployment, interrupted', () => {
@@ -620,7 +616,7 @@ describe('createCloudflareDeployment, interrupted', () => {
         url
       }
 
-      expect(yield* interrupted(`${JSON.stringify(entry)}\n`)).toStrictEqual({
+      expect(yield* interrupted(wranglerOutput(entry))).toStrictEqual({
         product: 'Cloudflare Pages',
         id: MOCK_DEPLOYMENT_ID,
         url: url ?? logUrl,

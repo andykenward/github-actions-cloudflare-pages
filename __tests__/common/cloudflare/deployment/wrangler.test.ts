@@ -16,6 +16,7 @@ import type * as utils from '@/common/utils.js'
 import {wranglerPagesDeploy} from '@/common/cloudflare/deployment/wrangler.js'
 import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
+import {wranglerOutput} from '@/fixtures/wrangler-workers.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_DEPLOYMENT_ID,
@@ -29,8 +30,6 @@ vi.mock(import('node:fs/promises'), async importOriginal => {
   const original = await importOriginal()
   return {...original, rm: vi.fn(original.rm)}
 })
-
-const line = (entry: object): string => `${JSON.stringify(entry)}\n`
 
 const DEPLOY_ARGS = {
   wranglerVersion: '4.0.0',
@@ -152,7 +151,7 @@ describe('wranglerPagesDeploy', () => {
       }
       const events: Array<unknown> = []
       vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerCancelled(line(entry), started.resolve, () => {
+        wranglerCancelled(wranglerOutput(entry), started.resolve, () => {
           events.push('ended')
         })
       )
@@ -205,7 +204,7 @@ describe('wranglerPagesDeploy', () => {
         expect.assertions(2)
 
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {})
+          wranglerReporting(MOCK_DEPLOYMENT_ID)
         )
         vi.mocked(rm).mockRejectedValueOnce(new Error('EBUSY: resource busy'))
 

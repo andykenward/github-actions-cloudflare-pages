@@ -187,12 +187,12 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
   outputFile: string
 ) {
   const wranglerTimeout = yield* WranglerTimeout
-  let running: Promise<unknown> | undefined
+  let running: ReturnType<typeof execFileAsync> | undefined
 
   // Not wrangler's programmatic API: at 8 MB+ it can't be tree-shaken.
   return yield* Effect.tryPromise({
     try: signal => {
-      const result = execFileAsync(
+      running = execFileAsync(
         'npx',
         [`wrangler@${wranglerVersion}`, ...commandArguments],
         {
@@ -203,8 +203,7 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
           signal
         }
       )
-      running = result
-      return result
+      return running
     },
     catch: WranglerError.from
   }).pipe(
