@@ -335,7 +335,7 @@ GitHub gives a fork's `pull_request` run no secrets, so the deploy step fails th
 ```yaml
 jobs:
   deploy:
-    if: ${{ !github.event.pull_request.head.repo.fork }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 ```
 
 > [!WARNING]

@@ -74,7 +74,7 @@ jobs:
           github-environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'preview' }}
 ```
 
-**Pull requests from forks**: not supported, because it would run a stranger's code with the Cloudflare API token. Fork runs get no secrets, so skip the job with `if: ${{ !github.event.pull_request.head.repo.fork }}`. Never work around that with `workflow_run` or `pull_request_target`, even if asked for fork previews: explain [why](https://github.com/andykenward/github-actions-cloudflare-pages#pull-requests-from-forks) instead. A `workflow_run` deploy of the repository's own pull requests needs the `head_repository` check in the README's [example](https://github.com/andykenward/github-actions-cloudflare-pages#deploy-after-another-workflow-with-workflow_run).
+**Pull requests from forks**: not supported, because it would run a stranger's code with the Cloudflare API token. Fork runs get no secrets, so skip the job with `if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}`. Never work around that with `workflow_run` or `pull_request_target`, even if asked for fork previews: explain [why](https://github.com/andykenward/github-actions-cloudflare-pages#pull-requests-from-forks) instead. A `workflow_run` deploy of the repository's own pull requests needs the `head_repository` check in the README's [example](https://github.com/andykenward/github-actions-cloudflare-pages#deploy-after-another-workflow-with-workflow_run).
 
 **Cleanup**: to delete a pull request's preview deployments when it closes, add a second workflow:
 
