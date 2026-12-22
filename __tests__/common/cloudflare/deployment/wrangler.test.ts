@@ -298,8 +298,7 @@ describe('wranglerPagesDeploy', () => {
 
   it.effect.each([
     {
-      // What `execFile` rejects with: an `Error` whose message prepends the
-      // command line, plus the process's stderr.
+      // A command that fails: the message prepends the command line.
       title: 'prefers stderr to the command-line message',
       rejection: Object.assign(new Error('Command failed: npx wrangler …'), {
         stderr: '✘ [ERROR] A request to the Cloudflare API failed.'
@@ -307,18 +306,22 @@ describe('wranglerPagesDeploy', () => {
       message: '✘ [ERROR] A request to the Cloudflare API failed.'
     },
     {
-      // A spawn failure (e.g. `npx` missing) carries an empty stderr.
       title: 'falls back to the Error message when stderr is empty',
-      rejection: Object.assign(new Error('spawn npx ENOENT'), {stderr: ''}),
+      rejection: Object.assign(new Error('Command failed: npx wrangler …'), {
+        stderr: ''
+      }),
+      message: 'Command failed: npx wrangler …'
+    },
+    {
+      title: 'falls back to the Error message when npx is missing',
+      rejection: Object.assign(new Error('spawn npx ENOENT'), {code: 'ENOENT'}),
       message: 'spawn npx ENOENT'
     },
     {
-      // The stderr is cut off at the limit, so it can't say what went wrong.
-      title: 'says so when Node stopped wrangler for writing too much',
-      rejection: Object.assign(
-        new RangeError('stderr maxBuffer length exceeded'),
-        {code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stderr: '▲ [WARNING] …'}
-      ),
+      title: 'says so when wrangler was stopped for writing too much',
+      rejection: Object.assign(new RangeError('maxBuffer length exceeded'), {
+        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      }),
       message:
         'Wrangler: stopped after writing more than 67108864 bytes of output'
     },

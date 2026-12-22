@@ -136,8 +136,9 @@ export const execFileAsync = (
         resolve({stdout: stdout(), stderr: stderr()})
       } else {
         const command = [file, ...commandArguments].join(' ')
-        const error = new Error(`Command failed: ${command}\n${stderr()}`)
-        reject(Object.assign(error, {code, stderr: stderr()}))
+        const output = stderr()
+        const error = new Error(`Command failed: ${command}\n${output}`)
+        reject(Object.assign(error, {code, stderr: output}))
       }
     })
   })

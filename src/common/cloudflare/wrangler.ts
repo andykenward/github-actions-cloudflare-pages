@@ -39,7 +39,7 @@ export const PREFIX = `Wrangler:`
 const WRANGLER_TIMEOUT_MINUTES = 30
 
 /**
- * The most wrangler may write to stdout, and to stderr, before Node kills it.
+ * The most wrangler may write to stdout, and to stderr, before it is stopped.
  * Node's default is 1 MiB, which a build with many warnings can pass; 64 MiB
  * is far beyond any real output and still bounds this process's memory.
  */
@@ -51,10 +51,6 @@ export const WranglerTimeout = Context.Reference<Duration.Duration>(
   {defaultValue: () => Duration.minutes(WRANGLER_TIMEOUT_MINUTES)}
 )
 
-/** Node killed the child because stdout or stderr passed `maxBuffer`. */
-const isOutputSizeExceeded = (cause: unknown): boolean =>
-  hasCode(cause, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
-
 // oxlint-disable-next-line unicorn/throw-new-error
 class WranglerError extends Schema.TaggedError<
   WranglerError,
@@ -64,14 +60,12 @@ class WranglerError extends Schema.TaggedError<
   cause: Schema.Defect()
 }) {
   /**
-   * Wrangler's own stderr is the message when there is one: a rejected
-   * `execFile` carries it, and its `Error` message only prepends the command
-   * line. A spawn failure has an empty stderr, so its `Error` message
-   * (e.g. `ENOENT`) is used instead. So it is when Node killed wrangler for
-   * writing too much: the cut-off stderr would hide why.
+   * Wrangler's own stderr is the message when it failed and wrote one: the
+   * `Error` message only prepends the command line. Any other rejection (a
+   * spawn failure, too much output) carries no stderr.
    */
   static readonly from = (cause: unknown): WranglerError => {
-    if (isOutputSizeExceeded(cause)) {
+    if (hasCode(cause, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) {
       return new WranglerError({
         message: `${PREFIX} stopped after writing more than ${WRANGLER_OUTPUT_SIZE_MAX} bytes of output`,
         cause
