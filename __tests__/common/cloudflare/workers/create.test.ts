@@ -2,11 +2,8 @@ import {setOutput, summary} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import * as Fiber from 'effect/Fiber'
-import * as Layer from 'effect/Layer'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
-import type {RecordedDeployment} from '@/common/deployment.js'
 import type {MockApi} from '@/tests/helpers/api.js'
 
 import {CreatedLookupInterval} from '@/common/cloudflare/created.js'
@@ -15,7 +12,6 @@ import {
   isPreviewName,
   targetUrl
 } from '@/common/cloudflare/workers/create.js'
-import {TrackDeployment} from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {CommonLayer} from '@/common/layer.js'
 import {execFileAsync} from '@/common/utils.js'
@@ -27,7 +23,7 @@ import {
 } from '@/fixtures/wrangler-workers.js'
 import RESPONSE_PREVIEW_NOT_FOUND from '@/responses/api.cloudflare.com/workers/previews-preview-not-found.response.json' with {type: 'json'}
 import {getMockApi, MOCK_ACCOUNT_ID} from '@/tests/helpers/api.js'
-import {wranglerCancelled, wranglerWriting} from '@/tests/helpers/wrangler.js'
+import {interruptedDeploy, wranglerWriting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
@@ -63,30 +59,12 @@ const interrupted = ({
   environment: 'preview' | 'production'
   output?: string
 }) =>
-  Effect.gen(function* () {
-    const started = Promise.withResolvers<void>()
-    vi.mocked(execFileAsync).mockImplementationOnce(
-      wranglerCancelled(output, started.resolve, () => {})
-    )
-    let tracked: Effect.Effect<RecordedDeployment | undefined, Error> =
-      Effect.undefined
-    const fiber = yield* Effect.forkChild(
-      createWorkersDeployment({
-        ...OPTIONS,
-        branch: 'feature/x',
-        ...options
-      }).pipe(
-        Effect.provideService(TrackDeployment, find => {
-          tracked = find
-        })
-      )
-    )
-    yield* Effect.promise(() => started.promise)
-    yield* Fiber.interrupt(fiber)
-    return yield* tracked
-  }).pipe(
+  interruptedDeploy(
+    createWorkersDeployment({...OPTIONS, branch: 'feature/x', ...options}),
+    output
+  ).pipe(
     Effect.provide(CommonLayer),
-    Effect.provide(Layer.succeed(CreatedLookupInterval, Duration.zero))
+    Effect.provideService(CreatedLookupInterval, Duration.zero)
   )
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
@@ -156,28 +134,14 @@ describe('createWorkersDeployment', () => {
     Effect.gen(function* () {
       expect.assertions(1)
 
-      const started = Promise.withResolvers<void>()
-      vi.mocked(execFileAsync).mockImplementationOnce(
-        wranglerCancelled(wranglerOutput(entry), started.resolve, () => {})
-      )
-      let tracked: Effect.Effect<RecordedDeployment | undefined, Error> =
-        Effect.undefined
-
-      const fiber = yield* Effect.forkChild(
-        createWorkersDeployment({...OPTIONS, environment: 'preview'}).pipe(
-          Effect.provideService(TrackDeployment, find => {
-            tracked = find
-          })
-        )
-      )
-      yield* Effect.promise(() => started.promise)
-      yield* Fiber.interrupt(fiber)
-
-      expect(yield* tracked).toMatchObject({
-        id: PREVIEW_ENTRY.deployment_id,
-        url
-      })
-    }).pipe(Effect.provide(CommonLayer))
+      expect(
+        yield* interrupted({
+          workerName: undefined,
+          environment: 'preview',
+          output: wranglerOutput(entry)
+        })
+      ).toMatchObject({id: PREVIEW_ENTRY.deployment_id, url})
+    })
   )
 
   describe('when interrupted before wrangler reports', () => {
@@ -195,23 +159,29 @@ describe('createWorkersDeployment', () => {
       await mockApi.mockAgent.close()
     })
 
+    const interceptPreview = (
+      deployments: ReadonlyArray<ReturnType<typeof deployed>>
+    ): void => {
+      mockApi.interceptCloudflare(`${PREVIEWS}/feature%2Fx`, {
+        success: true,
+        errors: null,
+        result: {id: 'preview-id'}
+      })
+      mockApi.interceptCloudflare(`${PREVIEWS}/preview-id/deployments`, {
+        success: true,
+        errors: null,
+        result: deployments
+      })
+    }
+
     it.live("finds this run's deployment by its Preview and tag", () =>
       Effect.gen(function* () {
         expect.assertions(1)
 
-        mockApi.interceptCloudflare(`${PREVIEWS}/feature%2Fx`, {
-          success: true,
-          errors: null,
-          result: {id: 'preview-id'}
-        })
-        mockApi.interceptCloudflare(`${PREVIEWS}/preview-id/deployments`, {
-          success: true,
-          errors: null,
-          result: [
-            deployed('other-commit', 'b'.repeat(40), LATER),
-            deployed('mine', SHA, LATER)
-          ]
-        })
+        interceptPreview([
+          deployed('other-commit', 'b'.repeat(40), LATER),
+          deployed('mine', SHA, LATER)
+        ])
 
         expect(
           yield* interrupted({workerName: 'worker', environment: 'preview'})
@@ -235,16 +205,7 @@ describe('createWorkersDeployment', () => {
         expect.assertions(1)
 
         for (let index = 0; index < 3; index++) {
-          mockApi.interceptCloudflare(`${PREVIEWS}/feature%2Fx`, {
-            success: true,
-            errors: null,
-            result: {id: 'preview-id'}
-          })
-          mockApi.interceptCloudflare(`${PREVIEWS}/preview-id/deployments`, {
-            success: true,
-            errors: null,
-            result: [deployed('earlier', SHA, EARLIER)]
-          })
+          interceptPreview([deployed('earlier', SHA, EARLIER)])
         }
 
         expect(

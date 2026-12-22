@@ -13,23 +13,20 @@ import {
   trackCreatedDeployment
 } from '@/common/cloudflare/created.js'
 import {createCloudflareDeployment} from '@/common/cloudflare/deployment/create.js'
-import {TrackDeployment} from '@/common/deployment.js'
 import {CommonLayer} from '@/common/layer.js'
-import {execFileAsync} from '@/common/utils.js'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
 import RESPONSE_UNAUTHORIZED from '@/responses/api.cloudflare.com/unauthorized.response.json' with {type: 'json'}
 import {
   getMockApi,
   MOCK_ACCOUNT_ID,
   MOCK_API_PATH_DEPLOYMENTS,
+  MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME
 } from '@/tests/helpers/api.js'
-import {wranglerCancelled} from '@/tests/helpers/wrangler.js'
+import {interruptedDeploy, tracking} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
-
-type Find = Effect.Effect<RecordedDeployment | undefined, Error>
 
 const DEPLOYMENT: RecordedDeployment = {
   product: 'Cloudflare Pages',
@@ -38,18 +35,6 @@ const DEPLOYMENT: RecordedDeployment = {
   logUrl: 'https://dash.cloudflare.com/account',
   cloudflare: {id: 'id', accountId: 'account', projectName: 'project'}
 }
-
-/** Runs `effect` and returns the last way it gave to find its deployment. */
-const tracking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.gen(function* () {
-    let tracked: Find = Effect.undefined
-    yield* effect.pipe(
-      Effect.provideService(TrackDeployment, find => {
-        tracked = find
-      })
-    )
-    return {find: tracked}
-  })
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
 // oxlint-disable-next-line vitest/prefer-describe-function-title
@@ -92,8 +77,26 @@ describe('trackCreatedDeployment', () => {
   )
 })
 
+/** What an interrupted run finds; wrangler writes `contents` as it stops. */
+const interrupted = (contents?: string) =>
+  interruptedDeploy(
+    createCloudflareDeployment({
+      accountId: MOCK_ACCOUNT_ID,
+      projectName: MOCK_PROJECT_NAME,
+      directory: 'dist',
+      branch:
+        RESPONSE_DEPLOYMENTS.result[0]?.deployment_trigger.metadata.branch ??
+        '',
+      wranglerVersion: '4.173.1'
+    }),
+    contents
+  ).pipe(
+    Effect.provide(CommonLayer),
+    Effect.provideService(CreatedLookupInterval, Duration.zero)
+  )
+
 // oxlint-disable-next-line vitest/prefer-describe-function-title
-describe('createCloudflareDeployment, interrupted before wrangler reports', () => {
+describe('createCloudflareDeployment, interrupted', () => {
   let mockApi: MockApi
 
   beforeEach(() => {
@@ -105,32 +108,33 @@ describe('createCloudflareDeployment, interrupted before wrangler reports', () =
     await mockApi.mockAgent.close()
   })
 
-  const interrupted = Effect.gen(function* () {
-    const started = Promise.withResolvers<void>()
-    vi.mocked(execFileAsync).mockImplementationOnce(
-      wranglerCancelled('', started.resolve, () => {})
-    )
-    return yield* tracking(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(
-          createCloudflareDeployment({
-            accountId: MOCK_ACCOUNT_ID,
-            projectName: MOCK_PROJECT_NAME,
-            directory: 'dist',
-            branch:
-              RESPONSE_DEPLOYMENTS.result[0]?.deployment_trigger.metadata
-                .branch ?? '',
-            wranglerVersion: '4.173.1'
-          })
-        )
-        yield* Effect.promise(() => started.promise)
-        yield* Fiber.interrupt(fiber)
+  // No interceptor: asking Cloudflare would fail.
+  it.live.each([
+    {title: 'its URL', url: 'https://1a2b.project.pages.dev'},
+    {title: 'the dashboard when it has no URL', url: undefined}
+  ])('reports the deployment wrangler wrote with $title', ({url}) =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/pages/view/${MOCK_PROJECT_NAME}/${MOCK_DEPLOYMENT_ID}`
+      const entry = {
+        type: 'pages-deploy-detailed',
+        deployment_id: MOCK_DEPLOYMENT_ID,
+        url
+      }
+
+      expect(yield* interrupted(`${JSON.stringify(entry)}\n`)).toStrictEqual({
+        product: 'Cloudflare Pages',
+        id: MOCK_DEPLOYMENT_ID,
+        url: url ?? logUrl,
+        logUrl,
+        cloudflare: {
+          id: MOCK_DEPLOYMENT_ID,
+          accountId: MOCK_ACCOUNT_ID,
+          projectName: MOCK_PROJECT_NAME
+        }
       })
-    )
-  }).pipe(
-    Effect.flatMap(({find}) => find),
-    Effect.provide(CommonLayer),
-    Effect.provideService(CreatedLookupInterval, Duration.zero)
+    })
   )
 
   it.live("finds this run's deployment on Cloudflare", () =>
@@ -143,7 +147,10 @@ describe('createCloudflareDeployment, interrupted before wrangler reports', () =
         result: [{...first, created_on: '2999-01-01T00:00:00Z'}, ...rest]
       })
 
-      expect(yield* interrupted).toMatchObject({id: first?.id, url: first?.url})
+      expect(yield* interrupted()).toMatchObject({
+        id: first?.id,
+        url: first?.url
+      })
     })
   )
 
@@ -159,7 +166,7 @@ describe('createCloudflareDeployment, interrupted before wrangler reports', () =
         )
       }
 
-      expect(yield* Effect.flip(interrupted)).toMatchObject({
+      expect(yield* Effect.flip(interrupted())).toMatchObject({
         _tag: 'CloudflareApiError'
       })
     })

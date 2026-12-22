@@ -18,7 +18,7 @@ import * as Schema from 'effect/Schema'
 
 import {errorMessage} from '@/common/errors.js'
 import {secret} from '@/common/inputs.js'
-import {execFileAsync, logVerbatim} from '@/common/utils.js'
+import {execFileAsync, hasCode, logVerbatim} from '@/common/utils.js'
 
 export const CLOUDFLARE_API_TOKEN = 'CLOUDFLARE_API_TOKEN'
 export const CLOUDFLARE_ACCOUNT_ID = 'CLOUDFLARE_ACCOUNT_ID'
@@ -53,8 +53,7 @@ export const WranglerTimeout = Context.Reference<Duration.Duration>(
 
 /** Node killed the child because stdout or stderr passed `maxBuffer`. */
 const isOutputSizeExceeded = (cause: unknown): boolean =>
-  Predicate.hasProperty(cause, 'code') &&
-  cause.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+  hasCode(cause, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
 
 // oxlint-disable-next-line unicorn/throw-new-error
 class WranglerError extends Schema.TaggedError<
@@ -131,10 +130,6 @@ const outputDirectory = Effect.acquireRelease(
     )
 )
 
-/** `ENOENT`: the file was never written. */
-const isNoEntry = (cause: unknown): boolean =>
-  Predicate.hasProperty(cause, 'code') && cause.code === 'ENOENT'
-
 /**
  * The child's environment. The credentials are scoped to the wrangler child
  * process, never assigned onto the global `process.env`, where the Cloudflare
@@ -166,7 +161,7 @@ const runWranglerOutput = (
     catch: WranglerError.from
   }).pipe(
     Effect.catch(error =>
-      isNoEntry(error.cause) ? Effect.succeed('') : Effect.fail(error)
+      hasCode(error.cause, 'ENOENT') ? Effect.succeed('') : Effect.fail(error)
     )
   )
 
@@ -224,16 +219,22 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
 })
 
 /**
- * Runs a wrangler command with `npx`, returning its stdout and the contents
- * of its output file: one JSON object per line, empty when it wrote none.
- * `onOutput` gets those contents however wrangler ended. A cancelled run has
- * no other way to learn what was deployed, so nothing interrupts the steps
+ * Runs a wrangler command with `npx`, returning its stdout and the entry of
+ * its output file that `decode` accepts, `undefined` when it wrote none.
+ * `onEntry` gets that entry however wrangler ended. A cancelled run has no
+ * other way to learn what was deployed, so nothing interrupts the steps
  * between wrangler's end and that call.
  */
-export const runWrangler = Effect.fn('runWrangler')(function* (
+export const runWrangler = Effect.fn('runWrangler')(function* <A>(
   commandArguments: ReadonlyArray<string>,
   options: WranglerOptions,
-  onOutput: (output: string) => Effect.Effect<void>
+  {
+    decode,
+    onEntry
+  }: {
+    decode: (line: string) => Option.Option<A>
+    onEntry: (entry: A) => void
+  }
 ) {
   assert.ok(options.wranglerVersion.length > 0)
   assert.ok(commandArguments.length > 0)
@@ -247,11 +248,14 @@ export const runWrangler = Effect.fn('runWrangler')(function* (
       const processExit = yield* Effect.exit(
         restore(runWranglerProcess(commandArguments, options, outputFile))
       )
-      const outputExit = yield* Effect.exit(runWranglerOutput(outputFile))
-      if (Exit.isSuccess(outputExit)) {
-        yield* onOutput(outputExit.value)
+      const entryExit = yield* runWranglerOutput(outputFile).pipe(
+        Effect.map(output => wranglerEntry(output, decode)),
+        Effect.exit
+      )
+      if (Exit.isSuccess(entryExit) && entryExit.value !== undefined) {
+        onEntry(entryExit.value)
       }
-      return [processExit, outputExit] as const
+      return [processExit, entryExit] as const
     })
   )
   const {stdout, stderr} = yield* ended
@@ -261,7 +265,7 @@ export const runWrangler = Effect.fn('runWrangler')(function* (
     logVerbatim(stderr)
   }
 
-  const output = yield* read
+  const entry = yield* read
 
-  return {stdout, output}
+  return {stdout, entry}
 }, Effect.scoped)

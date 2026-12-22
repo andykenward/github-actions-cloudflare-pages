@@ -9,16 +9,13 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
+import * as Schema from 'effect/Schema'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 import type * as utils from '@/common/utils.js'
 
-import {
-  deploymentIdFrom,
-  wranglerPagesDeploy
-} from '@/common/cloudflare/deployment/wrangler.js'
-import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
-import {TrackDeployment} from '@/common/deployment.js'
+import {wranglerPagesDeploy} from '@/common/cloudflare/deployment/wrangler.js'
+import {wranglerEntry, WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
 import {
   MOCK_ACCOUNT_ID,
@@ -36,50 +33,38 @@ vi.mock(import('node:fs/promises'), async importOriginal => {
 
 const line = (entry: object): string => `${JSON.stringify(entry)}\n`
 
-describe(deploymentIdFrom, () => {
-  test('returns the id from the pages-deploy-detailed entry', () => {
+/** Accepts the entry of type `wanted`, as each command's decoder does. */
+const decode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({type: Schema.Literal('wanted'), id: Schema.String})
+  )
+)
+
+describe(wranglerEntry, () => {
+  const other = line({type: 'wrangler-session', version: 1})
+  const wanted = line({type: 'wanted', version: 1, id: 'id'})
+
+  test.each([
+    {title: 'the entry among others', output: other + wanted},
+    {
+      title: 'an entry after a Windows line ending',
+      output: other.replace('\n', '\r\n') + wanted
+    },
+    {
+      title: 'an entry after a line that is not JSON',
+      output: `{not json\n${wanted}`
+    }
+  ])('returns $title', ({output}) => {
     expect.assertions(1)
-
-    const output =
-      line({type: 'wrangler-session', version: 1}) +
-      line({
-        type: 'pages-deploy-detailed',
-        version: 1,
-        pages_project: 'project',
-        deployment_id: 'deployment-id',
-        url: 'https://example.pages.dev'
-      })
-
-    expect(deploymentIdFrom(output)).toBe('deployment-id')
+    expect(wranglerEntry(output, decode)).toStrictEqual({
+      type: 'wanted',
+      id: 'id'
+    })
   })
 
-  test('reads Windows line endings', () => {
+  test.each(['', other])('returns undefined when there is none: %j', output => {
     expect.assertions(1)
-
-    const output =
-      line({type: 'wrangler-session', version: 1}).replace('\n', '\r\n') +
-      line({type: 'pages-deploy-detailed', version: 1, deployment_id: 'id'})
-
-    expect(deploymentIdFrom(output)).toBe('id')
-  })
-
-  test('returns undefined when wrangler wrote no such entry', () => {
-    expect.assertions(2)
-
-    expect(deploymentIdFrom('')).toBeUndefined()
-    expect(
-      deploymentIdFrom(line({type: 'wrangler-session', version: 1}))
-    ).toBeUndefined()
-  })
-
-  test('skips lines that are not JSON', () => {
-    expect.assertions(1)
-
-    const output =
-      '{not json\n' +
-      line({type: 'pages-deploy-detailed', deployment_id: 'deployment-id'})
-
-    expect(deploymentIdFrom(output)).toBe('deployment-id')
+    expect(wranglerEntry(output, decode)).toBeUndefined()
   })
 })
 
@@ -91,7 +76,8 @@ const DEPLOY_ARGS = {
   directory: 'mock-directory',
   branch: 'mock-branch',
   commitHash: 'mock-sha',
-  workingDirectory: ''
+  workingDirectory: '',
+  onEntry: () => {}
 }
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
@@ -194,60 +180,38 @@ describe('wranglerPagesDeploy', () => {
     })
   })
 
-  it.live.each([
-    {title: 'its URL', url: 'https://1a2b.project.pages.dev'},
-    {title: 'the dashboard when it has no URL', url: undefined}
-  ])(
-    'when interrupted, waits for wrangler to end and reports its deployment with $title',
-    ({url}) => {
-      vi.stubEnv('RUNNER_TEMP', runnerTemp)
+  it.live('when interrupted, waits for wrangler to end, then reports', () => {
+    vi.stubEnv('RUNNER_TEMP', runnerTemp)
 
-      return Effect.gen(function* () {
-        expect.assertions(2)
+    return Effect.gen(function* () {
+      expect.assertions(1)
 
-        const started = Promise.withResolvers<void>()
-        const events: Array<string> = []
-        vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerCancelled(
-            line({
-              type: 'pages-deploy-detailed',
-              deployment_id: MOCK_DEPLOYMENT_ID,
-              url
-            }),
-            started.resolve,
-            () => events.push('ended')
-          )
-        )
-        let found: Effect.Effect<unknown, Error> = Effect.void
+      const started = Promise.withResolvers<void>()
+      const entry = {
+        type: 'pages-deploy-detailed',
+        deployment_id: MOCK_DEPLOYMENT_ID
+      }
+      const events: Array<unknown> = []
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerCancelled(line(entry), started.resolve, () => {
+          events.push('ended')
+        })
+      )
 
-        const fiber = yield* Effect.forkChild(
-          wranglerPagesDeploy(DEPLOY_ARGS).pipe(
-            Effect.provideService(TrackDeployment, find => {
-              events.push('reported')
-              found = find
-            })
-          )
-        )
-        yield* Effect.promise(() => started.promise)
-        yield* Fiber.interrupt(fiber)
-
-        const logUrl = `https://dash.cloudflare.com/${MOCK_ACCOUNT_ID}/pages/view/${MOCK_PROJECT_NAME}/${MOCK_DEPLOYMENT_ID}`
-
-        expect(events).toStrictEqual(['ended', 'reported'])
-        expect(yield* found).toStrictEqual({
-          product: 'Cloudflare Pages',
-          id: MOCK_DEPLOYMENT_ID,
-          url: url ?? logUrl,
-          logUrl,
-          cloudflare: {
-            id: MOCK_DEPLOYMENT_ID,
-            accountId: MOCK_ACCOUNT_ID,
-            projectName: MOCK_PROJECT_NAME
+      const fiber = yield* Effect.forkChild(
+        wranglerPagesDeploy({
+          ...DEPLOY_ARGS,
+          onEntry: reported => {
+            events.push(reported)
           }
         })
-      })
-    }
-  )
+      )
+      yield* Effect.promise(() => started.promise)
+      yield* Fiber.interrupt(fiber)
+
+      expect(events).toStrictEqual(['ended', entry])
+    })
+  })
 
   it.effect('fails when the output file cannot be read', () => {
     vi.stubEnv('RUNNER_TEMP', runnerTemp)

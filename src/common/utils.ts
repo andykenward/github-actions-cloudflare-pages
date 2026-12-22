@@ -26,6 +26,10 @@ export const raise = (message: string): never => {
   throw new Error(message)
 }
 
+/** Whether `error` is one of Node's, which carry a `code`, with this one. */
+export const hasCode = (error: unknown, code: string): boolean =>
+  error instanceof Error && 'code' in error && error.code === code
+
 /**
  * How long a stopped command has to end before it is killed. A cancelled job
  * has 7.5 seconds before the runner's next signal, and still has to record
@@ -43,11 +47,7 @@ const killGroup = ({pid}: ChildProcess, signal: NodeJS.Signals): void => {
     process.kill(-pid, signal)
   } catch (error) {
     // The whole group has already ended.
-    if (!(
-      error instanceof Error &&
-      'code' in error &&
-      error.code === 'ESRCH'
-    )) {
+    if (!hasCode(error, 'ESRCH')) {
       throw error
     }
   }

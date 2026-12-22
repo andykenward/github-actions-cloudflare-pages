@@ -249,17 +249,20 @@ const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
             return
           }
           const {previewId, deployment} = found
-          const cloudflare = {
-            id: deployment.id,
-            accountId,
-            workerName,
-            environment: 'preview' as const,
-            previewId
+          // The entry wrangler would have written.
+          const entry = {
+            type: 'preview' as const,
+            preview_id: previewId,
+            deployment_id: deployment.id,
+            deployment_urls: deployment.urls
           }
-          const url = deployment.urls[0] ?? getWorkersLogEndpoint(cloudflare)
           return {
             createdOn: deployment.created_on,
-            deployment: workersDeployment(cloudflare, url, url)
+            deployment: createWorkersDeploymentPreview(
+              entry,
+              accountId,
+              workerName
+            )
           }
         })
       )

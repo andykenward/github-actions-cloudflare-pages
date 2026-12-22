@@ -60,10 +60,13 @@ const killIfRunning = (pid: number): boolean => {
 
 /**
  * Starts `script` in Node under a shell under a shell, as `npx` starts
- * wrangler, and aborts once it has written its pid. Returns the pid and what
- * the promise rejected with.
+ * wrangler, and has `abort` stop it once it has written its pid. Returns the
+ * pid and what the promise rejected with.
  */
-const abortNested = async (script: string) => {
+const abortNested = async (
+  script: string,
+  abort: (stop: () => void) => void
+) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'exec-file-'))
   const pidFile = path.join(directory, 'pid')
   const controller = new AbortController()
@@ -96,7 +99,9 @@ const abortNested = async (script: string) => {
       },
       {timeout: 5000}
     )
-    controller.abort()
+    abort(() => {
+      controller.abort()
+    })
     return {pid, error: await child}
   } finally {
     controller.abort()
@@ -104,19 +109,44 @@ const abortNested = async (script: string) => {
   }
 }
 
+/** Stops, and lets the 2 seconds before the kill pass at once. */
+const stopAndSkipGrace = (stop: () => void): void => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    stop()
+    vi.advanceTimersByTime(2000)
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 describe(execFileAsync, () => {
+  const OPTIONS = {
+    env: process.env,
+    cwd: tmpdir(),
+    maxBuffer: 1024,
+    signal: new AbortController().signal
+  }
+
   test.each([
-    {title: 'that ends on SIGTERM', script: '0'},
+    {
+      title: 'that ends on SIGTERM',
+      script: '0',
+      abort: (stop: () => void) => {
+        stop()
+      }
+    },
     {
       title: 'that ignores SIGTERM',
-      script: "process.on('SIGTERM', () => {})"
+      script: "process.on('SIGTERM', () => {})",
+      abort: stopAndSkipGrace
     }
   ])(
     'stops a process $title under the shells before it rejects',
-    async ({script}) => {
+    async ({script, abort}) => {
       expect.assertions(2)
 
-      const {pid, error} = await abortNested(script)
+      const {pid, error} = await abortNested(script, abort)
       const wasRunning = killIfRunning(pid)
 
       expect(wasRunning).toBe(false)
@@ -129,12 +159,7 @@ describe(execFileAsync, () => {
     expect.assertions(1)
 
     await expect(
-      execFileAsync('sh', ['-c', 'echo out; echo bad >&2; exit 3'], {
-        env: process.env,
-        cwd: tmpdir(),
-        maxBuffer: 1024,
-        signal: new AbortController().signal
-      })
+      execFileAsync('sh', ['-c', 'echo out; echo bad >&2; exit 3'], OPTIONS)
     ).rejects.toMatchObject({
       message: 'Command failed: sh -c echo out; echo bad >&2; exit 3\nbad\n',
       code: 3,
@@ -146,12 +171,11 @@ describe(execFileAsync, () => {
     expect.assertions(1)
 
     await expect(
-      execFileAsync('sh', ['-c', 'while :; do echo xxxxxxxxxxxxxxxx; done'], {
-        env: process.env,
-        cwd: tmpdir(),
-        maxBuffer: 1024,
-        signal: new AbortController().signal
-      })
+      execFileAsync(
+        'sh',
+        ['-c', 'while :; do echo xxxxxxxxxxxxxxxx; done'],
+        OPTIONS
+      )
     ).rejects.toMatchObject({code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'})
   })
 
@@ -159,12 +183,7 @@ describe(execFileAsync, () => {
     expect.assertions(1)
 
     await expect(
-      execFileAsync('no-such-command', [], {
-        env: process.env,
-        cwd: tmpdir(),
-        maxBuffer: 1024,
-        signal: new AbortController().signal
-      })
+      execFileAsync('no-such-command', [], OPTIONS)
     ).rejects.toMatchObject({code: 'ENOENT'})
   })
 
@@ -173,9 +192,7 @@ describe(execFileAsync, () => {
 
     await expect(
       execFileAsync('no-such-command', [], {
-        env: process.env,
-        cwd: tmpdir(),
-        maxBuffer: 1024,
+        ...OPTIONS,
         signal: AbortSignal.abort()
       })
     ).rejects.toMatchObject({name: 'AbortError'})

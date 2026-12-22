@@ -33,7 +33,10 @@ class GitHubDeploymentStatusError extends Schema.TaggedError<
 >()('GitHubDeploymentStatusError', {
   message: Schema.String,
   cause: Schema.Defect()
-}) {}
+}) {
+  static readonly from = (cause: unknown): GitHubDeploymentStatusError =>
+    new GitHubDeploymentStatusError({message: errorMessage(cause), cause})
+}
 
 /**
  * Writes the payload through the same schema `getPayload` decodes it with, so
@@ -107,14 +110,6 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
           })
         }
       })
-      .pipe(
-        Effect.mapError(
-          cause =>
-            new GitHubDeploymentStatusError({
-              message: errorMessage(cause),
-              cause
-            })
-        )
-      )
+      .pipe(Effect.mapError(GitHubDeploymentStatusError.from))
   }
 )

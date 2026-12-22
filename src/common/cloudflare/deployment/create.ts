@@ -4,14 +4,15 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
 import type {PagesDeployment} from '@/common/cloudflare/types.js'
-import type {Deployment} from '@/common/deployment.js'
+import type {Deployment, RecordedDeployment} from '@/common/deployment.js'
 import type {Repo} from '@/common/github/context.js'
 import type {Summary} from '@/common/summary.js'
 
 import {getCloudflareLogEndpoint} from '@/common/cloudflare/api/endpoints.js'
 import {
   deploymentSummaryGitRows,
-  setDeploymentOutputs
+  setDeploymentOutputs,
+  TrackDeployment
 } from '@/common/deployment.js'
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
@@ -21,6 +22,7 @@ import {writeSummary} from '@/common/summary.js'
 import {logVerbatim} from '@/common/utils.js'
 
 import type {DeploymentStatus} from './status.js'
+import type {PagesDeployDetailed} from './wrangler.js'
 
 import {trackCreatedDeployment} from '../created.js'
 import {
@@ -142,11 +144,34 @@ export const pagesDeployment = (
   }
 }
 
-/** Tracks the deployment of this commit that wrangler is about to create. */
-const createCloudflareDeploymentTrack = (
-  endpoint: Parameters<typeof findCloudflareLatestDeployment>[0]
-) =>
-  trackCreatedDeployment(
+/**
+ * What a run cut short records of the deployment wrangler reported, before
+ * Cloudflare is asked about it.
+ */
+const reportedDeployment = (
+  {deployment_id: id, url}: PagesDeployDetailed,
+  {accountId, projectName}: {accountId: string; projectName: string}
+): RecordedDeployment => {
+  const cloudflare = {id, accountId, projectName}
+  const logUrl = getCloudflareLogEndpoint(cloudflare)
+  return {
+    product: 'Cloudflare Pages',
+    id,
+    url: url !== undefined && URL.canParse(url) ? url : logUrl,
+    logUrl,
+    cloudflare
+  }
+}
+
+/**
+ * Tracks the deployment of this commit that wrangler is about to create.
+ * Returns the `onEntry` that tracks the one wrangler reports instead.
+ */
+const createCloudflareDeploymentTrack = Effect.fn(
+  'createCloudflareDeploymentTrack'
+)(function* (endpoint: Parameters<typeof findCloudflareLatestDeployment>[0]) {
+  const track = yield* TrackDeployment
+  yield* trackCreatedDeployment(
     findCloudflareLatestDeployment(endpoint).pipe(
       Effect.map(
         deployment =>
@@ -157,6 +182,10 @@ const createCloudflareDeploymentTrack = (
       )
     )
   )
+  return (entry: PagesDeployDetailed): void => {
+    track(Effect.succeed(reportedDeployment(entry, endpoint)))
+  }
+})
 
 /**
  * Deploys `directory` to the Pages project and waits for Cloudflare to
@@ -186,7 +215,8 @@ export const createCloudflareDeployment = Effect.fn(
   const {repo, branch: contextBranch, sha: commitHash} = yield* GitHubContext
 
   const branch = branchOverride ?? contextBranch
-  yield* createCloudflareDeploymentTrack({accountId, projectName, branch})
+  const endpoint = {accountId, projectName, branch}
+  const onEntry = yield* createCloudflareDeploymentTrack(endpoint)
 
   const {stdout, deploymentId} = yield* wranglerPagesDeploy({
     wranglerVersion,
@@ -196,15 +226,14 @@ export const createCloudflareDeployment = Effect.fn(
     directory,
     branch,
     commitHash,
-    workingDirectory
+    workingDirectory,
+    onEntry
   })
   logVerbatim(stdout)
 
   // Poll the deployment wrangler created until it reaches a terminal stage.
   const {deployment, status} = yield* statusCloudflareDeployment({
-    accountId,
-    projectName,
-    branch,
+    ...endpoint,
     deploymentId
   })
 
@@ -223,11 +252,8 @@ export const createCloudflareDeployment = Effect.fn(
     CreateDeploymentError.from
   )
 
-  /**
-   * A failed, canceled or skipped build fails the step — but only once the
-   * outputs and summary are written, so both still describe it. No comment or
-   * GitHub Deployment records a broken deploy as green.
-   */
+  // Only now, so the outputs and summary still describe a broken build. No
+  // comment or GitHub Deployment records it as green.
   if (status !== 'success') {
     return yield* CreateDeploymentError.buildEnded(status, deployment, {
       accountId,

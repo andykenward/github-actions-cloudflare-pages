@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema'
 
 import type {WranglerOptions} from '@/common/cloudflare/wrangler.js'
 
-import {runWrangler, wranglerEntry} from '@/common/cloudflare/wrangler.js'
+import {runWrangler} from '@/common/cloudflare/wrangler.js'
 
 /**
  * The entry `wrangler preview` writes once the Preview deployment is live.
@@ -72,20 +72,13 @@ export const wranglerWorkers = Effect.fn('wranglerWorkers')(function* ({
     previewName === undefined
       ? [['deploy'], '--name']
       : [['preview', `--name=${previewName}`], '--worker-name']
-  const {stdout, output} = yield* runWrangler(
+  return yield* runWrangler(
     [
       ...command,
       `--tag=${tag}`,
       ...(workerName === undefined ? [] : [`${workerFlag}=${workerName}`])
     ],
     options,
-    contents =>
-      Effect.sync(() => {
-        const entry = wranglerEntry(contents, decodeEntry)
-        if (entry) {
-          onEntry(entry)
-        }
-      })
+    {decode: decodeEntry, onEntry}
   )
-  return {stdout, entry: wranglerEntry(output, decodeEntry)}
 })

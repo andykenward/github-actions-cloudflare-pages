@@ -4,14 +4,9 @@ import {debug} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {RecordedDeployment} from '@/common/deployment.js'
-
-import {TrackDeployment} from '@/common/deployment.js'
-
 import type {WranglerOptions} from '../wrangler.js'
 
-import {getCloudflareLogEndpoint} from '../api/endpoints.js'
-import {PREFIX, runWrangler, wranglerEntry} from '../wrangler.js'
+import {PREFIX, runWrangler} from '../wrangler.js'
 
 /**
  * The entry wrangler writes once it has created a Pages deployment. Only the
@@ -23,62 +18,35 @@ const PagesDeployDetailed = Schema.Struct({
   url: Schema.optional(Schema.String)
 })
 
+export type PagesDeployDetailed = typeof PagesDeployDetailed.Type
+
 const decodeEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(PagesDeployDetailed)
 )
 
 /**
- * What a cancelled run records of the deployment, before Cloudflare is asked
- * about it: `undefined` when wrangler reported none.
- */
-const reportedDeployment = (
-  output: string,
-  {accountId, projectName}: {accountId: string; projectName: string}
-): RecordedDeployment | undefined => {
-  const entry = wranglerEntry(output, decodeEntry)
-  if (entry === undefined) {
-    return undefined
-  }
-  const cloudflare = {id: entry.deployment_id, accountId, projectName}
-  const logUrl = getCloudflareLogEndpoint(cloudflare)
-  const {url} = entry
-  return {
-    product: 'Cloudflare Pages',
-    id: cloudflare.id,
-    url: url !== undefined && URL.canParse(url) ? url : logUrl,
-    logUrl,
-    cloudflare
-  }
-}
-
-/** The deployment id in wrangler's output file contents, if it wrote one. */
-export const deploymentIdFrom = (output: string): string | undefined => {
-  const deploymentId = wranglerEntry(output, decodeEntry)?.deployment_id
-  assert.ok(deploymentId === undefined || deploymentId.length > 0)
-  return deploymentId
-}
-
-/**
  * Runs `wrangler pages deploy`, returning its stdout and the id of the
  * deployment it created. The id comes from wrangler's output file; it is
  * `undefined` when there is none — a `wrangler-version` too old to write it.
+ * `onEntry` gets wrangler's entry however it ended, a cancelled run included.
  */
 export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
   projectName,
   directory,
   branch,
   commitHash,
+  onEntry,
   ...options
 }: WranglerOptions & {
   projectName: string
   directory: string
   branch: string
   commitHash: string
+  onEntry: (entry: PagesDeployDetailed) => void
 }) {
   assert.ok(commitHash.length > 0)
-  const trackDeployment = yield* TrackDeployment
 
-  const {stdout, output} = yield* runWrangler(
+  const {stdout, entry} = yield* runWrangler(
     [
       'pages',
       'deploy',
@@ -90,19 +58,11 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
       `--commit-hash=${commitHash}`
     ],
     options,
-    contents =>
-      Effect.sync(() => {
-        const deployment = reportedDeployment(contents, {
-          accountId: options.accountId,
-          projectName
-        })
-        if (deployment) {
-          trackDeployment(Effect.succeed(deployment))
-        }
-      })
+    {decode: decodeEntry, onEntry}
   )
 
-  const deploymentId = deploymentIdFrom(output)
+  const deploymentId = entry?.deployment_id
+  assert.ok(deploymentId === undefined || deploymentId.length > 0)
   if (deploymentId === undefined) {
     debug(
       `${PREFIX} wrangler reported no deployment id; finding the deployment by commit hash`
