@@ -146,6 +146,15 @@ export type GetPullRequestIdQueryVariables = Exact<{
 
 export type GetPullRequestIdQuery = { readonly repository: { readonly pullRequest: { readonly id: string } | null } | null };
 
+export type GetBranchCommitQueryVariables = Exact<{
+  owner: string;
+  repo: string;
+  qualifiedName: string;
+}>;
+
+
+export type GetBranchCommitQuery = { readonly repository: { readonly ref: { readonly id: string, readonly target: { readonly id: string, readonly oid: string } | null } | null } | null };
+
 export type GetOpenPullRequestsByBranchQueryVariables = Exact<{
   owner: string;
   repo: string;
@@ -271,6 +280,19 @@ export const GetPullRequestIdDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<GetPullRequestIdQuery, GetPullRequestIdQueryVariables>;
+export const GetBranchCommitDocument = new TypedDocumentString(`
+    query GetBranchCommit($owner: String!, $repo: String!, $qualifiedName: String!) {
+  repository(owner: $owner, name: $repo) {
+    ref(qualifiedName: $qualifiedName) {
+      id
+      target {
+        id
+        oid
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<GetBranchCommitQuery, GetBranchCommitQueryVariables>;
 export const GetOpenPullRequestsByBranchDocument = new TypedDocumentString(`
     query GetOpenPullRequestsByBranch($owner: String!, $repo: String!, $headRefName: String!) {
   repository(owner: $owner, name: $repo) {

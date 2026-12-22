@@ -15,6 +15,7 @@ import {CommonInputs} from '@/common/inputs.js'
 import {CommonLayer} from '@/common/layer.js'
 import {
   AddPullRequestCommentDocument,
+  GetBranchCommitDocument,
   GetOpenPullRequestsByBranchDocument,
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
@@ -344,6 +345,60 @@ describe('addComment', () => {
                 head_branch: 'dev',
                 pull_requests: [listed(7, 'dev', 'a'.repeat(40))]
               })
+            })
+          )
+        )
+    )
+
+    it.effect.each([
+      {
+        title: 'deploy without a comment when the branch is at its commit',
+        ref: {id: 'REF_1', target: {id: 'C_1', oid: HEAD_SHA}},
+        error: undefined
+      },
+      {
+        title: 'deploy without a comment when a pushed tag started it',
+        // oxlint-disable-next-line unicorn/no-null
+        ref: null,
+        error: undefined
+      },
+      {
+        title: 'fail when its branch moved on',
+        ref: {id: 'REF_1', target: {id: 'C_1', oid: 'a'.repeat(40)}},
+        error: `This workflow_run is out of date: branch 'master' is no longer at commit ${HEAD_SHA}. Deploy the branch's newest commit instead.`
+      }
+    ])(
+      'should, for a push without a pull request, $title',
+      ({ref, error: expected}) =>
+        Effect.gen(function* () {
+          expect.assertions(1)
+
+          mockApi.interceptGithub(
+            {
+              query: GetBranchCommitDocument,
+              variables: {
+                owner: 'andykenward',
+                repo: 'github-actions-cloudflare-pages',
+                qualifiedName: 'refs/heads/master'
+              }
+            },
+            {data: {repository: {ref}}}
+          )
+
+          const error = yield* comment(mockData, 'success').pipe(
+            Effect.match({
+              onFailure: ({message}) => message,
+              onSuccess: commentId => commentId
+            })
+          )
+
+          expect(error).toBe(expected)
+        }).pipe(
+          Effect.provide(
+            withContext({
+              event: workflowRun({event: 'push', pull_requests: []}),
+              branch: 'master',
+              sha: HEAD_SHA
             })
           )
         )

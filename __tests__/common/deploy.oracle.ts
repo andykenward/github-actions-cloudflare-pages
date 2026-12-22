@@ -42,19 +42,20 @@
  * dispatch of a tag has no candidates, one of a branch looks at the first 100
  * open pull requests on its name, forks' included, and a `workflow_run` that a
  * push started deploys without a comment when its branch has none, not even at
- * a newer commit (Decisions by Andy Kenward, 2026-12-22). A lookup GitHub
- * refuses and a missing GitHub Environment stop the upload and fail the step
- * too. The comment arrives: every comment fits the limit and has every detail
- * line, both URLs among them. Output shown as is: the comment shows wrangler's
- * output unchanged in one code block that nothing in it can close, or not at
- * all when `wrangler-comment-output` is `false`; one that doesn't fit keeps as
- * much of its end as does, never half a character, under a line that says it
- * was cut. The record matches the comment: every deploy that succeeds records
- * one GitHub Deployment, in the environment, with the URL and a success status,
- * holding the posted comment's id, or none when GitHub refused it or gave no
- * id. A refusal only warns ("If posting the comment fails, the step warns and
- * carries on", README.md). A deploy step that fails fails the run with its own
- * reason, and neither comments nor records.
+ * a newer commit, and the branch itself has not moved on either, so an older
+ * build never replaces a newer one (Decisions by Andy Kenward, 2026-12-22). A
+ * lookup GitHub refuses and a missing GitHub Environment stop the upload and
+ * fail the step too. The comment arrives: every comment fits the limit and has
+ * every detail line, both URLs among them. Output shown as is: the comment
+ * shows wrangler's output unchanged in one code block that nothing in it can
+ * close, or not at all when `wrangler-comment-output` is `false`; one that
+ * doesn't fit keeps as much of its end as does, never half a character, under a
+ * line that says it was cut. The record matches the comment: every deploy that
+ * succeeds records one GitHub Deployment, in the environment, with the URL and
+ * a success status, holding the posted comment's id, or none when GitHub
+ * refused it or gave no id. A refusal only warns ("If posting the comment
+ * fails, the step warns and carries on", README.md). A deploy step that fails
+ * fails the run with its own reason, and neither comments nor records.
  *
  * How the oracle knows. A history is this repository's pull requests, those
  * of others that merge its branches, a run, the inputs, wrangler's output and
@@ -78,6 +79,7 @@
  * and the line about a cut by the word "cut", in plain words. A `workflow_run`
  * names no ref type, so one started by pushing a tag isn't told from one for a
  * branch of that name. The deploy step never ends while a lookup is unanswered.
+ * A branch that moves on after GitHub is asked is not seen.
  */
 
 import type {DocumentNode} from 'graphql'
@@ -148,7 +150,12 @@ type History = {
   /** GitHub types the entries of a list of pull requests as nullable. */
   nullEntry: boolean
   pullRequestNumber: number | undefined
-  /** How GitHub answers a pull request lookup. */
+  /**
+   * Where a `workflow_run`'s branch is now. A pushed tag starts one too, named
+   * by the tag, so there may be no such branch.
+   */
+  tip: 'the commit' | 'a newer commit' | 'no branch'
+  /** How GitHub answers a lookup of pull requests, or of that branch. */
   lookup:
     | 'answers'
     | 'refuses'
@@ -321,6 +328,7 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
   ),
   nullEntry: fc.boolean(),
   pullRequestNumber: fc.constantFrom(undefined, undefined, undefined, 1, 2, 9),
+  tip: fc.constantFrom('the commit', 'a newer commit', 'no branch'),
   lookup: fc.constantFrom(
     'answers',
     'answers',
@@ -542,7 +550,7 @@ type Row = {
   candidates: ReadonlyArray<string>
   none: Target
   several: Target | 'the first'
-  /** Whether finding the candidate's id takes a request to GitHub. */
+  /** The request to GitHub it takes: for a candidate's id, or on the branch. */
   asks: 'by number' | 'by branch' | undefined
 }
 
@@ -552,6 +560,10 @@ const NO_MATCH =
   'No pull request found in workflow_run event matching head branch and sha'
 const SEVERAL_MATCHES =
   'Multiple pull requests found in workflow_run event matching head branch and sha'
+
+/** Names the branch and the commit it has left behind. */
+const movedOn = (name: string) =>
+  `branch '${name}' is no longer at commit ${HEAD_SHA}`
 
 const notFound = (number: number | undefined) =>
   `No pull request node id found for pr-number input: ${number}`
@@ -608,16 +620,26 @@ const rowOf = (history: History): Row => {
       }
     }
     case 'workflow_run': {
+      if (event.by === 'push' && headed(event.branch).length === 0) {
+        // Its branch alone says whether the run is out of date.
+        const isBehind =
+          history.lookup === 'answers' && history.tip === 'a newer commit'
+        return {
+          candidates: [],
+          none: isBehind
+            ? {is: 'failure', naming: [movedOn(event.branch)]}
+            : quiet,
+          several: 'the first',
+          asks: 'by branch'
+        }
+      }
       return {
         candidates: headed(event.branch)
           .filter(pull => pull.current)
           .map(({id}) => id),
         // A pull request that has moved on is still the branch's: this run is
         // out of date, and would replace what the newer commit deployed.
-        none:
-          event.by === 'push' && headed(event.branch).length === 0
-            ? quiet
-            : {is: 'failure', naming: [NO_MATCH]},
+        none: {is: 'failure', naming: [NO_MATCH]},
         several: {is: 'failure', naming: [SEVERAL_MATCHES]},
         asks: 'by number'
       }
@@ -663,7 +685,7 @@ const rowTarget = (history: History): Target => {
     return {is: 'failure', naming: [REFUSAL]}
   }
   if (looksUp && lookup !== 'answers') {
-    return event.kind === 'workflow_run' && pullRequestNumber === undefined
+    return asks === 'by number' && pullRequestNumber === undefined
       ? {is: 'failure', naming: ['workflow_run']}
       : none
   }
@@ -803,7 +825,24 @@ const reachOf = (
       event.by !== 'pull_request' &&
       failsFor(NO_MATCH),
     'a push started a workflow_run with none':
-      byEvent && event.by === 'push' && target.is === 'none',
+      byEvent &&
+      event.by === 'push' &&
+      target.is === 'none' &&
+      lookup === 'answers' &&
+      history.tip === 'the commit',
+    'a pushed tag started a workflow_run':
+      byEvent &&
+      event.by === 'push' &&
+      target.is === 'none' &&
+      lookup === 'answers' &&
+      history.tip === 'no branch',
+    'a push started a workflow_run whose branch moved on':
+      byEvent && failsFor(movedOn(event.branch)),
+    'a push started a workflow_run, and the branch lookup is refused':
+      byEvent &&
+      event.by === 'push' &&
+      !pulls.some(isOwnOpen(event.branch)) &&
+      failsFor(REFUSAL),
     'a pull request started a workflow_run with none':
       byEvent && event.by === 'pull_request' && failsFor(NO_MATCH),
     'a closed pull request':
@@ -817,6 +856,8 @@ const reachOf = (
     'a refused lookup': failsFor(REFUSAL),
     'a GitHub Environment that does not exist': failsFor(NO_ENVIRONMENT),
     'a deploy step that fails': target.is === 'deploy failed',
+    'a branch lookup answered without a commit':
+      byEvent && event.by === 'push' && target.is === 'none' && isBare(history),
     'a lookup answered without pull requests':
       isBare(history) &&
       !isForeignHead(history) &&
@@ -882,7 +923,8 @@ const SCHEMA = buildSchema(`
     ): PullRequestConnection!
   }
   type Environment { id: ID! name: String! }
-  type Ref { id: ID! }
+  type Ref { id: ID! name: String! target: GitObject }
+  type GitObject { id: ID! oid: String! }
   type PageInfo { hasNextPage: Boolean! endCursor: String }
   type PullRequestConnection {
     nodes: [PullRequest] totalCount: Int! pageInfo: PageInfo!
@@ -971,8 +1013,38 @@ const answerLookup = ({lookup}: History) => {
   }
 }
 
-/** Whether a query asks for pull requests. */
-const isLookup = (query: string) => /\bpullRequests?\(/u.test(query)
+/**
+ * The ref GitHub finds. A short name finds a branch or a tag; `refs/heads/`
+ * finds only a branch.
+ */
+const answerRef = (history: History, qualifiedName: string) => {
+  const {run: event, tip, lookup} = history
+  const isBranchLookup =
+    event.kind === 'workflow_run' && qualifiedName.startsWith('refs/heads/')
+  if (isBranchLookup) {
+    answerLookup(history)
+    if (lookup === 'refuses twice') {
+      throw refusal('RATE_LIMITED', REFUSAL)
+    }
+    if (lookup === 'has no nodes') {
+      return {id: 'REF_1', name: qualifiedName, target: undefined}
+    }
+    if (
+      lookup !== 'answers' ||
+      tip === 'no branch' ||
+      qualifiedName !== `refs/heads/${event.branch}`
+    ) {
+      return
+    }
+  }
+  const oid = tip === 'a newer commit' ? MOVED_SHA : HEAD_SHA
+  return {id: 'REF_1', name: qualifiedName, target: {id: 'C_1', oid}}
+}
+
+/** Whether a query asks for pull requests, or for a branch on its own. */
+const isLookup = (query: string) =>
+  /\bpullRequests?\(/u.test(query) ||
+  (/\bref\(/u.test(query) && !/\benvironment\(/u.test(query))
 
 /**
  * What is left of a request's `data`. The fields are nullable in GitHub's
@@ -1010,7 +1082,8 @@ const resolvers = (history: History, sent: Sent) => {
           }
           return {id: 'EN_1', name: wanted}
         },
-        ref: {id: 'REF_1'},
+        ref: ({qualifiedName}: {qualifiedName: string}) =>
+          answerRef(history, qualifiedName),
         pullRequest: ({number}: {number: number}) => {
           answerLookup(history)
           if (history.lookup === 'is empty' || isBare(history)) {
@@ -1795,6 +1868,7 @@ const on = (seed: History, given: Partial<History>): History => {
     ...seed,
     crowd: 0,
     pullRequestNumber: undefined,
+    tip: 'the commit',
     lookup: 'answers',
     answer: 'posted',
     commentOutput: true,
@@ -1934,6 +2008,21 @@ const situations: ReadonlyArray<{
     given: {run: workflowRunOf('push')}
   },
   {
+    name: 'a push started a workflow_run, and a newer push came first',
+    enters: ['a push started a workflow_run whose branch moved on'],
+    given: {run: workflowRunOf('push'), tip: 'a newer commit'}
+  },
+  {
+    name: 'a pushed tag started a workflow_run',
+    enters: ['a pushed tag started a workflow_run'],
+    given: {run: workflowRunOf('push'), tip: 'no branch'}
+  },
+  ...(['refuses', 'refuses twice'] as const).map(lookup => ({
+    name: `GitHub ${lookup} to say where a pushed branch is`,
+    enters: ['a push started a workflow_run, and the branch lookup is refused'],
+    given: {run: workflowRunOf('push'), lookup}
+  })),
+  {
     name: 'a pull request started a workflow_run, and moved on',
     enters: ['a pull request started a workflow_run with none'],
     given: {
@@ -2009,6 +2098,13 @@ const situations: ReadonlyArray<{
       })
     )
   ),
+  ...(['has no nodes', 'has no repository', 'has no data'] as const).map(
+    lookup => ({
+      name: `the lookup of a pushed branch ${lookup}`,
+      enters: ['a branch lookup answered without a commit'],
+      given: {run: workflowRunOf('push'), lookup}
+    })
+  ),
   {
     name: 'a dispatch whose list starts with a null',
     enters: ['a dispatch whose list has a null'],
@@ -2047,6 +2143,11 @@ const situations: ReadonlyArray<{
     name: 'GitHub answers the comment with no id',
     enters: ['a comment posted without an id'],
     given: {answer: 'no node'}
+  },
+  {
+    name: 'GitHub answers the comment with no edge',
+    enters: ['a comment posted without an id'],
+    given: {answer: 'no edge'}
   },
   {
     name: 'a dispatch with two of its own',
@@ -2115,7 +2216,7 @@ const constructed = situations.map(({given, ...situation}) => ({
 }))
 
 const LIMITS =
-  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. The deploy step never ends while a lookup is unanswered."
+  "The comment limit is counted in UTF-16 units, GitHub's message says characters. A workflow_run that neither a push nor a pull request started fails with no candidates, as one a pull request started does. GitHub always accepts the deployment. Whether a comment posted without an id warns is not checked. The check reads backtick fences only, and wants the shortest safe one when output is cut; it finds the output by the heading comment.test.ts shows, and the line about a cut by the word cut, in plain words. Pull requests come in the order GitHub lists them. A workflow_run started by pushing a tag named like a branch is not told from one for the branch. A branch that moves on after GitHub is asked is not seen. The deploy step never ends while a lookup is unanswered."
 
 const DECISION = 'Decisions by Andy Kenward (GitHub andykenward), 2026-12-22'
 
@@ -2194,8 +2295,8 @@ oracleProperty({
   id: LAW_TARGET,
   law: {
     statement:
-      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository, among the first 100 GitHub lists on that branch name, forks' included; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment when it lists no pull request of this repository for the branch, not even at another commit, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, whatever started it, as do a lookup GitHub refuses and a GitHub Environment that does not exist; both stop the upload. Any other event fails before the deploy step starts.",
-    authority: `README.md, "Which pull request gets the comment" and "How it works": "If either fails, the upload is stopped and the step fails straight away"; "Any other event fails the step"; __tests__/common/github/comment.test.ts, "should not comment on a closed pull request", for the log line. ${DECISION}: only this repository's pull requests count, a dispatched tag gets no comment, and a workflow_run that a push started deploys without one; the step log says when there was no pull request; a dispatch looks at 100.`,
+      "For every other run, the comment goes to the one pull request of this repository its row names: pr-number's; a pull_request event's own, unless closed; the first open one headed by a dispatched branch of this repository, among the first 100 GitHub lists on that branch name, forks' included; the one a workflow_run lists for its branch and commit; none on a push. With none, pr-number and a workflow_run fail the step and stop the upload, except that a workflow_run a push started deploys without a comment when it lists no pull request of this repository for the branch, not even at another commit, and GitHub doesn't say the branch is now at another commit, and a dispatch, a tag's always, logs a notice; the step log says when there was none to comment on. Several for a workflow_run fail the step, whatever started it, as do a lookup GitHub refuses and a GitHub Environment that does not exist; both stop the upload. Any other event fails before the deploy step starts.",
+    authority: `README.md, "Which pull request gets the comment" and "How it works": "If either fails, the upload is stopped and the step fails straight away"; "Any other event fails the step"; __tests__/common/github/comment.test.ts, "should not comment on a closed pull request", for the log line. ${DECISION}: only this repository's pull requests count, a dispatched tag gets no comment, and a workflow_run that a push started deploys without one, unless its branch has moved on, so an older build never replaces a newer one; the step log says when there was no pull request; a dispatch looks at 100.`,
     limits: LIMITS
   },
   check: checkTarget,
@@ -2219,6 +2320,15 @@ oracleProperty({
       law: LAW_TARGET,
       history: {constructed: 'pr-number 9 of 1'},
       corrupt: observationAs('upload', () => 'finished')
+    },
+    {
+      name: 'deploys an older commit over a newer one',
+      law: LAW_TARGET,
+      history: {
+        constructed:
+          'a push started a workflow_run, and a newer push came first'
+      },
+      corrupt: observationAs('outcome', () => ({ok: true}))
     }
   ]
 })

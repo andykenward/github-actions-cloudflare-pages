@@ -9,6 +9,7 @@ import type {WorkflowEvent} from '@/common/github/workflow-event/types.js'
 import {NAME_LABELS} from '@/common/deployment.js'
 import {
   AddPullRequestCommentDocument,
+  GetBranchCommitDocument,
   GetOpenPullRequestsByBranchDocument,
   GetPullRequestIdDocument
 } from '@/gql/graphql.js'
@@ -103,11 +104,37 @@ type WorkflowRunPayload = Extract<
 >['payload']
 
 /**
+ * Fails when the context branch has moved on from the run's commit: CI for an
+ * older push can finish last, or be re-run, and its build would replace the
+ * newer commit's. A pushed tag starts a run too, and is no branch to compare.
+ */
+const checkBranchCommit = Effect.fn('checkBranchCommit')(function* () {
+  const {repo, branch, sha} = yield* GitHubContext
+  const github = yield* GitHubApi
+
+  const {data} = yield* github.request({
+    query: GetBranchCommitDocument,
+    variables: {
+      owner: repo.owner,
+      repo: repo.repo,
+      // A short name would find a tag as well.
+      qualifiedName: `refs/heads/${branch}`
+    }
+  })
+
+  const commit = data?.repository?.ref?.target?.oid
+  if (commit && commit !== sha) {
+    return yield* new CommentError({
+      message: `This workflow_run is out of date: branch '${branch}' is no longer at commit ${sha}. Deploy the branch's newest commit instead.`
+    })
+  }
+})
+
+/**
  * The single pull request of this repository in the `workflow_run` payload
  * whose head matches the run's branch and sha. A run that a push started may
- * have none, as a push of the default branch does. But when the branch has one
- * at another commit, the run is out of date, and fails: its older build would
- * replace the newer commit's.
+ * have none, as a push of the default branch does. But when the branch, or its
+ * pull request, is at another commit, the run is out of date, and fails.
  */
 const pullRequestToCommentWorkflowRun = Effect.fn(
   'pullRequestToCommentWorkflowRun'
@@ -125,6 +152,7 @@ const pullRequestToCommentWorkflowRun = Effect.fn(
 
   if (!match) {
     if (event === 'push' && branchPullRequests.length === 0) {
+      yield* checkBranchCommit()
       return
     }
     return yield* new CommentError({

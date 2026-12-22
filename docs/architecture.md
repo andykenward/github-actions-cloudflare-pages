@@ -277,7 +277,9 @@ flowchart TD
 
   event -- workflow_run --> match["This repository's pull_requests entries<br/>matching head_branch and head_sha"]
   match -- "exactly one" --> lookup
-  match -- "none, nor at another commit,<br/>and a push started it" --> none
+  match -- "none, nor at another commit,<br/>and a push started it" --> tip{"is head_sha still<br/>the branch's commit?"}
+  tip -- "yes, or no such branch (a tag)" --> none
+  tip -- "no: out of date" --> fail
   match -- "none otherwise, or several" --> fail
 
   event -- "push, anything else" --> none

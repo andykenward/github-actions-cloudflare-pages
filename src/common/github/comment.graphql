@@ -19,6 +19,24 @@ query GetPullRequestId($owner: String!, $repo: String!, $number: Int!) {
   }
 }
 
+# The commit a branch is at now, for a `workflow_run` that a push started.
+# `ref` is null when there is no such branch.
+query GetBranchCommit(
+  $owner: String!
+  $repo: String!
+  $qualifiedName: String!
+) {
+  repository(owner: $owner, name: $repo) {
+    ref(qualifiedName: $qualifiedName) {
+      id
+      target {
+        id
+        oid
+      }
+    }
+  }
+}
+
 # The open pull requests whose head is named `headRefName`, for
 # `workflow_dispatch`. A fork's branch of that name matches too, and GitHub has
 # no filter for it, so the caller skips those (`isCrossRepository`).
