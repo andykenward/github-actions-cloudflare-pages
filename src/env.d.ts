@@ -1,7 +1,7 @@
 declare namespace NodeJS {
   /**
    * The default environment variables that GitHub sets are available to every
-   * step in a workflow. See ["Default environment variables"](https://docs.github.com/en/actions/learn-github-actions/variables#default-environment-variables)
+   * step in a workflow. See ["Default environment variables"](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
    */
   interface ProcessEnv {
     /**

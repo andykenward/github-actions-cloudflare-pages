@@ -34,12 +34,12 @@ export const PollInterval = Context.Reference<Duration.Duration>(
   {defaultValue: () => Duration.seconds(1)}
 )
 
-/** README and `action.yml` document the 10 minutes. */
+/** The README documents the 10 minutes. */
 const POLL_TIMEOUT_MINUTES = 10
 
 /**
- * The ceiling on polling. Without one the action spun until the job timeout
- * killed it.
+ * The ceiling on polling: without one, a build that never finishes would hold
+ * the job until its own timeout.
  */
 export const PollTimeout = Context.Reference<Duration.Duration>(
   'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollTimeout',

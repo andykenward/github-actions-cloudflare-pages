@@ -41,9 +41,8 @@ interface GitHubContextShape {
    */
   tag: boolean
   /**
-   * The commit SHA that triggered the workflow. The value of this commit SHA
-   * depends on the event that triggered the workflow.
-   * For more information, see "Events that trigger workflows."
+   * The commit the run is about: a `workflow_run`'s `head_sha`, or else
+   * `GITHUB_SHA`, whose meaning depends on the event.
    *
    * Example: `ffac537e6cbbf934b08745a378932722df287a53`.
    */
