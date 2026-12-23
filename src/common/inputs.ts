@@ -21,7 +21,10 @@ import {
  */
 const WRANGLER_VERSION_DEFAULT = '4.173.1'
 
-/** Required by the deploy action; the delete action needs them for V1 payloads. */
+/**
+ * The Pages action requires both and the Workers action the account; the
+ * delete action needs them only for V1 payloads.
+ */
 export const cloudflareAccountIdConfig = input(INPUT_KEY_CLOUDFLARE_ACCOUNT_ID)
 export const cloudflareProjectNameConfig = input(
   INPUT_KEY_CLOUDFLARE_PROJECT_NAME
@@ -44,7 +47,7 @@ const WranglerVersion = Schema.Trim.check(
 )
 
 /**
- * Wrangler version the deploy action installs; a blank input gets the default
+ * Wrangler version the deploy actions install; a blank input gets the default
  * too. Declared here, next to the default `bin/sync-versions.ts` maintains.
  */
 export const wranglerVersionConfig = Config.schema(
@@ -60,7 +63,7 @@ const commonConfig = Config.all({
 })
 
 /**
- * Inputs used by both actions: the two API tokens.
+ * Inputs every action uses: the two API tokens.
  *
  * `Effect.provide` builds a layer once per run and shares it with everything
  * that needs it, so the inputs are parsed once without a module-level cache —

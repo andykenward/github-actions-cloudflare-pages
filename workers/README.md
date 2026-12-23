@@ -131,7 +131,7 @@ If the job is cancelled, a check such as the GitHub Environment's fails, or Wran
 
 ## Moving from Pages
 
-Follow [Migrating from Pages to Workers](../delete/README.md#migrating-from-pages-to-workers). Its first step is to upgrade `/delete`: older versions fail on Workers deployments.
+Follow [Migrating from Pages to Workers](../delete/README.md#migrating-from-pages-to-workers). Its first step is to upgrade `/delete`: versions before v3.7.0 fail on Workers deployments.
 
 Deploying to both while you move? Give Workers its own GitHub Environments (e.g. `preview-workers` and `production-workers`). An environment shows its latest deployment's URL as current, so with shared environments whichever product deployed last hides the other.
 

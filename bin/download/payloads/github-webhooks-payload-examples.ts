@@ -9,7 +9,7 @@ import type {
 
 /**
  * Read at runtime: this script runs with plain `node`, which cannot import the
- * generated `…Document` constants (see "`node` vs `tsx`" in CLAUDE.md). The
+ * generated `…Document` constants (see `.claude/rules/tooling.md`). The
  * types above are type-only imports, which node strips.
  */
 const LIST_PAYLOAD_EXAMPLE_FILES = readFileSync(
@@ -82,8 +82,8 @@ const getWebhookExamples = async (folder: string) => {
 /**
  * Script to download GitHub webhook examples JSON files
  * https://github.com/octokit/webhooks/blob/main/payload-examples/README.md
- * Make sure you have a GITHUB_TOKEN environment variable set.
- * Otherwise you will hit the GitHub API rate limit very quickly.
+ * Needs a GITHUB_TOKEN environment variable: GitHub's GraphQL API takes no
+ * anonymous requests.
  */
 const run = async (folder: string) => {
   await getWebhookExamples(folder).then(async json => {

@@ -38,7 +38,7 @@ export type RecordedDeployment = Pick<
 
 /**
  * Called by a deploy step with how to find the deployment it created, should
- * the run be cancelled: before wrangler starts with a lookup on Cloudflare,
+ * the run be cut short: before wrangler starts with a lookup on Cloudflare,
  * which gives `undefined` when there is none, and once wrangler has reported
  * the deployment, with that. The last call counts. `runDeploy` provides it.
  */
