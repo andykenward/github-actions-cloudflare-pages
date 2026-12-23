@@ -22,7 +22,7 @@ inputs:
     description: 'Existing GitHub Environment to record the deployment in, e.g. production or preview. The action cannot create it: create it in the repository settings first.'
     required: true
   cloudflare-worker-name:
-    description: 'Name of the Worker to deploy. Defaults to name in the Wrangler config file.'
+    description: 'Name of the Worker to deploy. Defaults to name in the Wrangler config file. Set it so that a run cut short can find a Preview deployment that Wrangler had not reported yet.'
     required: false
   pr-number:
     description: 'Pull request number to comment on. If not set, it is detected from the event; when no pull request matches, workflow_dispatch deploys without a comment and workflow_run fails, unless a push started it and its branch has no pull request. Deploying pull requests from forks is not supported: the step fails.'

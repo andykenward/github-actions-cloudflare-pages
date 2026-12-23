@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 
-import type {Deployment} from '@/common/deployment.js'
+import type {RecordedDeployment} from '@/common/deployment.js'
+import type {DeploymentStatusState} from '@/gql/graphql.js'
 
+import {errorMessage} from '@/common/errors.js'
 import {
   CreateGitHubDeploymentDocument,
-  CreateGitHubDeploymentStatusDocument,
-  DeploymentStatusState
+  CreateGitHubDeploymentStatusDocument
 } from '@/gql/graphql.js'
 
 import type {Environment} from '../environment.js'
@@ -24,6 +25,19 @@ class GitHubDeploymentError extends Schema.TaggedError<
   {readonly brand: unique symbol}
 >()('GitHubDeploymentError', {message: Schema.String}) {}
 
+/** The GitHub Deployment was created, but GitHub didn't take its status. */
+// oxlint-disable-next-line unicorn/throw-new-error
+class GitHubDeploymentStatusError extends Schema.TaggedError<
+  GitHubDeploymentStatusError,
+  {readonly brand: unique symbol}
+>()('GitHubDeploymentStatusError', {
+  message: Schema.String,
+  cause: Schema.Defect()
+}) {
+  static readonly from = (cause: unknown): GitHubDeploymentStatusError =>
+    new GitHubDeploymentStatusError({message: errorMessage(cause), cause})
+}
+
 /**
  * Writes the payload through the same schema `getPayload` decodes it with, so
  * the two cannot drift.
@@ -31,24 +45,25 @@ class GitHubDeploymentError extends Schema.TaggedError<
 const encodePayload = Schema.encodeSync(Schema.fromJsonString(Payload))
 
 /**
- * Creates the GitHub Deployment for `deployment` in `environment`, then marks
- * it `SUCCESS`. Its payload records the Cloudflare deployment and the comment,
+ * Creates the GitHub Deployment for `deployment` in `environment`, then gives
+ * it the status `state`. Its payload records the Cloudflare deployment and the comment,
  * which is how the delete action later finds both.
  */
 export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
   function* ({
     deployment: {product, id, url, logUrl, cloudflare},
     commentId,
-    environment: {name, refId}
+    environment: {name, refId},
+    state
   }: {
-    deployment: Deployment
-    commentId: string | undefined
+    deployment: RecordedDeployment
+    commentId?: string | undefined
     environment: Environment
+    state: DeploymentStatusState
   }) {
-    assert.ok(id.length > 0)
-    // The description names `id`; the delete action finds `cloudflare.id`.
+    // The description names `id`; the delete action finds `cloudflare.id`,
+    // which the payload's schema refuses to write empty.
     assert.equal(cloudflare.id, id)
-    assert.ok(refId.length > 0)
     assert.ok(URL.canParse(url))
     assert.ok(URL.canParse(logUrl))
 
@@ -81,17 +96,19 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
       })
     }
 
-    yield* github.request({
-      query: CreateGitHubDeploymentStatusDocument,
-      variables: {
-        input: deploymentStatusInput({
-          deploymentId: gitHubDeploymentId,
-          environment: name,
-          url,
-          logUrl,
-          state: DeploymentStatusState.Success
-        })
-      }
-    })
+    yield* github
+      .request({
+        query: CreateGitHubDeploymentStatusDocument,
+        variables: {
+          input: deploymentStatusInput({
+            deploymentId: gitHubDeploymentId,
+            environment: name,
+            url,
+            logUrl,
+            state
+          })
+        }
+      })
+      .pipe(Effect.mapError(GitHubDeploymentStatusError.from))
   }
 )

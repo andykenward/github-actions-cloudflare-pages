@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema'
 
 import type {WranglerOptions} from '@/common/cloudflare/wrangler.js'
 
-import {runWrangler, wranglerEntry} from '@/common/cloudflare/wrangler.js'
+import {runWrangler} from '@/common/cloudflare/wrangler.js'
 
 /**
  * The entry `wrangler preview` writes once the Preview deployment is live.
@@ -49,17 +49,20 @@ const decodeEntry = Schema.decodeUnknownOption(
  * that Preview and deploying to it — or else `wrangler deploy`, which
  * deploys to production. `workerName` `undefined` leaves the Worker to the
  * Wrangler config file's `name`; `tag` labels the version. Returns stdout
- * and the command's entry, `undefined` when wrangler wrote none.
+ * and the command's entry, `undefined` when wrangler wrote none. `onEntry`
+ * gets the entry however wrangler ended, a cancelled run included.
  */
 export const wranglerWorkers = Effect.fn('wranglerWorkers')(function* ({
   previewName,
   workerName,
   tag,
+  onEntry,
   ...options
 }: WranglerOptions & {
   previewName: string | undefined
   workerName: string | undefined
   tag: string
+  onEntry: (entry: PreviewEntry | DeployEntry) => void
 }) {
   assert.ok(tag.length > 0)
   assert.ok(previewName === undefined || previewName.length > 0)
@@ -69,13 +72,13 @@ export const wranglerWorkers = Effect.fn('wranglerWorkers')(function* ({
     previewName === undefined
       ? [['deploy'], '--name']
       : [['preview', `--name=${previewName}`], '--worker-name']
-  const {stdout, output} = yield* runWrangler(
+  return yield* runWrangler(
     [
       ...command,
       `--tag=${tag}`,
       ...(workerName === undefined ? [] : [`${workerFlag}=${workerName}`])
     ],
-    options
+    options,
+    {decode: decodeEntry, onEntry}
   )
-  return {stdout, entry: wranglerEntry(output, decodeEntry)}
 })

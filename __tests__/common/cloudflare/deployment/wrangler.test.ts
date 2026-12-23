@@ -6,80 +6,29 @@ import {debug, info} from '@actions/core'
 import {it} from '@effect/vitest'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Redacted from 'effect/Redacted'
-import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, vi} from 'vitest'
 
 import type * as utils from '@/common/utils.js'
-import type {ExecFileOptions} from '@/tests/helpers/wrangler.js'
 
-import {
-  deploymentIdFrom,
-  wranglerPagesDeploy
-} from '@/common/cloudflare/deployment/wrangler.js'
+import {wranglerPagesDeploy} from '@/common/cloudflare/deployment/wrangler.js'
 import {WranglerTimeout} from '@/common/cloudflare/wrangler.js'
 import {execFileAsync} from '@/common/utils.js'
+import {wranglerOutput} from '@/fixtures/wrangler-workers.js'
 import {
   MOCK_ACCOUNT_ID,
   MOCK_DEPLOYMENT_ID,
   MOCK_PROJECT_NAME
 } from '@/tests/helpers/api.js'
-import {wranglerReporting} from '@/tests/helpers/wrangler.js'
+import {wranglerCancelled, wranglerReporting} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@/common/utils.js'))
 vi.mock(import('@actions/core'))
 vi.mock(import('node:fs/promises'), async importOriginal => {
   const original = await importOriginal()
   return {...original, rm: vi.fn(original.rm)}
-})
-
-const line = (entry: object): string => `${JSON.stringify(entry)}\n`
-
-describe(deploymentIdFrom, () => {
-  test('returns the id from the pages-deploy-detailed entry', () => {
-    expect.assertions(1)
-
-    const output =
-      line({type: 'wrangler-session', version: 1}) +
-      line({
-        type: 'pages-deploy-detailed',
-        version: 1,
-        pages_project: 'project',
-        deployment_id: 'deployment-id',
-        url: 'https://example.pages.dev'
-      })
-
-    expect(deploymentIdFrom(output)).toBe('deployment-id')
-  })
-
-  test('reads Windows line endings', () => {
-    expect.assertions(1)
-
-    const output =
-      line({type: 'wrangler-session', version: 1}).replace('\n', '\r\n') +
-      line({type: 'pages-deploy-detailed', version: 1, deployment_id: 'id'})
-
-    expect(deploymentIdFrom(output)).toBe('id')
-  })
-
-  test('returns undefined when wrangler wrote no such entry', () => {
-    expect.assertions(2)
-
-    expect(deploymentIdFrom('')).toBeUndefined()
-    expect(
-      deploymentIdFrom(line({type: 'wrangler-session', version: 1}))
-    ).toBeUndefined()
-  })
-
-  test('skips lines that are not JSON', () => {
-    expect.assertions(1)
-
-    const output =
-      '{not json\n' +
-      line({type: 'pages-deploy-detailed', deployment_id: 'deployment-id'})
-
-    expect(deploymentIdFrom(output)).toBe('deployment-id')
-  })
 })
 
 const DEPLOY_ARGS = {
@@ -90,7 +39,8 @@ const DEPLOY_ARGS = {
   directory: 'mock-directory',
   branch: 'mock-branch',
   commitHash: 'mock-sha',
-  workingDirectory: ''
+  workingDirectory: '',
+  onEntry: () => {}
 }
 
 // `Effect.fn` returns an anonymous function, so the title is a string.
@@ -120,7 +70,7 @@ describe('wranglerPagesDeploy', () => {
         vi.mocked(execFileAsync).mockImplementationOnce(
           wranglerReporting(MOCK_DEPLOYMENT_ID, file => {
             outputFile = file
-          }) as never
+          })
         )
 
         const result = yield* wranglerPagesDeploy(DEPLOY_ARGS)
@@ -170,11 +120,7 @@ describe('wranglerPagesDeploy', () => {
       )
       const size = 2 * 1024 * 1024
       // A real child process, run with the options wrangler gets.
-      vi.mocked(execFileAsync).mockImplementationOnce(((
-        _file: string,
-        _args: ReadonlyArray<string>,
-        options: ExecFileOptions
-      ) =>
+      vi.mocked(execFileAsync).mockImplementationOnce((_file, _args, options) =>
         execFileAsyncReal(
           process.execPath,
           [
@@ -182,12 +128,46 @@ describe('wranglerPagesDeploy', () => {
             `const output = 'x'.repeat(${size}); process.stdout.write(output); process.stderr.write(output)`
           ],
           {...options, cwd: runnerTemp}
-        )) as never)
+        )
+      )
 
       const {stdout} = yield* wranglerPagesDeploy(DEPLOY_ARGS)
 
       expect(stdout).toHaveLength(size)
       expect(info).toHaveBeenCalledWith('x'.repeat(size))
+    })
+  })
+
+  it.live('when interrupted, waits for wrangler to end, then reports', () => {
+    vi.stubEnv('RUNNER_TEMP', runnerTemp)
+
+    return Effect.gen(function* () {
+      expect.assertions(1)
+
+      const started = Promise.withResolvers<void>()
+      const entry = {
+        type: 'pages-deploy-detailed',
+        deployment_id: MOCK_DEPLOYMENT_ID
+      }
+      const events: Array<unknown> = []
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerCancelled(wranglerOutput(entry), started.resolve, () => {
+          events.push('ended')
+        })
+      )
+
+      const fiber = yield* Effect.forkChild(
+        wranglerPagesDeploy({
+          ...DEPLOY_ARGS,
+          onEntry: reported => {
+            events.push(reported)
+          }
+        })
+      )
+      yield* Effect.promise(() => started.promise)
+      yield* Fiber.interrupt(fiber)
+
+      expect(events).toStrictEqual(['ended', entry])
     })
   })
 
@@ -198,14 +178,12 @@ describe('wranglerPagesDeploy', () => {
       expect.assertions(1)
 
       // A directory where the file should be: `EISDIR` on read, not `ENOENT`.
-      vi.mocked(execFileAsync).mockImplementationOnce((async (
-        _file: string,
-        _args: ReadonlyArray<string>,
-        {env}: {env: NodeJS.ProcessEnv}
-      ) => {
-        await mkdir(env['WRANGLER_OUTPUT_FILE_PATH'] ?? '')
-        return {stdout: 'success', stderr: ''}
-      }) as never)
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        async (_file, _args, {env}) => {
+          await mkdir(env['WRANGLER_OUTPUT_FILE_PATH'] ?? '')
+          return {stdout: 'success', stderr: ''}
+        }
+      )
 
       const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
 
@@ -226,7 +204,7 @@ describe('wranglerPagesDeploy', () => {
         expect.assertions(2)
 
         vi.mocked(execFileAsync).mockImplementationOnce(
-          wranglerReporting(MOCK_DEPLOYMENT_ID, () => {}) as never
+          wranglerReporting(MOCK_DEPLOYMENT_ID)
         )
         vi.mocked(rm).mockRejectedValueOnce(new Error('EBUSY: resource busy'))
 
@@ -247,35 +225,24 @@ describe('wranglerPagesDeploy', () => {
     Effect.gen(function* () {
       expect.assertions(2)
 
-      let signal: AbortSignal | undefined
-      vi.mocked(execFileAsync).mockImplementationOnce(((
-        _file: string,
-        _args: ReadonlyArray<string>,
-        options: {signal: AbortSignal}
-      ) => {
-        signal = options.signal
-        // A stuck upload: settles only when aborted.
-        return new Promise((_resolve, reject) => {
-          options.signal.addEventListener('abort', () =>
-            reject(new Error('aborted'))
-          )
-        })
-      }) as never)
+      const onEnd = vi.fn<() => void>()
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        wranglerCancelled('', () => {}, onEnd)
+      )
 
       const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
 
       expect(error).toMatchObject({
-        _tag: 'WranglerError',
+        _tag: 'WranglerTimeoutError',
         message: 'Wrangler: timed out after 50ms'
       })
-      expect(signal?.aborted).toBe(true)
+      expect(onEnd).toHaveBeenCalledTimes(1)
     }).pipe(Effect.provide(Layer.succeed(WranglerTimeout, Duration.millis(50))))
   )
 
   it.effect.each([
     {
-      // What `execFile` rejects with: an `Error` whose message prepends the
-      // command line, plus the process's stderr.
+      // A command that fails: the message prepends the command line.
       title: 'prefers stderr to the command-line message',
       rejection: Object.assign(new Error('Command failed: npx wrangler …'), {
         stderr: '✘ [ERROR] A request to the Cloudflare API failed.'
@@ -283,18 +250,22 @@ describe('wranglerPagesDeploy', () => {
       message: '✘ [ERROR] A request to the Cloudflare API failed.'
     },
     {
-      // A spawn failure (e.g. `npx` missing) carries an empty stderr.
       title: 'falls back to the Error message when stderr is empty',
-      rejection: Object.assign(new Error('spawn npx ENOENT'), {stderr: ''}),
+      rejection: Object.assign(new Error('Command failed: npx wrangler …'), {
+        stderr: ''
+      }),
+      message: 'Command failed: npx wrangler …'
+    },
+    {
+      title: 'falls back to the Error message when npx is missing',
+      rejection: Object.assign(new Error('spawn npx ENOENT'), {code: 'ENOENT'}),
       message: 'spawn npx ENOENT'
     },
     {
-      // The stderr is cut off at the limit, so it can't say what went wrong.
-      title: 'says so when Node stopped wrangler for writing too much',
-      rejection: Object.assign(
-        new RangeError('stderr maxBuffer length exceeded'),
-        {code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stderr: '▲ [WARNING] …'}
-      ),
+      title: 'says so when wrangler was stopped for writing too much',
+      rejection: Object.assign(new RangeError('maxBuffer length exceeded'), {
+        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      }),
       message:
         'Wrangler: stopped after writing more than 67108864 bytes of output'
     },

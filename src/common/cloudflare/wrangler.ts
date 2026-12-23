@@ -10,6 +10,7 @@ import * as Arr from 'effect/Array'
 import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import {pipe} from 'effect/Function'
 import * as Option from 'effect/Option'
 import * as Predicate from 'effect/Predicate'
@@ -17,7 +18,7 @@ import * as Schema from 'effect/Schema'
 
 import {errorMessage} from '@/common/errors.js'
 import {secret} from '@/common/inputs.js'
-import {execFileAsync, logVerbatim} from '@/common/utils.js'
+import {execFileAsync, hasCode, logVerbatim} from '@/common/utils.js'
 
 export const CLOUDFLARE_API_TOKEN = 'CLOUDFLARE_API_TOKEN'
 export const CLOUDFLARE_ACCOUNT_ID = 'CLOUDFLARE_ACCOUNT_ID'
@@ -38,7 +39,7 @@ export const PREFIX = `Wrangler:`
 const WRANGLER_TIMEOUT_MINUTES = 30
 
 /**
- * The most wrangler may write to stdout, and to stderr, before Node kills it.
+ * The most wrangler may write to stdout, and to stderr, before it is stopped.
  * Node's default is 1 MiB, which a build with many warnings can pass; 64 MiB
  * is far beyond any real output and still bounds this process's memory.
  */
@@ -50,11 +51,6 @@ export const WranglerTimeout = Context.Reference<Duration.Duration>(
   {defaultValue: () => Duration.minutes(WRANGLER_TIMEOUT_MINUTES)}
 )
 
-/** Node killed the child because stdout or stderr passed `maxBuffer`. */
-const isOutputSizeExceeded = (cause: unknown): boolean =>
-  Predicate.hasProperty(cause, 'code') &&
-  cause.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-
 // oxlint-disable-next-line unicorn/throw-new-error
 class WranglerError extends Schema.TaggedError<
   WranglerError,
@@ -64,14 +60,12 @@ class WranglerError extends Schema.TaggedError<
   cause: Schema.Defect()
 }) {
   /**
-   * Wrangler's own stderr is the message when there is one: a rejected
-   * `execFile` carries it, and its `Error` message only prepends the command
-   * line. A spawn failure has an empty stderr, so its `Error` message
-   * (e.g. `ENOENT`) is used instead. So it is when Node killed wrangler for
-   * writing too much: the cut-off stderr would hide why.
+   * Wrangler's own stderr is the message when it failed and wrote one: the
+   * `Error` message only prepends the command line. Any other rejection (a
+   * spawn failure, too much output) carries no stderr.
    */
   static readonly from = (cause: unknown): WranglerError => {
-    if (isOutputSizeExceeded(cause)) {
+    if (hasCode(cause, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) {
       return new WranglerError({
         message: `${PREFIX} stopped after writing more than ${WRANGLER_OUTPUT_SIZE_MAX} bytes of output`,
         cause
@@ -90,6 +84,19 @@ class WranglerError extends Schema.TaggedError<
     return new WranglerError({message: `${PREFIX} unknown error`, cause})
   }
 }
+
+/**
+ * Wrangler ran for `WranglerTimeout` and was stopped. Its own tag, because it
+ * says nothing about what was deployed by then: `runDeploy` looks.
+ */
+// oxlint-disable-next-line unicorn/throw-new-error
+class WranglerTimeoutError extends Schema.TaggedError<
+  WranglerTimeoutError,
+  {readonly brand: unique symbol}
+>()('WranglerTimeoutError', {
+  message: Schema.String,
+  cause: Schema.Defect()
+}) {}
 
 /**
  * The first entry in wrangler's output file contents that `decode` accepts,
@@ -130,10 +137,6 @@ const outputDirectory = Effect.acquireRelease(
     )
 )
 
-/** `ENOENT`: the file was never written. */
-const isNoEntry = (cause: unknown): boolean =>
-  Predicate.hasProperty(cause, 'code') && cause.code === 'ENOENT'
-
 /**
  * The child's environment. The credentials are scoped to the wrangler child
  * process, never assigned onto the global `process.env`, where the Cloudflare
@@ -165,7 +168,7 @@ const runWranglerOutput = (
     catch: WranglerError.from
   }).pipe(
     Effect.catch(error =>
-      isNoEntry(error.cause) ? Effect.succeed('') : Effect.fail(error)
+      hasCode(error.cause, 'ENOENT') ? Effect.succeed('') : Effect.fail(error)
     )
   )
 
@@ -177,56 +180,98 @@ export type WranglerOptions = {
   workingDirectory: string
 }
 
-/**
- * Runs a wrangler command with `npx`, returning its stdout and the contents
- * of its output file: one JSON object per line, empty when it wrote none.
- */
-export const runWrangler = Effect.fn('runWrangler')(function* (
+/** Runs the command, for at most `WranglerTimeout`. */
+const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
   commandArguments: ReadonlyArray<string>,
-  {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions
+  {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions,
+  outputFile: string
 ) {
-  assert.ok(wranglerVersion.length > 0)
-  assert.ok(commandArguments.length > 0)
-
-  const outputFile = path.join(yield* outputDirectory, 'output.jsonl')
-  // The child resolves the path from its own `cwd`, so it must be absolute.
-  assert.ok(path.isAbsolute(outputFile))
   const wranglerTimeout = yield* WranglerTimeout
+  let running: ReturnType<typeof execFileAsync> | undefined
 
   // Not wrangler's programmatic API: at 8 MB+ it can't be tree-shaken.
-  const {stdout, stderr} = yield* Effect.tryPromise({
-    try: signal =>
-      execFileAsync(
+  return yield* Effect.tryPromise({
+    try: signal => {
+      running = execFileAsync(
         'npx',
         [`wrangler@${wranglerVersion}`, ...commandArguments],
         {
           env: runWranglerEnvironment(apiToken, accountId, outputFile),
           cwd: workingDirectory,
           maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
-          /** Interrupting the deploy (e.g. a failed check) kills wrangler. */
+          /** Interrupting the deploy (e.g. a failed check) stops wrangler. */
           signal
         }
-      ),
+      )
+      return running
+    },
     catch: WranglerError.from
   }).pipe(
-    // The interrupt aborts `signal`, which kills the child.
+    // An interrupt aborts `signal` but doesn't wait: until wrangler has ended
+    // it may still upload, and still write what it deployed.
+    Effect.onInterrupt(() =>
+      Effect.promise(() => Promise.allSettled([running]))
+    ),
     Effect.timeout(wranglerTimeout),
     Effect.catchTag(
       'TimeoutError',
       cause =>
-        new WranglerError({
+        new WranglerTimeoutError({
           message: `${PREFIX} timed out after ${Duration.format(wranglerTimeout)}`,
           cause
         })
     )
   )
+})
+
+/**
+ * Runs a wrangler command with `npx`, returning its stdout and the entry of
+ * its output file that `decode` accepts, `undefined` when it wrote none.
+ * `onEntry` gets that entry however wrangler ended. A cancelled run has no
+ * other way to learn what was deployed, so nothing interrupts the steps
+ * between wrangler's end and that call.
+ */
+export const runWrangler = Effect.fn('runWrangler')(function* <A>(
+  commandArguments: ReadonlyArray<string>,
+  options: WranglerOptions,
+  {
+    decode,
+    onEntry
+  }: {
+    decode: (line: string) => Option.Option<A>
+    onEntry: (entry: A) => void
+  }
+) {
+  assert.ok(options.wranglerVersion.length > 0)
+  assert.ok(commandArguments.length > 0)
+
+  const outputFile = path.join(yield* outputDirectory, 'output.jsonl')
+  // The child resolves the path from its own `cwd`, so it must be absolute.
+  assert.ok(path.isAbsolute(outputFile))
+
+  const [ended, read] = yield* Effect.uninterruptibleMask(restore =>
+    Effect.gen(function* () {
+      const processExit = yield* Effect.exit(
+        restore(runWranglerProcess(commandArguments, options, outputFile))
+      )
+      const entryExit = yield* runWranglerOutput(outputFile).pipe(
+        Effect.map(output => wranglerEntry(output, decode)),
+        Effect.exit
+      )
+      if (Exit.isSuccess(entryExit) && entryExit.value !== undefined) {
+        onEntry(entryExit.value)
+      }
+      return [processExit, entryExit] as const
+    })
+  )
+  const {stdout, stderr} = yield* ended
 
   // Wrangler's warnings go to stderr, which a successful run otherwise drops.
   if (stderr !== '') {
     logVerbatim(stderr)
   }
 
-  const output = yield* runWranglerOutput(outputFile)
+  const entry = yield* read
 
-  return {stdout, output}
+  return {stdout, entry}
 }, Effect.scoped)

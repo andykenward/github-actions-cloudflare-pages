@@ -153,10 +153,40 @@ export type Workers_messages = globalThis.ReadonlyArray<
   } & {readonly [x: string]: Schema.Json}
 >
 
-export type Workers_api_response_common = {
-  readonly errors: Workers_messages
-  readonly messages: Workers_messages
-  readonly success: true
+export type Workers_Preview = {
+  readonly created_on: string
+  readonly deployed_on?: string | null
+  readonly id: string
+  readonly logpush: boolean
+  readonly name: string
+  readonly observability: {
+    readonly enabled?: boolean
+    readonly head_sampling_rate?: number
+    readonly issues?:
+      | ({readonly enabled?: boolean} & {readonly [x: string]: Schema.Json})
+      | null
+    readonly logs?: {
+      readonly destinations?: globalThis.ReadonlyArray<string>
+      readonly enabled?: boolean
+      readonly head_sampling_rate?: number
+      readonly invocation_logs?: boolean
+      readonly persist?: boolean
+    } & {readonly [x: string]: Schema.Json}
+    readonly redact_query_string?: boolean
+    readonly traces?: {
+      readonly destinations?: globalThis.ReadonlyArray<string>
+      readonly enabled?: boolean
+      readonly head_sampling_rate?: number
+      readonly persist?: boolean
+    } & {readonly [x: string]: Schema.Json}
+  } & {readonly [x: string]: Schema.Json}
+  readonly slug: string
+  readonly tags: globalThis.ReadonlyArray<string>
+  readonly tail_consumers: globalThis.ReadonlyArray<
+    {readonly name: string} & {readonly [x: string]: Schema.Json}
+  >
+  readonly updated_on: string
+  readonly urls: globalThis.ReadonlyArray<string>
 } & {readonly [x: string]: Schema.Json}
 
 export type Workers_api_response_common_failure = {
@@ -173,6 +203,12 @@ export type Workers_api_response_common_failure = {
   readonly messages: Workers_messages
   readonly result: null
   readonly success: false
+} & {readonly [x: string]: Schema.Json}
+
+export type Workers_api_response_common = {
+  readonly errors: Workers_messages
+  readonly messages: Workers_messages
+  readonly success: true
 } & {readonly [x: string]: Schema.Json}
 
 export type Workers_assets = {
@@ -836,6 +872,21 @@ export type PagesDeploymentDeleteDeployment200 = {
 export type PagesDeploymentDeleteDeployment4XX =
   Pages_api_response_common_failure
 
+export type WorkersPreviewsGetPathParams = {
+  readonly account_id: Workers_identifier
+  readonly worker_id: string
+  readonly preview_id: string
+}
+
+export type WorkersPreviewsGet200 = {
+  readonly errors: Workers_messages
+  readonly messages: Workers_messages
+  readonly success: true
+  readonly result: Workers_Preview
+} & {readonly [x: string]: Schema.Json}
+
+export type WorkersPreviewsGet4XX = Workers_api_response_common_failure
+
 export type WorkersPreviewsDeleteParams = {readonly force?: boolean}
 
 export type WorkersPreviewsDeletePathParams = {
@@ -1172,6 +1223,32 @@ export const make = <E, R>(
           )
         )
       ),
+    workersPreviewsGet: (
+      accountId,
+      workerId,
+      previewId,
+      options: Parameters<Cloudflare['workersPreviewsGet']>[3]
+    ) =>
+      __makePathRequest(
+        HttpClientRequest.get,
+        [accountId, workerId, previewId],
+        () =>
+          '/accounts/' +
+          __encodePathParam('account_id', accountId, 'simple', false) +
+          '/workers/workers/' +
+          __encodePathParam('worker_id', workerId, 'simple', false) +
+          '/previews/' +
+          __encodePathParam('preview_id', previewId, 'simple', false) +
+          ''
+      ).pipe(
+        Effect.flatMap(request =>
+          request.pipe(
+            onRequest(options?.config)(['2xx'], {
+              '4xx': 'WorkersPreviewsGet4XX'
+            })
+          )
+        )
+      ),
     workersPreviewsDelete: (
       accountId,
       workerId,
@@ -1396,6 +1473,37 @@ export interface Cloudflare<E = HttpClientError.HttpClientError, R = never> {
           'PagesDeploymentDeleteDeployment4XX',
           PagesDeploymentDeleteDeployment4XX
         >,
+      R
+    >
+  }
+  /**
+   * Get Preview
+   *
+   * Get details about a specific Preview.
+   */
+  readonly workersPreviewsGet: {
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: WorkersPreviewsGetPathParams['account_id'],
+      workerId: WorkersPreviewsGetPathParams['worker_id'],
+      previewId: WorkersPreviewsGetPathParams['preview_id'],
+      options: {readonly config: Config}
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsGet200, Config>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<'WorkersPreviewsGet4XX', WorkersPreviewsGet4XX>,
+      R
+    >
+    <Config extends OperationConfig | undefined = undefined>(
+      accountId: WorkersPreviewsGetPathParams['account_id'],
+      workerId: WorkersPreviewsGetPathParams['worker_id'],
+      previewId: WorkersPreviewsGetPathParams['preview_id'],
+      options: {readonly config?: Config | undefined} | undefined
+    ): Effect.Effect<
+      WithOptionalResponse<WorkersPreviewsGet200, Config | undefined>,
+      | E
+      | HttpClientError.HttpClientError
+      | CloudflareError<'WorkersPreviewsGet4XX', WorkersPreviewsGet4XX>,
       R
     >
   }

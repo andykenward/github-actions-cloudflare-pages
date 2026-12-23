@@ -12,7 +12,10 @@ import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
 import {DeployLayer, run} from '@/deploy/main.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
+import {
+  DeploymentStatusState,
+  GetEnvironmentAndRefDocument
+} from '@/gql/graphql.js'
 import {INPUT_KEY_WRANGLER_COMMENT_OUTPUT} from '@/input-keys'
 import RESPONSE_DEPLOYMENTS from '@/responses/api.cloudflare.com/pages/deployments/deployments.response.json' with {type: 'json'}
 import {
@@ -21,6 +24,8 @@ import {
   setMockApi
 } from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
+import {NoLookupDelay} from '@/tests/helpers/layers.js'
+import {wranglerCancelled} from '@/tests/helpers/wrangler.js'
 
 vi.mock(import('@actions/core'))
 vi.mock(import('@/common/utils.js'))
@@ -126,7 +131,8 @@ describe('deploy', () => {
               name: 'unlike-dev (Preview)',
               id: 'EN_kwDOJn0nrM5D_l8n',
               refId: REF_ID
-            }
+            },
+            state: DeploymentStatusState.Success
           })
         }).pipe(Effect.provide(DeployLayer))
       )
@@ -183,21 +189,11 @@ describe('deploy', () => {
         const {promise: wranglerStarted, resolve: startWrangler} =
           Promise.withResolvers<void>()
 
-        let signal: AbortSignal | undefined
-        vi.mocked(execFileAsync).mockImplementationOnce(((
-          _file: string,
-          _args: ReadonlyArray<string>,
-          options: {signal: AbortSignal}
-        ) => {
-          signal = options.signal
-          startWrangler()
-          // A long upload: settles only when aborted.
-          return new Promise((_resolve, reject) => {
-            options.signal.addEventListener('abort', () =>
-              reject(new Error('aborted'))
-            )
-          })
-        }) as never)
+        // A long upload: ends only when stopped.
+        const onEnd = vi.fn<() => void>()
+        vi.mocked(execFileAsync).mockImplementationOnce(
+          wranglerCancelled('', startWrangler, onEnd)
+        )
 
         /**
          * Answers the environment check only once wrangler is running, so the
@@ -222,9 +218,13 @@ describe('deploy', () => {
           expect(error.message).toBe(
             'GitHub Environment: Not created for mock-github-environment'
           )
-          expect(signal?.aborted).toBe(true)
+          expect(onEnd).toHaveBeenCalledTimes(1)
           expect(addComment).not.toHaveBeenCalled()
-        }).pipe(Effect.provide(gitHubApi), Effect.provide(DeployLayer))
+        }).pipe(
+          Effect.provide(NoLookupDelay),
+          Effect.provide(gitHubApi),
+          Effect.provide(DeployLayer)
+        )
       })
 
       it.effect(

@@ -8,7 +8,10 @@ import {addComment} from '@/common/github/comment.js'
 import {createGitHubDeployment} from '@/common/github/deployment/create.js'
 import {execFileAsync} from '@/common/utils.js'
 import {PREVIEW_ENTRY, wranglerOutput} from '@/fixtures/wrangler-workers.js'
-import {GetEnvironmentAndRefDocument} from '@/gql/graphql.js'
+import {
+  DeploymentStatusState,
+  GetEnvironmentAndRefDocument
+} from '@/gql/graphql.js'
 import {INPUT_KEY_CLOUDFLARE_ENVIRONMENT} from '@/input-keys'
 import {setMockApi} from '@/tests/helpers/api.js'
 import {stubInputEnv} from '@/tests/helpers/inputs.js'
@@ -80,7 +83,8 @@ describe('workers', () => {
           name: 'preview',
           id: 'EN_kwDOJn0nrM5D_l8n',
           refId: REF_ID
-        }
+        },
+        state: DeploymentStatusState.Success
       })
     }).pipe(Effect.provide(WorkersLayer))
   })

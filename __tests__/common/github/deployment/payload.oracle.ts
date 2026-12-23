@@ -95,7 +95,10 @@ import type * as InputsModule from '@/common/inputs.js'
 
 import {errorMessage} from '@/common/errors.js'
 import {GitHubContext} from '@/common/github/context.js'
-import {CreateGitHubDeploymentDocument} from '@/gql/graphql.js'
+import {
+  CreateGitHubDeploymentDocument,
+  DeploymentStatusState
+} from '@/gql/graphql.js'
 import {
   INPUT_KEY_CLOUDFLARE_ACCOUNT_ID,
   INPUT_KEY_CLOUDFLARE_PROJECT_NAME
@@ -869,7 +872,8 @@ const writePayload = async (
       create.createGitHubDeployment({
         deployment: deploymentOf(history),
         commentId: history.commentId,
-        environment: ENVIRONMENT
+        environment: ENVIRONMENT,
+        state: DeploymentStatusState.Success
       })
     ).pipe(
       Effect.provide(

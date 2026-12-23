@@ -1,4 +1,7 @@
+import type * as Effect from 'effect/Effect'
+
 import {setOutput} from '@actions/core'
+import * as Context from 'effect/Context'
 
 import type {Repo} from './github/context.js'
 import type {PayloadCloudflare} from './github/deployment/types.js'
@@ -26,6 +29,24 @@ export type Deployment = {
   /** Recorded in the payload, for the delete action to find it by. */
   cloudflare: PayloadCloudflare
 }
+
+/** The part of a deployment that its GitHub Deployment records. */
+export type RecordedDeployment = Pick<
+  Deployment,
+  'product' | 'id' | 'url' | 'logUrl' | 'cloudflare'
+>
+
+/**
+ * Called by a deploy step with how to find the deployment it created, should
+ * the run be cancelled: before wrangler starts with a lookup on Cloudflare,
+ * which gives `undefined` when there is none, and once wrangler has reported
+ * the deployment, with that. The last call counts. `runDeploy` provides it.
+ */
+export const TrackDeployment = Context.Reference<
+  (find: Effect.Effect<RecordedDeployment | undefined, Error>) => void
+>('github-actions-cloudflare-pages/common/deployment/TrackDeployment', {
+  defaultValue: () => () => {}
+})
 
 /** What `Deployment.name` is, as the comment words it. */
 export const NAME_LABELS = {

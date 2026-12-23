@@ -48,7 +48,7 @@ paths:
 - To see what `CloudflareApi` hands to `fetch` (headers, the abort `signal`) provide a stand-in with `Effect.provideService(FetchHttpClient.Fetch, fn)` — the client reads that reference per request, so no layer needs rebuilding. To prove a request aborts on interrupt, give it a `fetch` that records `init.signal` and settles only on abort, `Effect.forkChild` the call, wait for the signal with `vi.waitFor` (a throw, not an `expect`, which would count as an assertion), `Fiber.interrupt`, then assert `signal.aborted` (`__tests__/common/cloudflare/api/fetch-result.test.ts`) — no undici interceptor needed.
 - Never execute wrangler — mock `execFileAsync`. It receives the effect's `AbortSignal` as `options.signal`, so a mock that settles only on abort stands in for a long upload (`__tests__/deploy/main.test.ts`).
 - A mock that only resolves exercises the commit-hash fallback. To exercise polling by id, have it first append a `pages-deploy-detailed` line to `options.env.WRANGLER_OUTPUT_FILE_PATH` (`wranglerReporting` in `__tests__/helpers/wrangler.ts`).
-- Poll without delay by providing `NoPollDelay` (`__tests__/helpers/layers.ts`, a `PollInterval` of zero) alongside `CommonLayer`; override the ceiling with `Layer.succeed(PollTimeout, …)`.
+- Poll without delay by providing `NoPollDelay` (`__tests__/helpers/layers.ts`, a `PollInterval` of zero) alongside `CommonLayer`, and `NoLookupDelay` beside it for an interrupted deploy; override the ceiling with `Layer.succeed(PollTimeout, …)`.
 
 ## Conventions
 

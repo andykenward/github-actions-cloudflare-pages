@@ -73,12 +73,12 @@ const OPERATIONS: Array<{pattern: RegExp; methods: string[]}> = [
       /^\/accounts\/\{[^}]+\}\/pages\/projects\/\{[^}]+\}\/deployments\/\{[^}]+\}$/u,
     methods: ['get', 'delete']
   },
-  // Delete a Workers Preview with every deployment in it: Cloudflare won't
-  // delete a Preview's latest deployment on its own
+  // Get a Workers Preview by its name, and delete one with every deployment in
+  // it: Cloudflare won't delete a Preview's latest deployment on its own
   {
     pattern:
       /^\/accounts\/\{[^}]+\}\/workers\/workers\/\{[^}]+\}\/previews\/\{[^}]+\}$/u,
-    methods: ['delete']
+    methods: ['get', 'delete']
   },
   // List a Workers Preview's deployments, to check every one is being
   // deleted before deleting the Preview with them

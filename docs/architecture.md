@@ -189,7 +189,7 @@ sequenceDiagram
     GitHub-->>Action: pull request id, or none
   end
 
-  Note over Action: Any branch failing interrupts the others, which kills wrangler.<br/>A build that ended failure, canceled or skipped fails here,<br/>after the outputs and summary.
+  Note over Action: Any branch failing interrupts the others, which stops wrangler.<br/>What it had deployed is recorded, as it is after a timeout or a crash,<br/>but not when the deploy step reports a failure.<br/>A build that ended failure, canceled or skipped fails here,<br/>after the outputs and summary.
 
   opt a pull request was found
     Action->>GitHub: AddPullRequestComment
@@ -203,6 +203,31 @@ sequenceDiagram
 ```
 
 The GitHub Deployment is created even when the comment fails: without it the delete action could never find the Cloudflare deployment.
+
+A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `runAction`. A failed environment check or pull request lookup interrupts only the deploy step, and is then handled the same way (`recordStopped`), except that the step fails with the check's reason. So is a deploy step that crashes, or whose wrangler runs past `WranglerTimeout` (`WranglerTimeoutError`); any other failure of the deploy step records nothing. The record uses the environment check's answer, and asks GitHub again only when that check failed or was still waiting:
+
+```mermaid
+flowchart TD
+  signal(["SIGINT or SIGTERM"]) --> phase{"Deploy step over?"}
+  phase -- yes --> finish["Finish the comment, 3s,<br/>then the GitHub Deployment, 3s"]
+  phase -- no --> stop["Stop wrangler's process group:<br/>SIGTERM, SIGKILL after 2s,<br/>close its output 0.1s later"]
+  stop --> reported{"Did wrangler report<br/>a deployment?"}
+  reported -- no --> lookup{"Ask Cloudflare: one from this run?<br/>3 tries, 1s apart, 4s in all"}
+  lookup -- no --> exit(["Exit 130 or 143"])
+  lookup -- "no answer, no Worker name,<br/>or Workers production" --> warn["Warn: one may be left"]
+  warn --> exit
+  lookup -- yes --> record
+  reported -- yes --> record["CreateGitHubDeployment,<br/>status ERROR, and warn.<br/>3s for all GitHub requests"]
+  record -- "refused, or no answer" --> page["Warn with its dashboard page"]
+  page --> exit
+  record --> exit
+  finish -- "recorded" --> exit
+  finish -- "record refused, or no answer" --> page
+```
+
+Those times add up to less than the 10 seconds a cancelled job has. Past the deploy step, `reportThroughCancel` runs the comment and the record in a fiber that a cancel doesn't stop, and tells `timeLimitedGitHubApi` when the cancel came; a run that isn't cancelled waits for GitHub without a limit. For a Worker with containers, wrangler starts `docker build` outside its process group, where no signal reaches it, and docker holds wrangler's output open; closing that output is what lets `execFileAsync` go on without waiting for docker.
+
+The deploy step tells `runDeploy` how to find its deployment through the `TrackDeployment` reference: first a lookup on Cloudflare (`trackCreatedDeployment`), then the deployment itself once wrangler has written it, which `runWrangler` passes on however wrangler ended. The lookup covers Pages, and a Workers Preview when `cloudflare-worker-name` is set; not Workers production, whose versions the delete action never deletes, so a warning says that one may be live.
 
 ### Workers deploy step
 
@@ -392,56 +417,58 @@ Who tolerates what: the poll retries `RequestError` and a 429 / 5xx; the Pages d
 
 Every module in `src/`, and which action uses it (`all` means all three).
 
-| Module                                               | What it holds                                                                                                 | Used by         |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------- |
-| `src/deploy/index.ts`                                | Entry point: provides `DeployLayer`, calls `runAction`                                                        | deploy          |
-| `src/deploy/main.ts`                                 | `run`, `DeployLayer`                                                                                          | deploy          |
-| `src/deploy/inputs.ts`                               | `DeployInputs`                                                                                                | deploy          |
-| `src/workers/index.ts`                               | Entry point: provides `WorkersLayer`, calls `runAction`                                                       | workers         |
-| `src/workers/main.ts`                                | `run`, `WorkersLayer`                                                                                         | workers         |
-| `src/workers/inputs.ts`                              | `WorkersInputs`                                                                                               | workers         |
-| `src/delete/index.ts`                                | Entry point: provides `DeleteLayer`, calls `runAction`                                                        | delete          |
-| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, `keep-latest` per product and environment, the summary table                            | delete          |
-| `src/delete/inputs.ts`                               | `DeleteInputs`                                                                                                | delete          |
-| `src/common/run.ts`                                  | `runAction`: run to an exit, report a failure                                                                 | all             |
-| `src/common/errors.ts`                               | `errorMessage`, `reportFailure`                                                                               | all             |
-| `src/common/layer.ts`                                | `CommonLayer`                                                                                                 | all             |
-| `src/common/inputs.ts`                               | `CommonInputs`, `PayloadV1Inputs`, the wrangler version default                                               | all             |
-| `src/common/config/provider.ts`                      | `readInputs`, `input`, `optionalInput`, `BooleanInput`                                                        | all             |
-| `src/common/summary.ts`                              | `writeSummary`                                                                                                | all             |
-| `src/common/html.ts`                                 | Escaping and builders for summary table cells                                                                 | all             |
-| `src/common/json.ts`                                 | `parseJson`                                                                                                   | all             |
-| `src/common/utils.ts`                                | `logVerbatim`, `raise`, `execFileAsync`                                                                       | all             |
-| `src/common/deploy.ts`                               | `runDeploy`, the product-neutral deploy flow                                                                  | deploy, workers |
-| `src/common/deploy-inputs.ts`                        | `deployConfigShared`, the inputs any deploy action takes                                                      | deploy, workers |
-| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step; `setDeploymentOutputs`, `deploymentSummaryGitRows` | deploy, workers |
-| `src/common/batch-delete.ts`                         | `batchDelete`: delete one deployment everywhere                                                               | delete          |
-| `src/common/cloudflare/types.ts`                     | `Envelope`, `FetchError`, `PagesDeployment`                                                                   | all             |
-| `src/common/cloudflare/api/client.ts`                | `CloudflareApi`                                                                                               | all             |
-| `src/common/cloudflare/api/fetch-result.ts`          | `unwrap`, `unwrapSuccess`, `operationFailure`                                                                 | all             |
-| `src/common/cloudflare/api/error.ts`                 | `CloudflareApiError` and its reasons                                                                          | all             |
-| `src/common/cloudflare/api/endpoints.ts`             | The Cloudflare dashboard log URLs, Pages and Workers                                                          | all             |
-| `src/common/cloudflare/deployment/create.ts`         | `createCloudflareDeployment`, the Pages deploy step                                                           | deploy          |
-| `src/common/cloudflare/wrangler.ts`                  | `runWrangler`, `wranglerEntry`: run wrangler, read its output file                                            | deploy, workers |
-| `src/common/cloudflare/deployment/wrangler.ts`       | `wranglerPagesDeploy`, `deploymentIdFrom`                                                                     | deploy          |
-| `src/common/cloudflare/deployment/status.ts`         | `statusCloudflareDeployment`: poll to a terminal stage                                                        | deploy          |
-| `src/common/cloudflare/deployment/get.ts`            | Get a deployment by id, or the newest for a commit                                                            | deploy          |
-| `src/common/cloudflare/deployment/delete.ts`         | `deleteCloudflareDeployment`, `PROJECT_NOT_FOUND_CODE`                                                        | delete          |
-| `src/common/cloudflare/workers/create.ts`            | `createWorkersDeployment`, the Workers deploy step                                                            | workers         |
-| `src/common/cloudflare/workers/wrangler.ts`          | `wranglerWorkers`: `wrangler deploy` or `wrangler preview`, and their output entries                          | workers         |
-| `src/common/cloudflare/workers/delete.ts`            | `deleteWorkersDeployment`, `DeletingDeploymentIds`, `DeleteWholePreviews`                                     | delete          |
-| `src/common/github/context.ts`                       | `GitHubContext`                                                                                               | all             |
-| `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                        | all             |
-| `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                            | all             |
-| `src/common/github/workflow-event/fork.ts`           | `isForkEvent`: whether the run's commit is in another repository                                              | all             |
-| `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                                                                 | all             |
-| `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                                                                            | delete          |
-| `src/common/github/environment.ts`                   | `checkEnvironment`                                                                                            | deploy, workers |
-| `src/common/github/comment.ts`                       | `pullRequestToComment`, `addComment`                                                                          | deploy, workers |
-| `src/common/github/deployment/create.ts`             | `createGitHubDeployment`                                                                                      | deploy, workers |
-| `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                                                                       | all             |
-| `src/common/github/deployment/types.ts`              | `Payload`, `PayloadV1`, `PayloadV2`, `PayloadWorkers`, `GitHubDeployment` schemas                             | all             |
-| `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                                                                        | delete          |
-| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`, `isMalformedPayload`                                                          | delete          |
+| Module                                               | What it holds                                                                                                                                                  | Used by         |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `src/deploy/index.ts`                                | Entry point: provides `DeployLayer`, calls `runAction`                                                                                                         | deploy          |
+| `src/deploy/main.ts`                                 | `run`, `DeployLayer`                                                                                                                                           | deploy          |
+| `src/deploy/inputs.ts`                               | `DeployInputs`                                                                                                                                                 | deploy          |
+| `src/workers/index.ts`                               | Entry point: provides `WorkersLayer`, calls `runAction`                                                                                                        | workers         |
+| `src/workers/main.ts`                                | `run`, `WorkersLayer`                                                                                                                                          | workers         |
+| `src/workers/inputs.ts`                              | `WorkersInputs`                                                                                                                                                | workers         |
+| `src/delete/index.ts`                                | Entry point: provides `DeleteLayer`, calls `runAction`                                                                                                         | delete          |
+| `src/delete/main.ts`                                 | `run`, `DeleteLayer`, `keep-latest` per product and environment, the summary table                                                                             | delete          |
+| `src/delete/inputs.ts`                               | `DeleteInputs`                                                                                                                                                 | delete          |
+| `src/common/run.ts`                                  | `runAction`: run to an exit, interrupt on a cancel signal, report a failure                                                                                    | all             |
+| `src/common/errors.ts`                               | `errorMessage`, `reportFailure`                                                                                                                                | all             |
+| `src/common/layer.ts`                                | `CommonLayer`                                                                                                                                                  | all             |
+| `src/common/inputs.ts`                               | `CommonInputs`, `PayloadV1Inputs`, the wrangler version default                                                                                                | all             |
+| `src/common/config/provider.ts`                      | `readInputs`, `input`, `optionalInput`, `BooleanInput`                                                                                                         | all             |
+| `src/common/summary.ts`                              | `writeSummary`                                                                                                                                                 | all             |
+| `src/common/html.ts`                                 | Escaping and builders for summary table cells                                                                                                                  | all             |
+| `src/common/json.ts`                                 | `parseJson`                                                                                                                                                    | all             |
+| `src/common/utils.ts`                                | `logVerbatim`, `raise`, `hasCode`, `execFileAsync`                                                                                                             | all             |
+| `src/common/deploy.ts`                               | `runDeploy`, the product-neutral deploy flow                                                                                                                   | deploy, workers |
+| `src/common/deploy-inputs.ts`                        | `deployConfigShared`, the inputs any deploy action takes                                                                                                       | deploy, workers |
+| `src/common/deployment.ts`                           | `Deployment`, the product-neutral result of a deploy step; `setDeploymentOutputs`, `deploymentSummaryGitRows`; `TrackDeployment`, how a run cut short finds it | deploy, workers |
+| `src/common/batch-delete.ts`                         | `batchDelete`: delete one deployment everywhere                                                                                                                | delete          |
+| `src/common/cloudflare/types.ts`                     | `Envelope`, `FetchError`, `PagesDeployment`                                                                                                                    | all             |
+| `src/common/cloudflare/api/client.ts`                | `CloudflareApi`                                                                                                                                                | all             |
+| `src/common/cloudflare/api/fetch-result.ts`          | `unwrap`, `unwrapSuccess`, `operationFailure`                                                                                                                  | all             |
+| `src/common/cloudflare/api/error.ts`                 | `CloudflareApiError` and its reasons                                                                                                                           | all             |
+| `src/common/cloudflare/api/endpoints.ts`             | The Cloudflare dashboard log URLs, Pages and Workers                                                                                                           | all             |
+| `src/common/cloudflare/deployment/create.ts`         | `createCloudflareDeployment`, the Pages deploy step                                                                                                            | deploy          |
+| `src/common/cloudflare/wrangler.ts`                  | `runWrangler`, `wranglerEntry`: run wrangler, read its output file                                                                                             | deploy, workers |
+| `src/common/cloudflare/created.ts`                   | `trackCreatedDeployment`: ask Cloudflare what a run cut short created                                                                                          | deploy, workers |
+| `src/common/cloudflare/deployment/wrangler.ts`       | `wranglerPagesDeploy`: run `wrangler pages deploy`                                                                                                             | deploy          |
+| `src/common/cloudflare/deployment/status.ts`         | `statusCloudflareDeployment`: poll to a terminal stage                                                                                                         | deploy          |
+| `src/common/cloudflare/deployment/get.ts`            | Get a deployment by id, or the newest for a commit                                                                                                             | deploy          |
+| `src/common/cloudflare/deployment/delete.ts`         | `deleteCloudflareDeployment`, `PROJECT_NOT_FOUND_CODE`                                                                                                         | delete          |
+| `src/common/cloudflare/workers/create.ts`            | `createWorkersDeployment`, the Workers deploy step                                                                                                             | workers         |
+| `src/common/cloudflare/workers/get.ts`               | `findWorkersPreviewDeployment`, by Preview name and tag                                                                                                        | workers         |
+| `src/common/cloudflare/workers/wrangler.ts`          | `wranglerWorkers`: `wrangler deploy` or `wrangler preview`, and their output entries                                                                           | workers         |
+| `src/common/cloudflare/workers/delete.ts`            | `deleteWorkersDeployment`, `DeletingDeploymentIds`, `DeleteWholePreviews`                                                                                      | delete          |
+| `src/common/github/context.ts`                       | `GitHubContext`                                                                                                                                                | all             |
+| `src/common/github/workflow-event/types.ts`          | `WorkflowEvent` schema                                                                                                                                         | all             |
+| `src/common/github/workflow-event/workflow-event.ts` | `getWorkflowEvent`: read and decode the event file                                                                                                             | all             |
+| `src/common/github/workflow-event/fork.ts`           | `isForkEvent`: whether the run's commit is in another repository                                                                                               | all             |
+| `src/common/github/api/client.ts`                    | `GitHubApi`, `GitHubApiError`                                                                                                                                  | all             |
+| `src/common/github/api/paginate.ts`                  | `GitHubRestApi`, the one REST call                                                                                                                             | delete          |
+| `src/common/github/environment.ts`                   | `checkEnvironment`                                                                                                                                             | deploy, workers |
+| `src/common/github/comment.ts`                       | `pullRequestToComment`, `addComment`                                                                                                                           | deploy, workers |
+| `src/common/github/deployment/create.ts`             | `createGitHubDeployment`                                                                                                                                       | deploy, workers |
+| `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                                                                                                                        | all             |
+| `src/common/github/deployment/types.ts`              | `Payload`, `PayloadV1`, `PayloadV2`, `PayloadWorkers`, `GitHubDeployment` schemas                                                                              | all             |
+| `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                                                                                                                         | delete          |
+| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`, `isMalformedPayload`                                                                                                           | delete          |
 
 GraphQL operations sit beside the module that sends them, as `.graphql` files (`src/common/github/comment.graphql`, `src/common/github/environment.graphql`, `src/common/github/deployment/create.graphql`, `src/common/github/deployment/delete.graphql`); `pnpm run codegen` turns them into typed documents.

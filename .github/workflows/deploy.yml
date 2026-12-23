@@ -57,6 +57,9 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           cloudflare-environment: preview
+          # Also in the Wrangler config, but a cancelled run can only look up its
+          # Preview deployment by this input.
+          cloudflare-worker-name: github-actions-cloudflare-pages-example
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # Its own environment, so its URL shows as current beside Pages.
           github-environment: 'preview-workers'

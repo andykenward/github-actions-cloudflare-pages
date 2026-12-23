@@ -1,7 +1,7 @@
 import {debug, setFailed} from '@actions/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import {describe, expect, test, vi} from 'vitest'
+import {afterEach, describe, expect, test, vi} from 'vitest'
 
 import {runAction} from '@/common/run.js'
 
@@ -16,6 +16,75 @@ class RunError extends Schema.TaggedError<
 }) {}
 
 describe(runAction, () => {
+  const {exitCode} = process
+  afterEach(() => {
+    process.exitCode = exitCode
+  })
+
+  test.each([
+    {signal: 'SIGINT', code: 130},
+    {signal: 'SIGTERM', code: 143}
+  ] as const)(
+    'interrupts the effect on $signal, waits for its finalizers and exits $code',
+    async ({signal, code}) => {
+      expect.assertions(4)
+
+      const listenerCount = process.listenerCount(signal)
+      const finalized = vi.fn<() => void>()
+      await runAction(
+        Effect.sync(() => {
+          setImmediate(() => process.emit(signal, signal))
+        }).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            Effect.sleep('20 millis').pipe(
+              Effect.andThen(Effect.sync(finalized))
+            )
+          )
+        )
+      )
+
+      expect(finalized).toHaveBeenCalledTimes(1)
+      expect(process.exitCode).toBe(code)
+      expect(setFailed).not.toHaveBeenCalled()
+      expect(process.listenerCount(signal)).toBe(listenerCount)
+    }
+  )
+
+  // Without a listener, the runner's second signal would end Node mid-record.
+  test('survives SIGTERM while the finalizers of a SIGINT run', async () => {
+    expect.assertions(2)
+
+    const listenerCount = process.listenerCount('SIGTERM')
+    const listening: Array<number> = []
+    await runAction(
+      Effect.sync(() => {
+        setImmediate(() => process.emit('SIGINT', 'SIGINT'))
+      }).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Effect.sleep('10 millis').pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                listening.push(process.listenerCount('SIGTERM'))
+                process.emit('SIGTERM', 'SIGTERM')
+              })
+            ),
+            Effect.andThen(Effect.sleep('10 millis')),
+            Effect.andThen(
+              Effect.sync(() => {
+                listening.push(process.listenerCount('SIGTERM'))
+              })
+            )
+          )
+        )
+      )
+    )
+
+    expect(listening).toStrictEqual([listenerCount + 1, listenerCount + 1])
+    expect(setFailed).not.toHaveBeenCalled()
+  })
+
   test('does not fail the step when the effect succeeds', async () => {
     expect.assertions(1)
 

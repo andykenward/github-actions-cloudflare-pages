@@ -6,48 +6,48 @@ import * as Schema from 'effect/Schema'
 
 import type {WranglerOptions} from '../wrangler.js'
 
-import {PREFIX, runWrangler, wranglerEntry} from '../wrangler.js'
+import {PREFIX, runWrangler} from '../wrangler.js'
 
 /**
  * The entry wrangler writes once it has created a Pages deployment. Only the
- * id is read; its other fields, and other entry types, are ignored.
+ * id and URL are read; its other fields, and other entry types, are ignored.
+ * An empty id is no entry, as nothing can be found or deleted by it.
  */
 const PagesDeployDetailed = Schema.Struct({
   type: Schema.Literal('pages-deploy-detailed'),
-  deployment_id: Schema.String
+  deployment_id: Schema.NonEmptyString,
+  url: Schema.optional(Schema.String)
 })
+
+export type PagesDeployDetailed = typeof PagesDeployDetailed.Type
 
 const decodeEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(PagesDeployDetailed)
 )
 
-/** The deployment id in wrangler's output file contents, if it wrote one. */
-export const deploymentIdFrom = (output: string): string | undefined => {
-  const deploymentId = wranglerEntry(output, decodeEntry)?.deployment_id
-  assert.ok(deploymentId === undefined || deploymentId.length > 0)
-  return deploymentId
-}
-
 /**
  * Runs `wrangler pages deploy`, returning its stdout and the id of the
  * deployment it created. The id comes from wrangler's output file; it is
  * `undefined` when there is none — a `wrangler-version` too old to write it.
+ * `onEntry` gets wrangler's entry however it ended, a cancelled run included.
  */
 export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
   projectName,
   directory,
   branch,
   commitHash,
+  onEntry,
   ...options
 }: WranglerOptions & {
   projectName: string
   directory: string
   branch: string
   commitHash: string
+  onEntry: (entry: PagesDeployDetailed) => void
 }) {
   assert.ok(commitHash.length > 0)
 
-  const {stdout, output} = yield* runWrangler(
+  const {stdout, entry} = yield* runWrangler(
     [
       'pages',
       'deploy',
@@ -58,10 +58,11 @@ export const wranglerPagesDeploy = Effect.fn('wranglerPagesDeploy')(function* ({
       '--commit-dirty=true',
       `--commit-hash=${commitHash}`
     ],
-    options
+    options,
+    {decode: decodeEntry, onEntry}
   )
 
-  const deploymentId = deploymentIdFrom(output)
+  const deploymentId = entry?.deployment_id
   if (deploymentId === undefined) {
     debug(
       `${PREFIX} wrangler reported no deployment id; finding the deployment by commit hash`
