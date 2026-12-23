@@ -10,8 +10,8 @@ GitHub Actions for Cloudflare: **deploy** runs `wrangler pages deploy` and **wor
 4. **Never hand-edit `__generated__/gql/`, `__generated__/cloudflare/`, `__generated__/types/` or `__generated__/payloads/`** — regenerate them (see Commands). `__generated__/responses/` is hand-maintained fixtures.
 5. **No `console.log` in `src/`** — use `@actions/core` (`info`, `debug`, `warning`, `error`). Only entry points call `setFailed` (via `reportFailure`); a helper that calls it before failing duplicates the error annotation.
 6. **Changed an exported function → update its tests.** Tests for `bin/` scripts go in `__tests__/scripts/` (vitest excludes `__tests__/bin/`).
-7. **Run scripts with `node`**, or `tsx` when they transitively import `__generated__/gql/` (its enums and `.js` imports break type-stripping).
-8. **`dist/` is committed and is what runs.** After changing bundled code, run `pnpm run build` and commit `dist/` — CI fails on any diff. On a rebase or stash pop, `dist/` always conflicts: take main's (`git checkout origin/main -- dist`), continue, then rebuild and amend — never hand-merge it.
+7. **Run scripts with `node`** (the dev container has no Python), or `tsx` when they transitively import `__generated__/gql/` (its enums and `.js` imports break type-stripping).
+8. **`dist/` is committed and is what runs.** After changing bundled code, even only a comment (it shifts the source maps), run `pnpm run build` and commit `dist/` — CI fails on any diff. On a rebase or stash pop, `dist/` always conflicts: take main's (`git checkout origin/main -- dist`), continue, then rebuild and amend — never hand-merge it.
 9. **Every commit must be signed** — rulesets reject unsigned commits on all branches. If signing fails with `communication with agent failed`, ask the user to unlock their SSH agent and retry; never set `commit.gpgsign=false`.
 
 ## Commands
@@ -28,7 +28,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 | `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                                   |
 | `pnpm run test:oracle`        | `@tanstack/oracles` property suites (`__tests__/**/*.oracle.ts`, `vitest.oracle.config.ts`); a failure prints its replay command         |
 | `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                                             |
-| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                                      |
+| `pnpm run start`              | Run the built deploy action with `.env` loaded (`.env.example`, plus the inputs as `INPUT_*`)                                            |
 | `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                                    |
 | `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                                        |
 | `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing                         |
@@ -140,6 +140,8 @@ optimization project.
   Gap check: `pnpm run test:oracle:gaps` (add `--seed 1` for a repeatable run).
 
 <!-- END @tanstack/oracles -->
+
+`pnpm run test:oracle` runs the oracles with Vitest alone: it's the quick pass in `pnpm run all` and CI. When you change an oracle or code one owns, run the gap check too.
 
 The oracle skills are installed by pnpm (`permissions` in `pnpm-workspace.yaml`): each install links `pnpm-@tanstack+oracles-*` into `.claude/skills/` and `.agents/skills/`, git-ignored. Don't write pointer skills for them, even when `oracles-setup` offers to.
 
