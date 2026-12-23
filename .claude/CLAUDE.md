@@ -18,21 +18,21 @@ GitHub Actions for Cloudflare: **deploy** runs `wrangler pages deploy` and **wor
 
 The scripts whose name doesn't say what they do; the rest are in `package.json`.
 
-| Command                       | Purpose                                                                                                                          |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → build       |
-| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                             |
-| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                                    |
-| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                              |
-| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                       |
-| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                           |
-| `pnpm run test:oracle`        | `@tanstack/oracles` property suites (`__tests__/**/*.oracle.ts`, `vitest.oracle.config.ts`); a failure prints its replay command |
-| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                                     |
-| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                              |
-| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                            |
-| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                                |
-| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing                 |
-| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                           |
+| Command                       | Purpose                                                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run all`                | Full validation: sync-versions → knip → codegen → codegen:events → codegen:cloudflare → tsc → format → lint → test → test:oracle → build |
+| `pnpm run codegen` (`:watch`) | GraphQL types → `__generated__/gql/`                                                                                                     |
+| `pnpm run codegen:cloudflare` | Cloudflare API types and client → `__generated__/cloudflare/`                                                                            |
+| `pnpm run codegen:events`     | GitHub event names from `@octokit/openapi-webhooks` → `__generated__/types/github/`                                                      |
+| `pnpm run download`           | Refresh `__generated__/payloads/` from `octokit/webhooks` (needs `GITHUB_TOKEN` in `.env`)                                               |
+| `pnpm run test:coverage`      | Vitest with V8 coverage of `src/` → `.cache/coverage/`                                                                                   |
+| `pnpm run test:oracle`        | `@tanstack/oracles` property suites (`__tests__/**/*.oracle.ts`, `vitest.oracle.config.ts`); a failure prints its replay command         |
+| `pnpm run lint` / `lint:fix`  | oxlint, type-aware — also where Effect diagnostics come from                                                                             |
+| `pnpm run start`              | Run the built deploy action with `.env` loaded (see `.env.example`)                                                                      |
+| `pnpm run act:d`              | Run `deploy-delete.yml` in Docker with `act` (needs `gh auth login`; event payload in `.github/act/`)                                    |
+| `pnpm run sync:readme`        | Rewrite pinned `@<sha> #vX.Y.Z` refs in READMEs, workflow templates and the skill                                                        |
+| `pnpm run deployments:delete` | Delete **all preview** deployments of the `.env` project, bypassing GitHub; repeats until a pass deletes nothing                         |
+| `pnpm changeset`              | Record a notable or breaking change for `CHANGELOG.md`                                                                                   |
 
 ## Before you finish
 
@@ -50,7 +50,20 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 - `src/common/` — shared Effect services and logic: `github/`, `cloudflare/`, inputs, batch delete.
 - `docs/architecture.md` — mermaid diagrams of the module map, layers, deploy and delete flows, and an index of every `src/` module. Read it before changing a flow.
 - `__tests__/` mirrors `src/` with `.test.ts` files; `__fixtures__/` is hand-maintained test data; `input-keys.ts` names every action input.
-- `bin/` — dev scripts (codegen, payload download, version sync). `example/` — the static site + Pages Function this repo's workflows deploy (dogfooding); `example-workers/` — the Wrangler config that deploys `example/dist` (without its Pages Function) as a Worker. `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
+- `bin/` — dev scripts (codegen, payload download, version sync). `example/`, `example-workers/` — the demos this repo's workflows deploy (see Cloudflare projects). `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
+
+## Cloudflare projects
+
+The live demos this repo's workflows deploy. Both are named `github-actions-cloudflare-pages-example`, in the account in the `CLOUDFLARE_ACCOUNT_ID` repository variable (`gh variable list`):
+
+| Product | Source                                                                  | Production URL                                                       | GitHub environments                     |
+| ------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------- |
+| Pages   | `example/` (static `dist/` + `functions/`)                              | <https://github-actions-cloudflare-pages-example.pages.dev>          | `preview`, `production`                 |
+| Workers | `example-workers/wrangler.jsonc` (assets: `example/dist`, no functions) | <https://github-actions-cloudflare-pages-example.unlike.workers.dev> | `preview-workers`, `production-workers` |
+
+- Everything else in that account is unrelated to this repo: don't change or delete it.
+- Traffic is in the GraphQL Analytics API: account-level `httpRequestsAdaptiveGroups`, filtered by `clientRequestHttpHost_like: "%github-actions-cloudflare-pages-example%"` to include previews and ports (a 7-day window works; counts are sampled). Filter `requestSource: "eyeball"` for real visits; the 504s from `edgeWorkerCacheAPI` and `earlyHintsCache` are Cloudflare's internal cache lookups.
+- Scanner probes (`/.env`, `/.git/config`) are normal and harmless here. A custom domain's firewall rules can't cover the `pages.dev` or `workers.dev` URLs.
 
 <!-- BEGIN @tanstack/oracles (template 4) -->
 
