@@ -6,3 +6,6 @@ https://:project.pages.dev/*
 
 https://:branch.:project.pages.dev/*
     X-Robots-Tag: none
+
+/_astro/*
+    Cache-Control: public, max-age=31536000, immutable
