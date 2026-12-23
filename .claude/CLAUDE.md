@@ -141,7 +141,7 @@ optimization project.
 
 <!-- END @tanstack/oracles -->
 
-`pnpm run test:oracle` runs the oracles with Vitest alone: it's the quick pass in `pnpm run all` and CI. When you change an oracle or code one owns, run the gap check too.
+`pnpm run test:oracle` runs the oracles with Vitest alone: it's the quick pass in `pnpm run all` and CI. When you change an oracle or code one owns, run the gap check too: `pnpm run test:oracle:gaps`.
 
 The oracle skills are installed by pnpm (`permissions` in `pnpm-workspace.yaml`): each install links `pnpm-@tanstack+oracles-*` into `.claude/skills/` and `.agents/skills/`, git-ignored. Don't write pointer skills for them, even when `oracles-setup` offers to.
 
