@@ -209,24 +209,25 @@ A cancelled job (`SIGINT`, then `SIGTERM` 7.5 s later) interrupts the run in `ru
 ```mermaid
 flowchart TD
   signal(["SIGINT or SIGTERM"]) --> phase{"Deploy step over?"}
-  phase -- yes --> finish["Finish the comment and<br/>the GitHub Deployment"]
+  phase -- yes --> finish["Finish the comment, 3s,<br/>then the GitHub Deployment, 3s"]
   phase -- no --> stop["Stop wrangler's process group:<br/>SIGTERM, SIGKILL after 2s,<br/>close its output 0.1s later"]
   stop --> reported{"Did wrangler report<br/>a deployment?"}
   reported -- no --> lookup{"Ask Cloudflare: one from this run?<br/>3 tries, 1s apart, 4s in all"}
   lookup -- no --> exit(["Exit 130 or 143"])
-  lookup -- "no answer, or no Worker name" --> warn["Warn: one may be left"]
+  lookup -- "no answer, no Worker name,<br/>or Workers production" --> warn["Warn: one may be left"]
   warn --> exit
   lookup -- yes --> record
   reported -- yes --> record["CreateGitHubDeployment,<br/>status ERROR, and warn.<br/>3s for all GitHub requests"]
   record -- "refused, or no answer" --> page["Warn with its dashboard page"]
   page --> exit
   record --> exit
-  finish --> exit
+  finish -- "recorded" --> exit
+  finish -- "record refused, or no answer" --> page
 ```
 
-Those times add up to less than the 10 seconds a cancelled job has. For a Worker with containers, wrangler starts `docker build` outside its process group, where no signal reaches it, and docker holds wrangler's output open; closing that output is what lets `execFileAsync` go on without waiting for docker.
+Those times add up to less than the 10 seconds a cancelled job has. Past the deploy step, `reportThroughCancel` runs the comment and the record in a fiber that a cancel doesn't stop, and tells `timeLimitedGitHubApi` when the cancel came; a run that isn't cancelled waits for GitHub without a limit. For a Worker with containers, wrangler starts `docker build` outside its process group, where no signal reaches it, and docker holds wrangler's output open; closing that output is what lets `execFileAsync` go on without waiting for docker.
 
-The deploy step tells `runDeploy` how to find its deployment through the `TrackDeployment` reference: first a lookup on Cloudflare (`trackCreatedDeployment`), then the deployment itself once wrangler has written it, which `runWrangler` passes on however wrangler ended. The lookup covers Pages, and a Workers Preview when `cloudflare-worker-name` is set; not Workers production, whose versions the delete action never deletes.
+The deploy step tells `runDeploy` how to find its deployment through the `TrackDeployment` reference: first a lookup on Cloudflare (`trackCreatedDeployment`), then the deployment itself once wrangler has written it, which `runWrangler` passes on however wrangler ended. The lookup covers Pages, and a Workers Preview when `cloudflare-worker-name` is set; not Workers production, whose versions the delete action never deletes, so a warning says that one may be live.
 
 ### Workers deploy step
 

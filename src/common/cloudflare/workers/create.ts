@@ -206,9 +206,10 @@ const createWorkersDeploymentFromEntry = Effect.fn(
 
 /**
  * Tracks the Preview deployment wrangler is about to create. Not a production
- * one: the delete action never deletes those from Cloudflare. The Worker's name
- * is only known here from the input; one in the Wrangler config can't be read
- * without wrangler, so a run cut short says that it couldn't look.
+ * one: the delete action never deletes those from Cloudflare, so only its
+ * GitHub record would be missing. The Worker's name is only known here from the
+ * input; one in the Wrangler config can't be read without wrangler. A run cut
+ * short says that it didn't look.
  */
 const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
   function* ({
@@ -220,11 +221,18 @@ const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
     Parameters<typeof wranglerWorkers>[0],
     'accountId' | 'workerName' | 'previewName' | 'tag'
   >) {
+    const track = yield* TrackDeployment
     if (previewName === undefined) {
+      track(
+        Effect.fail(
+          new WorkersDeploymentError({
+            message: `${PREFIX} wrangler hadn't reported a production deployment, and one isn't looked up. If it was made, the new version is live: check the Worker's deployments in Cloudflare.`
+          })
+        )
+      )
       return
     }
     if (workerName === undefined) {
-      const track = yield* TrackDeployment
       track(
         Effect.fail(
           new WorkersDeploymentError({

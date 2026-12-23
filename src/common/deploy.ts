@@ -1,8 +1,10 @@
 import {warning} from '@actions/core'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 
@@ -53,39 +55,52 @@ class DeployError extends Schema.TaggedError<
 }) {}
 
 /**
- * How long GitHub has for the record of a stopped run, all its requests
- * together. A cancelled job has 10 seconds in all: wrangler may take 2 of them
- * to stop, and Cloudflare 4 to say what it has. In 60 real deploys, three
- * requests took 1.7 seconds at the median and 2.9 at most.
+ * How long GitHub has to take the comment of a cancelled run, and how long to
+ * take its record, all requests of that together. A cancelled job has 10
+ * seconds in all. One cut short may spend 2 of them on stopping wrangler and 4
+ * on asking Cloudflare what it has, and posts no comment. In 60 real deploys,
+ * the record's three requests took 1.7 seconds at the median and 2.9 at most.
  */
-const RECORD_TIMEOUT_SECONDS = 3
+const CANCELLED_TIMEOUT_SECONDS = 3
 
 /**
- * `GitHubApi` for that record. A request still unanswered when the time is up
- * fails like one that GitHub refuses, so the warning says what is left.
+ * `GitHubApi` for one of those. The time counts from here, or from
+ * `cancelledAt` if that comes later; without a cancel there is no limit. A
+ * request still unanswered when the time is up fails like one that GitHub
+ * refuses, so the warning says what is left.
  */
-const timeLimitedGitHubApi = Effect.gen(function* () {
+const timeLimitedGitHubApi = Effect.fn('timeLimitedGitHubApi')(function* (
+  cancelledAt: Effect.Effect<number>
+) {
   const github = yield* GitHubApi
-  const endsAt =
-    (yield* Clock.currentTimeMillis) +
-    Duration.toMillis(Duration.seconds(RECORD_TIMEOUT_SECONDS))
+  const startedAt = yield* Clock.currentTimeMillis
+  const timeUp = Effect.gen(function* () {
+    const endsAt =
+      Math.max(startedAt, yield* cancelledAt) +
+      Duration.toMillis(Duration.seconds(CANCELLED_TIMEOUT_SECONDS))
+    yield* Effect.sleep(endsAt - (yield* Clock.currentTimeMillis))
+    return yield* GitHubApiError.from(
+      `GitHub gave no answer within ${CANCELLED_TIMEOUT_SECONDS} seconds.`
+    )
+  })
   return GitHubApi.of({
-    request: params =>
-      Clock.clockWith(clock =>
-        github.request(params).pipe(
-          Effect.timeoutOrElse({
-            duration: endsAt - clock.currentTimeMillisUnsafe(),
-            orElse: () =>
-              Effect.fail(
-                GitHubApiError.from(
-                  `GitHub gave no answer within ${RECORD_TIMEOUT_SECONDS} seconds.`
-                )
-              )
-          })
-        )
-      )
+    request: params => Effect.raceFirst(github.request(params), timeUp)
   })
 })
+
+/** Warns that GitHub didn't take a record, and where to delete by hand. */
+const warnUnrecorded = (
+  error: Error,
+  {url, logUrl}: RecordedDeployment,
+  why: string
+): void => {
+  const reason = `Reason: ${errorMessage(error)}`
+  warning(
+    Predicate.isTagged(error, 'GitHubDeploymentStatusError')
+      ? `${why} after Wrangler deployed ${url}. It has a GitHub Deployment, so the delete action can find it, but setting its status failed. ${reason}`
+      : `${why}, and recording what Wrangler deployed failed, so the delete action can't find it. Delete it in Cloudflare: ${logUrl} ${reason}`
+  )
+}
 
 /** Records it, or says where to delete it by hand. */
 const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
@@ -103,21 +118,16 @@ const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
       `${why} after Wrangler deployed ${deployment.url}. Its GitHub Deployment is marked as an error, and the delete action can find it.`
     )
   },
-  (effect, {url, logUrl}, _environment, why) =>
+  (effect, deployment, _environment, why) =>
     effect.pipe(
-      Effect.provideServiceEffect(GitHubApi, timeLimitedGitHubApi),
-      Effect.catchTag('GitHubDeploymentStatusError', error =>
-        Effect.sync(() => {
-          warning(
-            `${why} after Wrangler deployed ${url}. It has a GitHub Deployment, so the delete action can find it, but marking that as an error failed. Reason: ${errorMessage(error)}`
-          )
-        })
+      // Whatever stopped the run did so before this.
+      Effect.provideServiceEffect(
+        GitHubApi,
+        timeLimitedGitHubApi(Effect.succeed(0))
       ),
       Effect.catch(error =>
         Effect.sync(() => {
-          warning(
-            `${why}, and recording what Wrangler deployed failed, so the delete action can't find it. Delete it in Cloudflare: ${logUrl} Reason: ${errorMessage(error)}`
-          )
+          warnUnrecorded(error, deployment, why)
         })
       )
     )
@@ -214,10 +224,79 @@ const deployAndCheck = <E, R>({
   })
 
 /**
+ * Comments on the pull request, then records the GitHub Deployment. A failed
+ * comment must not lose that record: without it the delete action can never
+ * find the Cloudflare deployment. Warn and go on.
+ */
+const report = Effect.fn('report')(function* ({
+  deployment,
+  wranglerOutput,
+  environment,
+  pullRequestId,
+  cancelledAt
+}: {
+  deployment: Deployment
+  wranglerOutput: string | undefined
+  environment: Effect.Success<ReturnType<typeof checkEnvironment>>
+  pullRequestId: string | undefined
+  cancelledAt: Effect.Effect<number>
+}) {
+  const commentId = yield* addComment(
+    pullRequestId,
+    deployment,
+    wranglerOutput
+  ).pipe(
+    Effect.provideServiceEffect(GitHubApi, timeLimitedGitHubApi(cancelledAt)),
+    Effect.catchTag('GitHubApiError', error => {
+      warning(
+        `addComment - Posting the pull request comment failed; recording the deployment without one: ${error.message}`
+      )
+      return Effect.undefined
+    })
+  )
+
+  yield* createGitHubDeployment({
+    deployment,
+    commentId,
+    environment,
+    state: DeploymentStatusState.Success
+  }).pipe(
+    Effect.provideServiceEffect(GitHubApi, timeLimitedGitHubApi(cancelledAt))
+  )
+})
+
+/**
+ * `report`, for an uninterruptible caller, in a fiber that a cancel of the
+ * caller doesn't stop. From a cancel on GitHub has limited time, and what it
+ * doesn't take is warned about: a cancelled run has no failure to say so.
+ */
+const reportThroughCancel = Effect.fn('reportThroughCancel')(function* (
+  options: Omit<Parameters<typeof report>[0], 'cancelledAt'>
+) {
+  const cancelledAt = yield* Deferred.make<number>()
+  const reporting = yield* Effect.forkChild(
+    report({...options, cancelledAt: Deferred.await(cancelledAt)})
+  )
+  const finish = Clock.currentTimeMillis.pipe(
+    Effect.flatMap(now => Deferred.succeed(cancelledAt, now)),
+    Effect.andThen(Fiber.join(reporting)),
+    Effect.catch(error =>
+      Effect.sync(() => {
+        warnUnrecorded(error, options.deployment, CANCELLED)
+      })
+    )
+  )
+  yield* Effect.interruptible(Fiber.join(reporting)).pipe(
+    Effect.onInterrupt(() => finish)
+  )
+})
+
+/**
  * What every deploy action does around its product's own `deploy` step:
  * check the event, the GitHub Environment and the pull request, then comment
  * and record the GitHub Deployment. Cancelling it stops the deploy step, and
- * records what that had deployed; past the deploy step it finishes instead.
+ * records what that had deployed; past the deploy step it finishes instead, in
+ * the time the runner leaves it.
  */
 export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
   deploy,
@@ -251,26 +330,11 @@ export const runDeploy = Effect.fn('runDeploy')(function* <E, R>({
           deployAndCheck({deploy, gitHubEnvironment, pullRequestNumber})
         )
 
-      // A failed comment must not lose the GitHub Deployment: without that record
-      // the delete action can never find the Cloudflare deployment. Warn and go on.
-      const commentId = yield* addComment(
-        pullRequestId,
+      yield* reportThroughCancel({
         deployment,
-        wranglerCommentOutput ? wranglerOutput : undefined
-      ).pipe(
-        Effect.catchTag('GitHubApiError', error => {
-          warning(
-            `addComment - Posting the pull request comment failed; recording the deployment without one: ${error.message}`
-          )
-          return Effect.undefined
-        })
-      )
-
-      yield* createGitHubDeployment({
-        deployment,
-        commentId,
+        wranglerOutput: wranglerCommentOutput ? wranglerOutput : undefined,
         environment,
-        state: DeploymentStatusState.Success
+        pullRequestId
       })
     })
   )

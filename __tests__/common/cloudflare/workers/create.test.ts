@@ -250,15 +250,20 @@ describe('createWorkersDeployment', () => {
     )
 
     // No interceptor: a request would fail.
-    it.live('asks Cloudflare nothing for production', () =>
+    it.live('asks Cloudflare nothing for production, and says so', () =>
       Effect.gen(function* () {
         expect.assertions(1)
-        expect(
-          yield* interrupted({
+
+        const error = yield* Effect.flip(
+          interrupted({
             workerName: MOCK_WORKER_NAME,
             environment: 'production'
           })
-        ).toBeUndefined()
+        )
+
+        expect(errorMessage(error)).toBe(
+          "Workers Deployment: wrangler hadn't reported a production deployment, and one isn't looked up. If it was made, the new version is live: check the Worker's deployments in Cloudflare."
+        )
       })
     )
 

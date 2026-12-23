@@ -224,7 +224,21 @@ sequenceDiagram
 4. **Comments** on the pull request, if there is one — see [below](#which-pull-request-gets-the-comment). Set `wrangler-comment-output: false` to leave the Wrangler output out of the comment. If posting the comment fails, the step warns and carries on, so the deployment is still recorded.
 5. **Records a [GitHub Deployment]** in `github-environment`, with a success status that links to the deployment URL and its Cloudflare build log.
 
-If one of those checks fails, the upload runs out of time, or the job is cancelled, the action stops Wrangler. If Cloudflare already has the deployment, the action records it as a GitHub Deployment with an error status, so the [delete action](delete/README.md) can still remove it, and warns. If it can't be recorded, for example because `github-environment` doesn't exist or GitHub doesn't answer within 3 seconds, the warning links to it in the Cloudflare dashboard. Wrangler waits for the build before it reports a deployment, so until then the action asks Cloudflare for one of this commit and branch. GitHub gives a cancelled job about 10 seconds, so don't rely on this: let deploys finish.
+If one of those checks fails, the upload runs out of time, or the job is cancelled, the action stops Wrangler. If Cloudflare already has the deployment, the action records it as a GitHub Deployment with an error status, so the [delete action](delete/README.md) can still remove it, and warns. If it can't be recorded, for example because `github-environment` doesn't exist or GitHub doesn't answer within 3 seconds, the warning links to it in the Cloudflare dashboard. Wrangler waits for the build before it reports a deployment, so until then the action asks Cloudflare for one of this commit and branch. See [Cancelling a deploy](#cancelling-a-deploy) for its limits.
+
+### Cancelling a deploy
+
+You can cancel a run that deploys a preview, for example with `cancel-in-progress` when a newer commit is pushed. What Wrangler had already deployed is recorded, [as above](#how-it-works), so the delete action can remove it. A job cancelled later, while the action comments or records the GitHub Deployment, finishes both first. GitHub then has 3 seconds to take each, and a deployment that can't be recorded gets a warning with its link.
+
+Let production deploys finish: a release cancelled halfway can already be live, marked as an error on GitHub. This cancels outdated pull request runs, and queues the rest:
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+GitHub kills a cancelled job after about 10 seconds, and a runner can stop without warning, so in rare cases a deployment is still left unrecorded. For Workers, also see [Cancelled runs](workers/README.md#cancelled-runs).
 
 ### Supported events
 

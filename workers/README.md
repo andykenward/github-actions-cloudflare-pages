@@ -120,7 +120,7 @@ Wrangler reads the Worker, its assets and its Preview settings from the config f
 If the job is cancelled, a check such as the GitHub Environment's fails, or Wrangler is still running after 30 minutes, the action stops Wrangler and records what it had already deployed, as [the Pages action does](../README.md#how-it-works). Two limits are specific to Workers:
 
 - **Previews:** one that Wrangler hadn't reported yet is only looked up when `cloudflare-worker-name` is set. Without it, the action warns that a deployment may be left on Cloudflare.
-- **Production:** one that Wrangler hadn't reported yet isn't looked up, and nothing warns. The new version can be live while GitHub still shows the previous deployment.
+- **Production:** one that Wrangler hadn't reported yet isn't looked up, and the action warns that the new version may be live. GitHub still shows the previous deployment. Let production deploys finish: see [Cancelling a deploy](../README.md#cancelling-a-deploy).
 
 ## Moving from Pages
 
