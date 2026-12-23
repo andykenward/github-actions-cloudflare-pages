@@ -15,13 +15,11 @@ import {EVENT_NAMES} from '@/types/github/workflow-events.js'
  */
 const RepositoryId = Schema.Struct({id: Schema.Number})
 
-/** Fields any event may carry. */
 const base = {
   /** The repository the run is in; its `node_id` is the GraphQL id. */
   repository: Schema.optional(Schema.Struct({node_id: Schema.String})),
   /** The fully-formed ref, e.g. `refs/heads/main`, on `push` and a few others. */
   ref: Schema.optional(Schema.NullOr(Schema.String)),
-  /** What `create` and `delete` made or removed. */
   ref_type: Schema.optional(Schema.Literals(['branch', 'tag']))
 }
 
@@ -88,16 +86,11 @@ const OTHER_EVENT_NAMES = EVENT_NAMES.filter(
     !(SPECIFIC_EVENT_NAMES as ReadonlyArray<string>).includes(eventName)
 )
 
-/** Every other event GitHub can deliver; only the base fields are read. */
 const OtherEvent = Schema.Struct({
   eventName: Schema.Literals(OTHER_EVENT_NAMES),
   payload: Schema.Struct(base)
 })
 
-/**
- * A workflow's triggering event: `GITHUB_EVENT_NAME` paired with the fields
- * of its payload the action reads. Discriminated on `eventName`.
- */
 export const WorkflowEvent = Schema.Union([
   PullRequestEvent,
   WorkflowRunEvent,

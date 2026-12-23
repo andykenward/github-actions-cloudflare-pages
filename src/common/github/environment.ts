@@ -16,7 +16,6 @@ class EnvironmentError extends Schema.TaggedError<
   {readonly brand: unique symbol}
 >()('EnvironmentError', {message: Schema.String}) {}
 
-/** An existing GitHub Environment, and the ref to create the deployment on. */
 export interface Environment {
   readonly id: string
   readonly name: string

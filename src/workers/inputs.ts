@@ -27,7 +27,6 @@ const workersConfig = Config.all({
   cloudflareWorkerName: optionalInput(INPUT_KEY_CLOUDFLARE_WORKER_NAME)
 })
 
-/** Inputs only the Workers action uses. See `CommonInputs` on memoisation. */
 export class WorkersInputs extends Context.Service<
   WorkersInputs,
   Effect.Success<typeof workersConfig>

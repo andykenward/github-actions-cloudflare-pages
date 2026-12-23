@@ -26,7 +26,6 @@ export const raise = (message: string): never => {
   throw new Error(message)
 }
 
-/** Whether `error` is one of Node's, which carry a `code`, with this one. */
 export const hasCode = (error: unknown, code: string): boolean =>
   error instanceof Error && 'code' in error && error.code === code
 
@@ -43,7 +42,6 @@ const KILL_GRACE_MILLISECONDS = 2000
  */
 const CLOSE_GRACE_MILLISECONDS = 100
 
-/** Signals every process of the group that `child` leads. */
 const killGroup = ({pid}: ChildProcess, signal: NodeJS.Signals): void => {
   // Never started, so there is nothing to stop.
   if (pid === undefined) {
@@ -60,7 +58,6 @@ const killGroup = ({pid}: ChildProcess, signal: NodeJS.Signals): void => {
   }
 }
 
-/** Collects a stream's chunks, calling `onExceeded` past `sizeMax` bytes. */
 const collect = (
   stream: NodeJS.ReadableStream,
   sizeMax: number,

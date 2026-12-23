@@ -107,7 +107,6 @@ const isObject = (value: Json): value is JsonObject =>
 const decodeToken = (token: string): string =>
   token.replaceAll('~1', '/').replaceAll('~0', '~')
 
-/** Resolve a pointer like `components/schemas/Foo` against the root document. */
 const resolvePointer = (root: JsonObject, pointer: string): Json => {
   let node: Json = root
   for (const rawToken of pointer.split('/')) {
@@ -117,7 +116,6 @@ const resolvePointer = (root: JsonObject, pointer: string): Json => {
   return node
 }
 
-/** Set `value` at the (decoded) segment path under `root`, creating objects. */
 const setAt = (root: JsonObject, pointer: string, value: Json): void => {
   const segments = pointer.split('/').map(token => decodeToken(token))
   let cursor = root
@@ -142,7 +140,6 @@ const fetchSchema = async (): Promise<JsonObject> => {
   return schema
 }
 
-/** Keep only whitelisted operations (and shared path-level params) per path. */
 const prunePaths = (paths: JsonObject): JsonObject => {
   const pruned: JsonObject = {}
   for (const [pathKey, pathItem] of Object.entries(paths)) {
@@ -174,7 +171,6 @@ const prunePaths = (paths: JsonObject): JsonObject => {
 /** Cloudflare's whole schema is far smaller; the bound catches a `$ref` cycle the `used` set missed. */
 const NODE_COUNT_MAX = 10_000_000
 
-/** A value still to walk, or a pointer still to resolve, in visit order. */
 type Frame = {node: Json} | {pointer: string}
 
 /** The frames for `node`'s children, in reverse so the first is popped first. */

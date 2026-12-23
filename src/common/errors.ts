@@ -45,7 +45,6 @@ const configErrorMessage = ({cause}: Config.ConfigError): string => {
     : `Input '${name}' is invalid: ${formatIssue(issue)}`
 }
 
-/** A one-line, human-readable description of any thrown or failed value. */
 export const errorMessage = (cause: unknown): string => {
   if (cause instanceof Config.ConfigError) {
     return configErrorMessage(cause)

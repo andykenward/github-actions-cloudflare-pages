@@ -43,18 +43,13 @@ type Operation<Response> = (
 ) => Effect.Effect<Response, OperationError>
 
 /**
- * The Cloudflare REST API. Each method makes one request with the
- * generated client — one typed method per operation, from Cloudflare's OpenAPI
- * schema ([`__generated__/cloudflare/client.ts`](../../../../__generated__/cloudflare/client.ts))
- * — and unwraps the `{success, result, errors}` envelope with `unwrap` /
- * `unwrapSuccess` ([`fetch-result.ts`](./fetch-result.ts)). A transport
- * failure or an error envelope fails with `CloudflareApiError`, whose
- * `reason` says which ([`error.ts`](./error.ts)).
+ * One request per call through the generated client, with its `{success,
+ * result, errors}` envelope unwrapped. A transport failure or an error envelope
+ * fails with `CloudflareApiError`, whose `reason` says which.
  */
 export class CloudflareApi extends Context.Service<
   CloudflareApi,
   {
-    /** Returns the envelope's typed `result`. */
     result<R>(
       operation: Operation<ClientResponse<R>>
     ): Effect.Effect<R, CloudflareApiError>
@@ -66,10 +61,6 @@ export class CloudflareApi extends Context.Service<
 >()(
   'github-actions-cloudflare-pages/common/cloudflare/api/client/CloudflareApi'
 ) {
-  /**
-   * The base URL and auth are attached once, to every request. The token stays
-   * `Redacted` until `bearerToken` writes the header.
-   */
   static readonly layer = Layer.effect(
     CloudflareApi,
     Effect.gen(function* () {

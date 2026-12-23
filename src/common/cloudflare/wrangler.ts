@@ -45,7 +45,6 @@ const WRANGLER_TIMEOUT_MINUTES = 30
  */
 const WRANGLER_OUTPUT_SIZE_MAX = 67_108_864
 
-/** How long a wrangler command may run before the step fails. */
 export const WranglerTimeout = Context.Reference<Duration.Duration>(
   'github-actions-cloudflare-pages/common/cloudflare/wrangler/WranglerTimeout',
   {defaultValue: () => Duration.minutes(WRANGLER_TIMEOUT_MINUTES)}
@@ -98,10 +97,6 @@ class WranglerTimeoutError extends Schema.TaggedError<
   cause: Schema.Defect()
 }) {}
 
-/**
- * The first entry in wrangler's output file contents that `decode` accepts,
- * or `undefined` when there is none.
- */
 export const wranglerEntry = <A>(
   output: string,
   decode: (line: string) => Option.Option<A>
@@ -113,7 +108,6 @@ export const wranglerEntry = <A>(
     Option.getOrUndefined
   )
 
-/** A private directory for wrangler's output file, removed afterwards. */
 const outputDirectory = Effect.acquireRelease(
   Effect.tryPromise({
     try: () =>
@@ -157,7 +151,6 @@ const runWranglerEnvironment = (
   npm_config_ignore_scripts: 'true'
 })
 
-/** The contents of wrangler's output file; empty when it wrote none. */
 const runWranglerOutput = (
   outputFile: string
 ): Effect.Effect<string, WranglerError> =>
@@ -172,7 +165,6 @@ const runWranglerOutput = (
     )
   )
 
-/** What every wrangler command needs, whatever it deploys. */
 export type WranglerOptions = {
   wranglerVersion: string
   apiToken: Redacted.Redacted<string>
@@ -180,7 +172,6 @@ export type WranglerOptions = {
   workingDirectory: string
 }
 
-/** Runs the command, for at most `WranglerTimeout`. */
 const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
   commandArguments: ReadonlyArray<string>,
   {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions,
@@ -199,7 +190,6 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
           env: runWranglerEnvironment(apiToken, accountId, outputFile),
           cwd: workingDirectory,
           maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
-          /** Interrupting the deploy (e.g. a failed check) stops wrangler. */
           signal
         }
       )

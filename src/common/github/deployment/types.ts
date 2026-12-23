@@ -33,7 +33,6 @@ export const PayloadV1 = Schema.Struct({
   cloudflareId: CloudflareName
 })
 
-/** The Pages deployment a V2 payload records. */
 const PagesCloudflare = ExactStruct({
   id: CloudflareName,
   accountId: CloudflareName,
@@ -69,7 +68,6 @@ const WorkersCloudflare = Schema.Union([
   })
 ])
 
-/** The payload the Workers deploy action writes. */
 export const PayloadWorkers = Schema.Struct({
   url: Schema.String,
   commentId: CommentId,

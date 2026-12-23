@@ -47,7 +47,6 @@ const DELETE_COUNT_MAX = 500
 
 const HEADING = 'andykenward/github-actions-cloudflare-pages'
 
-/** See the note on `DeployError` in `src/common/deploy.ts`. */
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeleteError extends Schema.TaggedError<
   DeleteError,
@@ -63,14 +62,12 @@ class DeleteError extends Schema.TaggedError<
     })
 }
 
-/** Writes the job summary under the action's heading. */
 const writeDeleteSummary = (build: (summary: Summary) => Summary) =>
   writeSummary(
     summary => build(summary.addHeading(HEADING).addBreak()),
     DeleteError.from
   )
 
-/** The summary table of every deletion attempted, one row each. */
 const deletedSummary =
   (rows: ReadonlyArray<BatchDeleteItem>) =>
   (summary: Summary): Summary =>
@@ -178,11 +175,6 @@ const runDeploymentsToDelete = (
  */
 const MALFORMED_ID_COUNT_MAX = 10
 
-/**
- * Says what the selection kept, skipped and left for a later run: the
- * window, another tool's deployments, malformed payloads, and those past the
- * cap.
- */
 const runLogSelection = (
   listedCount: number,
   keepLatest: number,
@@ -220,7 +212,6 @@ const runLogSelection = (
 }
 
 /**
- * Every service `run` needs, built from the action inputs and runner env.
  * `GitHubRestApi` takes its inputs from `CommonLayer`, which stays exposed.
  */
 export const DeleteLayer = Layer.mergeAll(
@@ -265,10 +256,6 @@ const runList = Effect.fn('runList')(function* (
   return yield* getGitHubDeployments({environment})
 })
 
-/**
- * List, select, delete, summarise, then fail if any deletion did. See the note
- * on `run` in `src/deploy/main.ts` on why this is an Effect value.
- */
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 

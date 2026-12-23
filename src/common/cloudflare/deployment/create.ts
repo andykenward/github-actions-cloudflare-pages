@@ -34,7 +34,6 @@ import {wranglerPagesDeploy} from './wrangler.js'
 
 const PREFIX = `Create Deployment:`
 
-/** The terminal statuses, from Cloudflare's schema, that aren't a success. */
 type BuildEndedStatus = Exclude<DeploymentStatus, 'success'>
 
 /**
@@ -55,17 +54,12 @@ class CreateDeploymentError extends Schema.TaggedError<
   message: Schema.String,
   cause: Schema.optional(Schema.Defect())
 }) {
-  /** Prefixed, so a failed summary write is attributable in the annotation. */
   static readonly from = (cause: unknown): CreateDeploymentError =>
     new CreateDeploymentError({
       message: `${PREFIX} ${errorMessage(cause)}`,
       cause
     })
 
-  /**
-   * The build ended `failure`, `canceled` or `skipped`; the message links its
-   * log, and gives Cloudflare's reason for a skip when it sent one.
-   */
   static readonly buildEnded = (
     status: BuildEndedStatus,
     deployment: PagesDeployment,
@@ -81,7 +75,6 @@ class CreateDeploymentError extends Schema.TaggedError<
   }
 }
 
-/** The job summary table; every cell is built with `src/common/html.ts`. */
 const createCloudflareDeploymentSummary =
   ({
     deployment,
@@ -118,10 +111,6 @@ const createCloudflareDeploymentSummary =
       ])
   }
 
-/**
- * What the comment and the GitHub Deployment record of a Pages deployment:
- * the product-neutral `Deployment` that `runDeploy` works with.
- */
 export const pagesDeployment = (
   deployment: PagesDeployment,
   accountId: string
@@ -231,13 +220,11 @@ export const createCloudflareDeployment = Effect.fn(
   })
   logVerbatim(stdout)
 
-  // Poll the deployment wrangler created until it reaches a terminal stage.
   const {deployment, status} = yield* statusCloudflareDeployment({
     ...endpoint,
     deploymentId
   })
 
-  // Outputs and summary describe the deployment whatever its outcome.
   const record = pagesDeployment(deployment, accountId)
   setDeploymentOutputs(record, stdout)
 

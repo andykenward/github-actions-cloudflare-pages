@@ -37,7 +37,6 @@ export const deleteCloudflareDeployment = Effect.fn(
     accountId,
     projectName
   }: {
-    /** The Cloudflare deployment id. */
     id: string
     accountId: string
     projectName: string
