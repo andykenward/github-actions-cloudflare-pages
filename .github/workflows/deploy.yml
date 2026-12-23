@@ -6,10 +6,11 @@ on:
     branches:
       - main
 
-# Deploys queue: cancelling one midway can leave a Cloudflare deployment that the
-# delete action can't find.
+# Only previews, so a newer commit cancels a running deploy. The action records
+# what that had already deployed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 

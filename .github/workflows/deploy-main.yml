@@ -7,8 +7,7 @@ on:
     paths-ignore:
       - '**.md'
 
-# Deploys queue: cancelling one midway can leave a Cloudflare deployment that the
-# delete action can't find.
+# Production deploys queue: one cancelled midway can already be live.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
 

@@ -68,9 +68,10 @@ on:
   pull_request:
     branches: [main]
 
-# Deploys queue; don't cancel one midway.
+# A newer commit cancels a pull request's running deploy. Production deploys queue.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Deny all permissions by default; grant only what each job needs.
 permissions: {}
@@ -288,7 +289,7 @@ on:
     workflows: ['CI']
     types: [completed]
 
-# Deploys queue; don't cancel one midway.
+# Deploys queue: a run that deploys nothing would still cancel a good one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
 
@@ -324,15 +325,14 @@ jobs:
           github-environment: preview
 ```
 
-### Queue deploys, don't cancel them
+### Queue production deploys, cancel outdated previews
 
-Give each deploy workflow a `concurrency` group, as the examples here do, and leave out `cancel-in-progress: true`. Runs on the same branch or pull request then wait for each other, and a newer run replaces any that is still waiting. Without a group, two quick pushes to `main` deploy at once, and the older one can finish last and stay live. GitHub doesn't guarantee the order of queued runs, but only one deploys at a time.
+Give each deploy workflow a `concurrency` group, as the examples here do. Runs on the same branch or pull request then deploy one at a time, and a newer run replaces any that is still waiting. Without a group, two quick pushes to `main` deploy at once, and the older one can finish last and stay live. GitHub doesn't guarantee the order of queued runs.
 
-Cancelling stops the action at once, wherever it is. If Wrangler has already uploaded, the Cloudflare deployment exists, but no GitHub Deployment records it, so the [delete action](./delete/README.md) can never find it.
-
+- **Previews:** `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` lets a newer commit cancel a pull request's running deploy. The action stops Wrangler and records what it had already deployed, so the [delete action](./delete/README.md) can remove it. For Workers, set `cloudflare-worker-name` so that it can look that up. See [Cancelling a deploy](#cancelling-a-deploy) for the limits.
+- **Production:** let deploys queue. One cancelled midway can already be live, marked as an error on GitHub.
 - **Group by `github.ref`** for `push`, `pull_request` and `workflow_dispatch`. Not by `github.run_id`: it's different for every run, so nothing queues.
-- **For `workflow_run`**, group by the triggering run's repository and branch, as in [the example above](#deploy-after-another-workflow-with-workflow_run). `github.ref` is always the default branch there, so every branch would share one queue and replace each other's waiting deploys.
-- **To cancel outdated tests in the same workflow**, set `concurrency` on each job instead: `cancel-in-progress: true` on the tests, none on the deploy, and a different group name for each.
+- **For `workflow_run`**, group by the triggering run's repository and branch, as in [the example above](#deploy-after-another-workflow-with-workflow_run), and leave out `cancel-in-progress`. `github.ref` is always the default branch there, so every branch would share one queue. A run that then deploys nothing, because its CI failed or its commit is out of date, would still cancel a good deploy.
 
 ### Custom branch name
 

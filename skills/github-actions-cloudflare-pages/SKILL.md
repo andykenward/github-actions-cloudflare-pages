@@ -46,10 +46,10 @@ on:
   pull_request:
     branches: [main]
 
-# Deploys queue: cancelling one midway can leave a Cloudflare deployment that the
-# delete action can't find.
+# A newer commit cancels a pull request's running deploy. Production deploys queue.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -121,7 +121,7 @@ If the project deploys a Worker (it has a `wrangler.jsonc`, `wrangler.json` or `
 - Trigger only on `push`, `pull_request`, `workflow_dispatch` or `workflow_run` — any other event fails the step.
 - Never deploy a pull request from a fork. An existing `workflow_run` or `pull_request_target` deploy without a check for forks is a security problem: tell the user.
 - For `workflow_run`, the step fails when no pull request matches, unless a push started the triggering run and its branch has no pull request (it then deploys only if the run's commit is still the branch's newest): set `pr-number`, or use `push` if a comment isn't wanted. A `workflow_dispatch` with no open pull request on its branch deploys without a comment.
-- Never set `cancel-in-progress: true` on a job that deploys: a deploy cancelled after its upload leaves a Cloudflare deployment the delete action can't find. Keep the `concurrency` group so deploys queue; for `workflow_run`, group by `head_repository` and `head_branch`, as [the README explains](https://github.com/andykenward/github-actions-cloudflare-pages#queue-deploys-dont-cancel-them).
+- Never let a production deploy be cancelled: it can already be live. Keep the `concurrency` group, with `cancel-in-progress` only for `pull_request` as in the example; for a Worker, set `cloudflare-worker-name` too, so a cancelled run can find its Preview. For `workflow_run`, group by `head_repository` and `head_branch` without `cancel-in-progress`, as [the README explains](https://github.com/andykenward/github-actions-cloudflare-pages#queue-production-deploys-cancel-outdated-previews).
 - Use only `github-environment` names that exist, and keep `timeout-minutes` at 15 or more.
 - Cloudflare decides production vs preview from the branch, not from `github-environment` — the project's production branch must be the one mapped to `production`.
 
