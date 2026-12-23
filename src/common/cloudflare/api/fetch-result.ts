@@ -56,11 +56,9 @@ const fail = (
 ): Result.Result<never, CloudflareApiError> =>
   Result.fail(CloudflareApiError.from(reason))
 
-/** How long the response asks a client to wait before it tries again. */
 const retryAfter = (response: HttpClientResponse.HttpClientResponse): string =>
   response.headers['retry-after'] ?? ''
 
-/** A response whose body is no envelope, e.g. an HTML 502 from the edge. */
 const httpError = (
   response: HttpClientResponse.HttpClientResponse
 ): HttpError =>
@@ -72,7 +70,6 @@ const httpError = (
     retryAfter: retryAfter(response)
   })
 
-/** An envelope reporting failure, with the status it came with. */
 const apiErrors = (
   response: HttpClientResponse.HttpClientResponse,
   {errors}: Envelope
@@ -84,7 +81,6 @@ const apiErrors = (
     retryAfter: retryAfter(response)
   })
 
-/** Why a non-2xx response failed: its envelope's errors, or just its status. */
 const errorReason = (
   response: HttpClientResponse.HttpClientResponse,
   body: unknown
@@ -108,7 +104,6 @@ const envelope = ([body, response]: ClientResponseUnchecked): Result.Result<
   return Result.succeed(body)
 }
 
-/** The typed `result` of a successful response. */
 export const unwrap = <R>(
   clientResponse: ClientResponse<R>
 ): Result.Result<R, CloudflareApiError> =>
@@ -121,7 +116,6 @@ export const unwrap = <R>(
     })
   )
 
-/** For a request with no meaningful `result` (e.g. DELETE): success or why not. */
 export const unwrapSuccess = (
   clientResponse: ClientResponseUnchecked
 ): Result.Result<void, CloudflareApiError> =>

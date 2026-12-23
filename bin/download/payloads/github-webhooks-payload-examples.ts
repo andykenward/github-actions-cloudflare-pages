@@ -9,7 +9,7 @@ import type {
 
 /**
  * Read at runtime: this script runs with plain `node`, which cannot import the
- * generated `…Document` constants (see "`node` vs `tsx`" in CLAUDE.md). The
+ * generated `…Document` constants (see `.claude/rules/tooling.md`). The
  * types above are type-only imports, which node strips.
  */
 const LIST_PAYLOAD_EXAMPLE_FILES = readFileSync(
@@ -49,9 +49,6 @@ const request = async <T, V>(query: string, variables: V): Promise<T> => {
 const getWebhookExamples = async (folder: string) => {
   const PATH_READ = `${BRANCH}payload-examples/api.github.com/${folder}`
 
-  /**
-   * Get all files in a directory and their blob contents
-   */
   const response = await request<
     ListPayloadExampleFilesQuery,
     ListPayloadExampleFilesQueryVariables
@@ -64,9 +61,6 @@ const getWebhookExamples = async (folder: string) => {
   if (response.repository?.object?.__typename === 'Tree') {
     const data = response.repository?.object?.entries
     if (Array.isArray(data)) {
-      /**
-       * Filter out all non-json files
-       */
       return data.filter(
         file =>
           file.type === 'blob' &&
@@ -82,8 +76,8 @@ const getWebhookExamples = async (folder: string) => {
 /**
  * Script to download GitHub webhook examples JSON files
  * https://github.com/octokit/webhooks/blob/main/payload-examples/README.md
- * Make sure you have a GITHUB_TOKEN environment variable set.
- * Otherwise you will hit the GitHub API rate limit very quickly.
+ * Needs a GITHUB_TOKEN environment variable: GitHub's GraphQL API takes no
+ * anonymous requests.
  */
 const run = async (folder: string) => {
   await getWebhookExamples(folder).then(async json => {
@@ -104,9 +98,6 @@ const run = async (folder: string) => {
       const filename = `${PATH_WRITE}/${data.name}`
       // oxlint-disable-next-line no-console
       console.log(filename)
-      /**
-       * Save each file to the file system
-       */
       await writeFile(filename, Buffer.from(data.object.text, 'utf8'))
     }
   })

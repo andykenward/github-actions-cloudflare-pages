@@ -15,16 +15,10 @@ import {getWorkflowEvent} from './workflow-event/workflow-event.js'
 export interface Repo {
   owner: string
   repo: string
-  /**
-   * The GraphQL identifier of the repository.
-   */
   node_id: string
 }
 
 interface GitHubContextShape {
-  /**
-   * The event that triggered the workflow run.
-   */
   event: WorkflowEvent
   repo: Repo
   /**
@@ -41,20 +35,13 @@ interface GitHubContextShape {
    */
   tag: boolean
   /**
-   * The commit SHA that triggered the workflow. The value of this commit SHA
-   * depends on the event that triggered the workflow.
-   * For more information, see "Events that trigger workflows."
+   * The commit the run is about: a `workflow_run`'s `head_sha`, or else
+   * `GITHUB_SHA`, whose meaning depends on the event.
    *
    * Example: `ffac537e6cbbf934b08745a378932722df287a53`.
    */
   sha: string
-  /**
-   * Returns the GraphQL API URL. For example: https://api.github.com/graphql.
-   */
   graphqlEndpoint: string
-  /**
-   * Returns the REST API URL. For example: https://api.github.com.
-   */
   apiUrl: string
 
   /**
@@ -93,7 +80,6 @@ const CONTEXT_EVENT_NAMES = new Set<string>([
   'workflow_run'
 ] as const satisfies ReadonlyArray<WorkflowEvent['eventName']>)
 
-/** What a push's `ref` starts with: `refs/heads/feature-branch-1`. */
 const PUSHED_REF_PREFIX = /^refs\/(?:heads|tags)\//
 
 /**
@@ -133,7 +119,6 @@ const getGitHubContextBranchName = (
 const getGitHubContextBranch = (event: WorkflowEvent): string =>
   getGitHubContextBranchName(event) || raise('context: no branch')
 
-/** A pushed or dispatched `refs/tags/` ref, or a created or deleted tag. */
 const getGitHubContextTag = (event: WorkflowEvent): boolean => {
   switch (event.eventName) {
     case 'create':
@@ -238,10 +223,6 @@ class GitHubContextError extends Schema.TaggedError<
     new GitHubContextError({message: errorMessage(cause), cause})
 }
 
-/**
- * The workflow run: its event payload, repository, branch and commit, read
- * from the runner's `GITHUB_*` environment variables once per run.
- */
 export class GitHubContext extends Context.Service<
   GitHubContext,
   GitHubContextShape

@@ -25,7 +25,6 @@ class CommentError extends Schema.TaggedError<
   message: Schema.String
 }) {}
 
-/** The node id of pull request `number`, failing with `notFound` if none. */
 const pullRequestNodeId = Effect.fn('pullRequestNodeId')(function* (
   number: number,
   notFound: string

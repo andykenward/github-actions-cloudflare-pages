@@ -19,7 +19,7 @@ Operations live in `.graphql` files beside the module that uses them (`src/commo
 
 ## Writing operations
 
-- **Name** each operation for what it does — `GetEnvironmentAndRef`, `GetOpenPullRequestByBranch`, `CreateGitHubDeployment`. No `Query`/`Mutation` prefix: codegen appends `Document`, `Query`, `Mutation`.
+- **Name** each operation for what it does — `GetEnvironmentAndRef`, `GetOpenPullRequestsByBranch`, `CreateGitHubDeployment`. No `Query`/`Mutation` prefix: codegen appends `Document`, `Query`, `Mutation`.
 - **Mutations take one input object per field** — `createDeployment(input: $input)` with `$input: CreateDeploymentInput!` — so the generated input type checks the variables. Constant flags (`autoMerge: false`) are set in code.
 - **Variables** for every dynamic value, in camelCase.
 - **Select only what the code reads**; include `id` on an object you use.

@@ -70,10 +70,8 @@ export const createGitHubDeployment = Effect.fn('createGitHubDeployment')(
     const {repo} = yield* GitHubContext
     const github = yield* GitHubApi
 
-    /**
-     * Create GitHub Deployment. `autoMerge` and `requiredContexts` are off:
-     * the deployment records what Cloudflare already deployed.
-     */
+    // `autoMerge` and `requiredContexts` are off: the deployment records what
+    // Cloudflare already deployed.
     const created = yield* github.request({
       query: CreateGitHubDeploymentDocument,
       variables: {

@@ -21,7 +21,6 @@ export const getCloudflareDeploymentAlias = (
   return alias
 }
 
-/** The deployment with `deploymentId`. */
 export const getCloudflareDeployment = Effect.fn('getCloudflareDeployment')(
   function* ({
     accountId,

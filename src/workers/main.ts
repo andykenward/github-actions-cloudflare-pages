@@ -7,10 +7,8 @@ import {CommonLayer} from '@/common/layer.js'
 
 import {WorkersInputs} from './inputs.js'
 
-/** Every service `run` needs, built from the action inputs and runner env. */
 export const WorkersLayer = Layer.mergeAll(CommonLayer, WorkersInputs.layer)
 
-/** See the note on `run` in `src/deploy/main.ts`. */
 export const run = Effect.gen(function* () {
   const {
     cloudflareAccountId,

@@ -21,13 +21,15 @@ import {
  */
 const WRANGLER_VERSION_DEFAULT = '4.173.1'
 
-/** Required by the deploy action; the delete action needs them for V1 payloads. */
+/**
+ * The Pages action requires both and the Workers action the account; the
+ * delete action needs them only for V1 payloads.
+ */
 export const cloudflareAccountIdConfig = input(INPUT_KEY_CLOUDFLARE_ACCOUNT_ID)
 export const cloudflareProjectNameConfig = input(
   INPUT_KEY_CLOUDFLARE_PROJECT_NAME
 )
 
-/** `MAJOR.MINOR.PATCH`, with an optional pre-release suffix. */
 const WRANGLER_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?$/
 
 /**
@@ -44,7 +46,7 @@ const WranglerVersion = Schema.Trim.check(
 )
 
 /**
- * Wrangler version the deploy action installs; a blank input gets the default
+ * Wrangler version the deploy actions install; a blank input gets the default
  * too. Declared here, next to the default `bin/sync-versions.ts` maintains.
  */
 export const wranglerVersionConfig = Config.schema(
@@ -53,14 +55,12 @@ export const wranglerVersionConfig = Config.schema(
 ).pipe(Config.withDefault(WRANGLER_VERSION_DEFAULT))
 
 const commonConfig = Config.all({
-  /** Cloudflare API token */
   cloudflareApiToken: Config.Redacted(INPUT_KEY_CLOUDFLARE_API_TOKEN),
-  /** GitHub API Token */
   gitHubApiToken: Config.Redacted(INPUT_KEY_GITHUB_TOKEN)
 })
 
 /**
- * Inputs used by both actions: the two API tokens.
+ * Inputs every action uses: the two API tokens.
  *
  * `Effect.provide` builds a layer once per run and shares it with everything
  * that needs it, so the inputs are parsed once without a module-level cache —
@@ -116,6 +116,5 @@ export class PayloadV1Inputs extends Context.Service<
   )
 }
 
-/** Reads a redacted token for use in an outgoing request or child process. */
 export const secret = (value: Redacted.Redacted<string>): string =>
   Redacted.value(value)

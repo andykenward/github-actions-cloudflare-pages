@@ -72,7 +72,7 @@ export const input = (key: string): Config.Config<string> =>
 
 /**
  * An optional string input: `undefined` when absent, empty or only whitespace,
- * as `getInput(...) || undefined` did. `undefined` is the meaningful absent
+ * like `getInput(...) || undefined`. `undefined` is the meaningful absent
  * value — callers treat it as "not supplied" — and `unicorn/no-null` rules
  * out the alternative.
  */

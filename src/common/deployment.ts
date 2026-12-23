@@ -8,29 +8,20 @@ import type {PayloadCloudflare} from './github/deployment/types.js'
 
 import {code, githubUrl, link} from './html.js'
 
-/**
- * A finished Cloudflare deployment, whichever product it is on: what the pull
- * request comment and the GitHub Deployment record about it.
- */
 export type Deployment = {
-  /** The Cloudflare product, as the comment and descriptions word it. */
   product: 'Cloudflare Pages' | 'Cloudflare Workers'
   id: string
   /** The URL that always points to this deployment. */
   url: string
   /** The URL that follows the branch, or `url` when there is none. */
   alias: string
-  /** The Cloudflare environment: production or preview. */
   environment: string
-  /** The Pages project or the Worker. */
   name: string
-  /** The deployment's page in the Cloudflare dashboard. */
   logUrl: string
   /** Recorded in the payload, for the delete action to find it by. */
   cloudflare: PayloadCloudflare
 }
 
-/** The part of a deployment that its GitHub Deployment records. */
 export type RecordedDeployment = Pick<
   Deployment,
   'product' | 'id' | 'url' | 'logUrl' | 'cloudflare'
@@ -38,7 +29,7 @@ export type RecordedDeployment = Pick<
 
 /**
  * Called by a deploy step with how to find the deployment it created, should
- * the run be cancelled: before wrangler starts with a lookup on Cloudflare,
+ * the run be cut short: before wrangler starts with a lookup on Cloudflare,
  * which gives `undefined` when there is none, and once wrangler has reported
  * the deployment, with that. The last call counts. `runDeploy` provides it.
  */
@@ -48,13 +39,11 @@ export const TrackDeployment = Context.Reference<
   defaultValue: () => () => {}
 })
 
-/** What `Deployment.name` is, as the comment words it. */
 export const NAME_LABELS = {
   'Cloudflare Pages': 'Project',
   'Cloudflare Workers': 'Worker'
 } as const satisfies Record<Deployment['product'], string>
 
-/** The outputs every deploy action sets, the same for each product. */
 export const setDeploymentOutputs = (
   deployment: Deployment,
   stdout: string
@@ -66,7 +55,6 @@ export const setDeploymentOutputs = (
   setOutput('wrangler', stdout)
 }
 
-/** The job summary's Branch and Commit Hash rows, linked on GitHub. */
 export const deploymentSummaryGitRows = (
   repo: Repo,
   branch: string,

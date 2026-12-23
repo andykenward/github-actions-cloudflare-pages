@@ -34,12 +34,12 @@ export const PollInterval = Context.Reference<Duration.Duration>(
   {defaultValue: () => Duration.seconds(1)}
 )
 
-/** README and `action.yml` document the 10 minutes. */
+/** The README documents the 10 minutes. */
 const POLL_TIMEOUT_MINUTES = 10
 
 /**
- * The ceiling on polling. Without one the action spun until the job timeout
- * killed it.
+ * The ceiling on polling: without one, a build that never finishes would hold
+ * the job until its own timeout.
  */
 export const PollTimeout = Context.Reference<Duration.Duration>(
   'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollTimeout',
@@ -53,7 +53,6 @@ export const PollTimeout = Context.Reference<Duration.Duration>(
  */
 const POLL_COUNT_MAX = 1000
 
-/** The most requests a deploy makes before giving up, whatever the clock says. */
 export const PollCountMax = Context.Reference<number>(
   'github-actions-cloudflare-pages/common/cloudflare/deployment/status/PollCountMax',
   {defaultValue: () => POLL_COUNT_MAX}
@@ -124,7 +123,6 @@ const requestTimedOut = (): CloudflareApiError =>
     })
   )
 
-/** What a reply's latest stage means: the poll's result, or still running. */
 const pollOnceResult = (
   deployment: PagesDeployment | undefined,
   deploymentId: string | undefined
@@ -186,7 +184,6 @@ const pollOnce = Effect.fn('pollOnce')(function* ({
 
 const HTTP_STATUS_NOT_FOUND = 404
 const HTTP_STATUS_TOO_MANY_REQUESTS = 429
-/** The first HTTP status that means the server, not the request, failed. */
 const HTTP_STATUS_SERVER_ERROR_MIN = 500
 
 /**
@@ -339,7 +336,6 @@ export const statusCloudflareDeployment = Effect.fn(
         Schedule.upTo({times: pollCountMax - 1})
       )
     }),
-    // The ceiling on the whole poll, waits and requests together.
     Effect.timeout(pollTimeout),
     // The poll ran out of time or polls, by either route: the retry schedule
     // exhausted (propagating the last retryable failure) or the overall

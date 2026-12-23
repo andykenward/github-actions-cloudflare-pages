@@ -3,7 +3,7 @@
 Delete the deployments that [`andykenward/github-actions-cloudflare-pages`](../README.md) and its [`/workers`](../workers/README.md) action made for a branch or pull request: on Cloudflare, as [GitHub Deployments][GitHub Deployment], and their pull request comments. Run it when a [pull request] closes, or on `main` to keep only the latest few.
 
 > [!IMPORTANT]
-> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Deployments another tool made on the same branch (GitHub Pages, Vercel) are skipped: never deleted, and never counted toward `keep-latest`. Use this release, or a newer one, before adding `/workers`: an older one fails on Workers deployments.
+> This action can only delete deployments and comments created by [`andykenward/github-actions-cloudflare-pages`](../README.md) — it relies on a specific payload stored in the GitHub deployment. Deployments another tool made on the same branch (GitHub Pages, Vercel) are skipped: never deleted, and never counted toward `keep-latest`. Use v3.7.0 or newer before adding `/workers`: older versions fail on Workers deployments.
 
 ## What it deletes
 
@@ -31,7 +31,7 @@ A run deletes at most 500 deployments, oldest first. With more, it warns and the
 
 ## Quick start
 
-Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)). On a `delete` event, or a `push` that deletes a branch, it deletes the deployments of the deleted branch, read from the event payload. For a tag it deletes nothing and warns: GitHub lists a tag's deployments together with those of a branch of the same name. For a `pull_request` or `workflow_run` whose commit is in a fork, it also deletes nothing and warns: the fork chooses its branch's name, so it could name one of yours. It runs on `pull_request`, `push`, `create`, `delete`, `workflow_dispatch` and `workflow_run`; any other event (`schedule`, `pull_request_target`, `release`, …) fails the step:
+Run this on `pull_request: closed` to clean up a PR's preview deployments when it's closed or merged (this mirrors the official template in [.github/workflow-templates/delete.yml](../.github/workflow-templates/delete.yml)):
 
 ```yaml
 name: Cloudflare Pages Delete
@@ -59,6 +59,14 @@ jobs:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+Which deployments a run deletes depends on its event:
+
+- **`pull_request`, `workflow_run`:** those of the pull request's or triggering run's branch. If its commit is in a fork, it deletes nothing and warns: the fork chooses its branch's name, so it could name one of yours.
+- **`delete`, or a `push` that deletes a branch:** those of the deleted branch, read from the event payload.
+- **Any other `push`, `create`, `workflow_dispatch`:** those of the branch the run is on.
+- **A tag, on any of these:** none, with a warning. GitHub lists a tag's deployments together with those of a branch of the same name.
+- **Any other event** (`schedule`, `pull_request_target`, `release`, …): the step fails.
 
 ## Keep only the latest on `main`
 
@@ -133,7 +141,7 @@ Errors about inputs or the GitHub API read the same as the deploy action's — s
 
 To move a site from Pages to [`/workers`](../workers/README.md):
 
-1. **Upgrade `/delete`** to this release before, or in the same change as, adding `/workers`.
+1. **Upgrade `/delete`** to v3.7.0 or newer before, or in the same change as, adding `/workers`.
 2. **Run both** deploy actions until the Worker serves everything. Closed pull requests have their Pages and Workers deployments deleted in one run.
 3. **Remove the Pages step**, then clean up the Pages deployments once with a manually run workflow:
 

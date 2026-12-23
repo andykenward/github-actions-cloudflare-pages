@@ -48,7 +48,6 @@ export type RequestParams<TData, TVariables> = {
   options?: Options
 }
 
-/** GraphQL `errors` as one log line or message. */
 export const formatGraphqlErrors = (
   errors: ReadonlyArray<GitHubGraphQLError>
 ): string => JSON.stringify(errors)
@@ -69,14 +68,12 @@ export class GitHubApiError extends Schema.TaggedError<
   static readonly from = (cause: unknown): GitHubApiError =>
     new GitHubApiError({message: errorMessage(cause), cause})
 
-  /** The failure a GraphQL `errors` array reports. */
   static readonly fromGraphqlErrors = (
     errors: ReadonlyArray<GitHubGraphQLError>
   ): GitHubApiError =>
     new GitHubApiError({message: formatGraphqlErrors(errors), cause: errors})
 }
 
-/** An object whose `errors`, when present, is the array GraphQL specifies. */
 const isGraphqlResponse = (body: unknown): body is GraphqlResponse =>
   Predicate.isObject(body) &&
   !Array.isArray(body) &&

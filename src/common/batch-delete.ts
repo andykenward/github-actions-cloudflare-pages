@@ -51,7 +51,6 @@ type Outcome =
   | {success: true; warning?: string}
   | {success: false; error: string}
 
-/** The summary row for `deployment`, with what its payload gave, if decoded. */
 const batchDeleteRow = (
   deployment: GitHubDeployment,
   outcome: Outcome,
@@ -68,7 +67,6 @@ const batchDeleteRow = (
   }
 }
 
-/** The dashboard page the inactive status links, on the payload's product. */
 const batchDeleteLogUrl = (payload: DecodedPayload): string => {
   assert.ok(payload.cloudflare.accountId.length > 0)
   const logUrl =
@@ -156,16 +154,11 @@ const batchDeleteOutcome = ({
     }
   }
 
-  // Every mutation ran and none reported an error.
   assert.ok(data)
   assert.equal(errors, undefined)
   return {outcome: {success: true}}
 }
 
-/**
- * Deletes the Cloudflare deployment `payload` records, on whichever product.
- * Fails with `CloudflareApiError` when Cloudflare refused.
- */
 const batchDeleteCloudflare = (payload: DecodedPayload) => {
   assert.ok(payload.cloudflare.id.length > 0)
   assert.ok(payload.cloudflare.accountId.length > 0)
@@ -214,11 +207,11 @@ export const batchDelete: (
   function* (deployment: GitHubDeployment) {
     const payload = yield* getPayload(deployment.payload)
 
-    // Delete the Cloudflare deployment first; GitHub's record follows it.
+    // Cloudflare first: GitHub's record is how a later run finds the
+    // deployment, so it has to outlive a failed delete.
     const deleted = yield* Effect.result(batchDeleteCloudflare(payload))
 
     if (Result.isFailure(deleted)) {
-      // Include the reason, so a failed delete says why.
       error(
         `Cloudflare Error deleting deployment: ${payload.cloudflare.id} - ${deleted.failure.message}`
       )
@@ -229,11 +222,8 @@ export const batchDelete: (
       )
     }
 
-    // Then mark the GitHub deployment inactive and delete it, with its
-    // comment, in one request.
     const response = yield* batchDeleteGitHubRequest(deployment, payload)
     const {outcome, problem} = batchDeleteOutcome(response)
-    // A failed row always has something to log about it.
     assert.ok(outcome.success || problem !== undefined)
 
     if (outcome.success) {

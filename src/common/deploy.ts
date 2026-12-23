@@ -23,7 +23,6 @@ import {createGitHubDeployment} from './github/deployment/create.js'
 import {checkEnvironment} from './github/environment.js'
 import {isForkEvent} from './github/workflow-event/fork.js'
 
-/** What a product's deploy step hands on to the comment and the record. */
 type DeployResult = {deployment: Deployment; wranglerOutput: string}
 
 /** Only these events carry the context the deploy needs. */
@@ -34,7 +33,6 @@ const SUPPORTED_EVENT_NAMES = new Set<string>([
   'workflow_run'
 ] as const satisfies ReadonlyArray<WebhookEventName>)
 
-/** Why a run was cut short, as its warning words it. */
 const CANCELLED = 'The run was cancelled'
 const CHECK_FAILED = 'A check failed'
 const STEP_FAILED = 'The deploy step failed'
@@ -42,10 +40,6 @@ const STEP_FAILED = 'The deploy step failed'
 const FORK_MESSAGE =
   'Deploying a commit from a fork is not supported: its code would run with your Cloudflare API token.'
 
-/**
- * `message` is what `Error.message` resolves to, so `reportFailure`
- * (`./errors.ts`) only has to surface it via `setFailed`.
- */
 // oxlint-disable-next-line unicorn/throw-new-error
 class DeployError extends Schema.TaggedError<
   DeployError,
@@ -88,7 +82,6 @@ const timeLimitedGitHubApi = Effect.fn('timeLimitedGitHubApi')(function* (
   })
 })
 
-/** Warns that GitHub didn't take a record, and where to delete by hand. */
 const warnUnrecorded = (
   error: Error,
   {url, logUrl}: RecordedDeployment,
@@ -102,7 +95,6 @@ const warnUnrecorded = (
   )
 }
 
-/** Records it, or says where to delete it by hand. */
 const recordStoppedDeployment = Effect.fn('recordStoppedDeployment')(
   function* (
     deployment: RecordedDeployment,

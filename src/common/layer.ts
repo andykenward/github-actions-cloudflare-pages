@@ -6,7 +6,7 @@ import {GitHubContext} from './github/context.js'
 import {CommonInputs} from './inputs.js'
 
 /**
- * The services both actions use. The API clients need the inputs and context
+ * The services every action uses. The API clients need the inputs and context
  * to build, and `provideMerge` exposes all four — so a layer that also needs
  * `CommonInputs` (e.g. `GitHubRestApi.layer`) is provided this layer, rather
  * than `CommonInputs.layer` again.

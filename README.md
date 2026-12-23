@@ -263,7 +263,7 @@ GitHub kills a cancelled job after about 10 seconds, and a runner can stop witho
 
 | Input                     | Required | Description                                                                                                                                                                                                                                                                                                                                                                |
 | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare-api-token`    | yes      | Cloudflare API token with permission to edit Cloudflare Pages. It's passed only to the Wrangler process and masked in logs, even when it doesn't come from `secrets`.                                                                                                                                                                                                      |
+| `cloudflare-api-token`    | yes      | Cloudflare API token with permission to edit Cloudflare Pages. Used only by Wrangler and for requests to Cloudflare's API. Masked in logs, even when it doesn't come from `secrets`.                                                                                                                                                                                       |
 | `cloudflare-account-id`   | yes      | Cloudflare account ID.                                                                                                                                                                                                                                                                                                                                                     |
 | `cloudflare-project-name` | yes      | Cloudflare Pages project to upload to.                                                                                                                                                                                                                                                                                                                                     |
 | `directory`               | yes      | Directory of built static files to upload, relative to `working-directory`.                                                                                                                                                                                                                                                                                                |
@@ -292,6 +292,7 @@ For example, to run tests against the preview, give the deploy step an `id: depl
 Ready-to-use GitHub Workflow Templates live in [.github/workflow-templates/](.github/workflow-templates/):
 
 - [deploy.yml](.github/workflow-templates/deploy.yml)
+- [workers.yml](.github/workflow-templates/workers.yml)
 - [delete.yml](.github/workflow-templates/delete.yml)
 
 ### Deploy after another workflow with `workflow_run`
@@ -447,7 +448,7 @@ Upgrading from an older version? Check [CHANGELOG.md](./CHANGELOG.md) for breaki
 
 ## Related docs
 
-- [GitHub Actions variables](https://docs.github.com/en/actions/learn-github-actions/variables) and [default environment variables](https://docs.github.com/en/actions/learn-github-actions/variables#default-environment-variables)
+- [GitHub Actions variables](https://docs.github.com/en/actions/learn-github-actions/variables) and [default environment variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables)
 
 [Cloudflare Pages]: https://pages.cloudflare.com/
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/
@@ -461,6 +462,6 @@ Upgrading from an older version? Check [CHANGELOG.md](./CHANGELOG.md) for breaki
 [permissions]: https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#permissions
 [`GITHUB_TOKEN`]: https://docs.github.com/en/actions/security-guides/automatic-token-authentication
 [Action Debugging]: https://github.com/actions/toolkit/blob/main/docs/action-debugging.md#step-debug-logs
-[setting a repository secret]: https://help.github.com/en/actions/automating-your-workflow-with-github-actions/creating-and-using-encrypted-secrets#creating-encrypted-secrets
-[downloaded logs]: https://help.github.com/en/actions/automating-your-workflow-with-github-actions/managing-a-workflow-run#downloading-logs
-[web logs]: https://help.github.com/en/actions/automating-your-workflow-with-github-actions/managing-a-workflow-run#viewing-logs-to-diagnose-failures
+[setting a repository secret]: https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets#creating-secrets-for-a-repository
+[downloaded logs]: https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs#downloading-logs
+[web logs]: https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs#viewing-logs-to-diagnose-failures
