@@ -35,6 +35,11 @@ on:
   pull_request:
     branches: [main]
 
+# A newer commit cancels a pull request's running deploy. Production deploys queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Deny all permissions by default; grant only what each job needs.
 permissions: {}
 
@@ -61,6 +66,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           github-environment: ${{ env.ENVIRONMENT }}
 ```
+
+Keep the `concurrency` group: it cancels outdated previews and queues production deploys. See [Queue production deploys, cancel outdated previews](../README.md#queue-production-deploys-cancel-outdated-previews). Set `cloudflare-worker-name` too, so that a cancelled run can look up a Preview Wrangler hadn't reported yet.
 
 Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step:
 

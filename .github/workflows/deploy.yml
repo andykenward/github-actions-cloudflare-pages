@@ -6,8 +6,11 @@ on:
     branches:
       - main
 
+# Only previews, so a newer commit cancels a running deploy. The action records
+# what that had already deployed.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
