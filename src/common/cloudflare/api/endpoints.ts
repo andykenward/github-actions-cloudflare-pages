@@ -7,7 +7,6 @@ export type CloudflareApiEndpoint = {
 
 const DASHBOARD = 'https://dash.cloudflare.com'
 
-/** The Pages deployment's page in the Cloudflare dashboard, with its build log. */
 export const getCloudflareLogEndpoint = ({
   id,
   accountId,

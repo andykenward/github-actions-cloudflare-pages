@@ -22,13 +22,11 @@ export const escapeHtml = (text: string): string => {
   return escaped
 }
 
-/** A `summary.addTable` header row. */
 export const headerRow = (
   ...names: Array<string>
 ): Array<{data: string; header: true}> =>
   names.map(data => ({data, header: true}))
 
-/** `text` in a `<code>` element. */
 export const code = (text: string): string => `<code>${escapeHtml(text)}</code>`
 
 const isHttpUrl = (href: string): boolean => {
@@ -57,6 +55,5 @@ export const url = (base: string, ...segments: Array<string>): string => {
   return result
 }
 
-/** A `https://github.com/<owner>/<repo>/<path…>` URL. */
 export const githubUrl = (...segments: Array<string>): string =>
   url('https://github.com', ...segments)

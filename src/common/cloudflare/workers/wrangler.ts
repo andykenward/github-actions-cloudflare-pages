@@ -39,7 +39,6 @@ const DeployEntry = Schema.Struct({
 export type PreviewEntry = typeof PreviewEntry.Type
 export type DeployEntry = typeof DeployEntry.Type
 
-/** Either entry: each command writes only its own. */
 const decodeEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Union([PreviewEntry, DeployEntry]))
 )

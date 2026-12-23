@@ -49,9 +49,6 @@ const request = async <T, V>(query: string, variables: V): Promise<T> => {
 const getWebhookExamples = async (folder: string) => {
   const PATH_READ = `${BRANCH}payload-examples/api.github.com/${folder}`
 
-  /**
-   * Get all files in a directory and their blob contents
-   */
   const response = await request<
     ListPayloadExampleFilesQuery,
     ListPayloadExampleFilesQueryVariables
@@ -64,9 +61,6 @@ const getWebhookExamples = async (folder: string) => {
   if (response.repository?.object?.__typename === 'Tree') {
     const data = response.repository?.object?.entries
     if (Array.isArray(data)) {
-      /**
-       * Filter out all non-json files
-       */
       return data.filter(
         file =>
           file.type === 'blob' &&
@@ -104,9 +98,6 @@ const run = async (folder: string) => {
       const filename = `${PATH_WRITE}/${data.name}`
       // oxlint-disable-next-line no-console
       console.log(filename)
-      /**
-       * Save each file to the file system
-       */
       await writeFile(filename, Buffer.from(data.object.text, 'utf8'))
     }
   })

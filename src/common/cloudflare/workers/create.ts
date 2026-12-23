@@ -46,14 +46,12 @@ class WorkersDeploymentError extends Schema.TaggedError<
   message: Schema.String,
   cause: Schema.optional(Schema.Defect())
 }) {
-  /** Prefixed, so a failed summary write is attributable in the annotation. */
   static readonly from = (cause: unknown): WorkersDeploymentError =>
     new WorkersDeploymentError({
       message: `${PREFIX} ${errorMessage(cause)}`,
       cause
     })
 
-  /** Wrangler ran but wrote no entry this action can record. */
   static readonly noEntry = (
     command: 'preview' | 'deploy'
   ): WorkersDeploymentError =>
@@ -62,7 +60,6 @@ class WorkersDeploymentError extends Schema.TaggedError<
     })
 }
 
-/** Whether Cloudflare accepts `name` as a Preview name. */
 export const isPreviewName = (name: string): boolean =>
   name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
 
@@ -84,7 +81,6 @@ export const targetUrl = (target: string): string | undefined => {
   return URL.canParse(candidate) ? candidate : undefined
 }
 
-/** What the comment and the GitHub Deployment record of a Workers deployment. */
 const workersDeployment = (
   cloudflare: WorkersCloudflare,
   url: string,
@@ -149,7 +145,6 @@ const createWorkersDeploymentProduction = (
   return workersDeployment(cloudflare, url, url)
 }
 
-/** The job summary table; every cell is built with `src/common/html.ts`. */
 const createWorkersDeploymentSummary =
   ({
     deployment,
@@ -254,7 +249,6 @@ const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
             return
           }
           const {previewId, deployment} = found
-          // The entry wrangler would have written.
           const entry = {
             type: 'preview' as const,
             preview_id: previewId,
@@ -275,7 +269,6 @@ const createWorkersDeploymentTrack = Effect.fn('createWorkersDeploymentTrack')(
   }
 )
 
-/** Runs the wrangler command and turns its entry into a `Deployment`. */
 const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
   function* (options: Omit<Parameters<typeof wranglerWorkers>[0], 'onEntry'>) {
     const {accountId, workerName, previewName} = options

@@ -38,10 +38,6 @@ export interface FetchResult<ResponseType = unknown> extends Envelope {
   result_info?: unknown
 }
 
-/**
- * The type for a Cloudflare Pages Deployment, generated from Cloudflare's
- * canonical OpenAPI schema by `pnpm run codegen:cloudflare`.
- */
 export type PagesDeployment = Pages_deployment
 
 export type WorkersPreviewDeployment = Workers_PreviewDeployment

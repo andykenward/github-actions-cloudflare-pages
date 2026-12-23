@@ -55,15 +55,8 @@ const config = {
   plugins: [sideEffectFree],
   banner: {
     /**
-     * Adding banner js import fixes the error of
-     * "Error: Dynamic require of "os" is not supported"
-     * When running the build output in node.
-     * Related issues:
-     * - https://github.com/evanw/esbuild/issues/1921
-     * - https://github.com/evanw/esbuild/issues/1944
-     *
-     * Taken from :
-     * https://github.com/serverless-stack/sst/blob/1aaf1bc06b94c2036f147cb24b25a037c5a95b0a/packages/sst/build.mjs#L26-L29
+     * Bundled CommonJS calls `require('os')` and the like, which an ES module
+     * doesn't have. See https://github.com/evanw/esbuild/issues/1921.
      */
     js: [
       `import { createRequire as topLevelCreateRequire } from 'module';`,
@@ -75,21 +68,18 @@ const config = {
   }
 }
 
-// deploy
 await esbuild.build({
   ...config,
   entryPoints: ['src/deploy/index.ts'],
   outdir: './dist/deploy'
 })
 
-// delete
 await esbuild.build({
   ...config,
   entryPoints: ['src/delete/index.ts'],
   outdir: './dist/delete'
 })
 
-// workers
 await esbuild.build({
   ...config,
   entryPoints: ['src/workers/index.ts'],

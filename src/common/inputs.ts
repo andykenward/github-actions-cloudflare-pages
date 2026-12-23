@@ -30,7 +30,6 @@ export const cloudflareProjectNameConfig = input(
   INPUT_KEY_CLOUDFLARE_PROJECT_NAME
 )
 
-/** `MAJOR.MINOR.PATCH`, with an optional pre-release suffix. */
 const WRANGLER_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[\dA-Za-z.-]+)?$/
 
 /**
@@ -56,9 +55,7 @@ export const wranglerVersionConfig = Config.schema(
 ).pipe(Config.withDefault(WRANGLER_VERSION_DEFAULT))
 
 const commonConfig = Config.all({
-  /** Cloudflare API token */
   cloudflareApiToken: Config.Redacted(INPUT_KEY_CLOUDFLARE_API_TOKEN),
-  /** GitHub API Token */
   gitHubApiToken: Config.Redacted(INPUT_KEY_GITHUB_TOKEN)
 })
 
@@ -119,6 +116,5 @@ export class PayloadV1Inputs extends Context.Service<
   )
 }
 
-/** Reads a redacted token for use in an outgoing request or child process. */
 export const secret = (value: Redacted.Redacted<string>): string =>
   Redacted.value(value)

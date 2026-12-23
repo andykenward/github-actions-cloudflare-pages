@@ -26,7 +26,6 @@ export const PageCountMax = Context.Reference<number>(
 /** Query parameters; an `undefined` value leaves the parameter out. */
 export type Query = Record<string, string | number | undefined>
 
-/** A page of a list endpoint and, from its `Link` header, the next page's URL. */
 type Page = {items: ReadonlyArray<unknown>; next: string | undefined}
 
 /**
@@ -107,7 +106,6 @@ export class GitHubRestApi extends Context.Service<
 >()(
   'github-actions-cloudflare-pages/common/github/api/paginate/GitHubRestApi'
 ) {
-  /** The token and API URL are read once, when the layer is built. */
   static readonly layer = Layer.effect(
     GitHubRestApi,
     Effect.gen(function* () {

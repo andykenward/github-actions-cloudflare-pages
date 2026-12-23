@@ -36,7 +36,6 @@ const decodeWorkers = Schema.decodeUnknownOption(
   Schema.Union([PayloadWorkers, Schema.fromJsonString(PayloadWorkers)])
 )
 
-/** The Cloudflare product a deployment is on. */
 export type Product = 'pages' | 'workers'
 
 /** The one shape a payload decodes as; `legacy` marks a Pages V1 payload. */
@@ -101,7 +100,6 @@ export const isMalformedPayload = (payload: unknown): boolean => {
   )
 }
 
-/** The Workers deployment id a payload records, if it records one. */
 export const workersDeploymentId = (payload: unknown): string | undefined => {
   const shape = payloadShape(payload)
   return shape?.product === 'workers' ? shape.payload.cloudflare.id : undefined

@@ -16,12 +16,10 @@ import {
 /** One listing reads at most this many deployments (`PageCountMax` × `PAGE_SIZE`). */
 const KEEP_LATEST_MAX = 10_000
 
-/** A count of deployments to keep: `0` up to what one listing can hold. */
 const KeepLatest = Schema.Natural.check(
   Schema.isLessThanOrEqualTo(KEEP_LATEST_MAX)
 )
 
-/** The one product to delete deployments of. */
 const CloudflareProduct = Schema.Trim.pipe(
   Schema.decodeTo(Schema.Literals(['pages', 'workers']))
 )
@@ -47,7 +45,6 @@ const deleteConfig = Config.all({
   )
 })
 
-/** Inputs only the delete action uses. See `CommonInputs` on memoisation. */
 export class DeleteInputs extends Context.Service<
   DeleteInputs,
   Effect.Success<typeof deleteConfig>
