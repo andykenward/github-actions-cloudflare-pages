@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - name: Generate PR status
         id: pr-status
-        uses: changesets/action/pr-status@v2.1.2
+        uses: changesets/action/pr-status@v2.2.0
 
   pr-comment:
     needs: pr-status
@@ -45,6 +45,6 @@ jobs:
       pull-requests: write # create/update the status comment
     steps:
       - name: Comment on PR
-        uses: changesets/action/pr-comment@v2.1.2
+        uses: changesets/action/pr-comment@v2.2.0
         with:
           body: ${{ needs.pr-status.outputs.comment-body }}
