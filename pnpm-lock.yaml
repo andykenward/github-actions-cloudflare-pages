@@ -25,6 +25,9 @@ importers:
       '@changesets/cli':
         specifier: 3.1.0
         version: 3.1.0
+      '@colbymchenry/codegraph':
+        specifier: 1.6.7
+        version: 1.6.7
       '@effect/openapi-generator':
         specifier: 4.2.1
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.2.1))(effect@4.2.1)
@@ -357,6 +360,40 @@ packages:
     peerDependenciesMeta:
       vitest:
         optional: true
+
+  '@colbymchenry/codegraph-darwin-arm64@1.6.7':
+    resolution: {integrity: sha512-hWWj5/pz5pmU2VAlGHIpYFU3AHnVWDDalAs4kmakm6whvtn/LtwKp8W2Oa3LewyCTakcywaYN944dgqF6KglqA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@colbymchenry/codegraph-darwin-x64@1.6.7':
+    resolution: {integrity: sha512-hGTy6bdG8RV5zlz64gHXNjMok1i9AIMxw+JBCVlabfUPZDlMDBn83avctJ5oqLP4wSAr0QFIrnBkE08ksmvYog==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@colbymchenry/codegraph-linux-arm64@1.6.7':
+    resolution: {integrity: sha512-C8uVoa8NjTMw34/oXIhiRjCnoXb67BPGRjfLplRkXtlXtNc+aZ4HVWeOv8VrSH0mx8dVqZGvHwGOYXiZWRXrEQ==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@colbymchenry/codegraph-linux-x64@1.6.7':
+    resolution: {integrity: sha512-9ar7iSDcTwvPCXzB2UYRfsZ+i+sLSsQ5P03PzXsxZKAekHSfGcHTI+j9fVKdQkKzOh6y7ZUxRnCQtADcLoHn5A==}
+    cpu: [x64]
+    os: [linux]
+
+  '@colbymchenry/codegraph-win32-arm64@1.6.7':
+    resolution: {integrity: sha512-sn78UyDWwYuy1HsPFlaksbp9fjdXp4Dpl+yPD22e+lXFH2seaIqEJGvKqYhJuxHd+rnYvyVak2bNUW+nLDIQmg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@colbymchenry/codegraph-win32-x64@1.6.7':
+    resolution: {integrity: sha512-3sJog6gH6Dn/aQgK6Fus7pbH0r8+jGCzIIjpiRDyTWZFs4CJ0MX/zD9LS3fmzA2rTyc4UfropvSHCIV20dPHWw==}
+    cpu: [x64]
+    os: [win32]
+
+  '@colbymchenry/codegraph@1.6.7':
+    resolution: {integrity: sha512-A3k8VPDF8T5bpVHuLVzpWvBgl3Hh4avvWlFYo6jY7CAEZ7Qcx1fFVvN/aFkPAEIRpFlkr7fs0v3R6yHRx0bNgw==}
+    hasBin: true
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -3825,6 +3862,33 @@ snapshots:
       undici: 8.13.1
     optionalDependencies:
       vitest: 5.1.2(@types/node@24.19.4)(@vitest/coverage-v8@5.1.2)(vite@8.4.3(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  '@colbymchenry/codegraph-darwin-arm64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph-darwin-x64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph-linux-arm64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph-linux-x64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph-win32-arm64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph-win32-x64@1.6.7':
+    optional: true
+
+  '@colbymchenry/codegraph@1.6.7':
+    optionalDependencies:
+      '@colbymchenry/codegraph-darwin-arm64': 1.6.7
+      '@colbymchenry/codegraph-darwin-x64': 1.6.7
+      '@colbymchenry/codegraph-linux-arm64': 1.6.7
+      '@colbymchenry/codegraph-linux-x64': 1.6.7
+      '@colbymchenry/codegraph-win32-arm64': 1.6.7
+      '@colbymchenry/codegraph-win32-x64': 1.6.7
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:

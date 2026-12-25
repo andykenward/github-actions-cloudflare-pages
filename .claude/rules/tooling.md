@@ -63,6 +63,7 @@ paths:
 - Changing formatter/linter behavior or script paths → update the `oxc-format-and-lint` hook in `prek.toml` and the usage header of `.claude/scripts/pre-commit-oxc.sh` together.
 - Claude Code LSP: the project plugin `typescript-7-lsp` (`.claude/marketplace/typescript-7-lsp/.lsp.json`) runs the patched `node_modules/.bin/tsc --lsp --stdio`, so it needs `pnpm install` first. `.claude/settings.json` registers its `cloudflare-pages-action` directory marketplace and enables it; Claude Code asks you to trust the marketplace on first run. Don't also enable the official `typescript-lsp` plugin — both claim `.ts`. Validate manifests with `claude plugin validate .claude/marketplace`.
 - Third-party agent skills are installed by the `skills` CLI into `.agents/skills/` (tracked, pinned by `skills-lock.json`) and symlinked from `.claude/skills/`; `pnpm run skills:update` refreshes them. The repo's own installable skill is `skills/github-actions-cloudflare-pages/` (see the docs rule).
+- `.mcp.json` runs the CodeGraph MCP server from `node_modules/.bin/codegraph`, with telemetry off. Build the index once per clone with `DO_NOT_TRACK=1 pnpm exec codegraph init --local-only` (writes the git-ignored `.codegraph/`). Don't run `codegraph install`: it edits `CLAUDE.md` and auto-approves its tools, by default in the `~/.claude` volume that dev containers share.
 
 ## Debugging
 
