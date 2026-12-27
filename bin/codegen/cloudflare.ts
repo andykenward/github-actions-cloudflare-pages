@@ -39,7 +39,7 @@ import * as Effect from 'effect/Effect'
  * matching the pattern below. `CLOUDFLARE_API_SCHEMAS_REF` overrides it, to
  * try a newer schema.
  */
-const CLOUDFLARE_API_SCHEMAS_SHA = '6a738a000723ebf34ad1da187c84edbf0d71cfd2'
+const CLOUDFLARE_API_SCHEMAS_SHA = '194ec6f335455631b89ae8d33a1ceb991831076b'
 
 const REF =
   process.env['CLOUDFLARE_API_SCHEMAS_REF'] ?? CLOUDFLARE_API_SCHEMAS_SHA
