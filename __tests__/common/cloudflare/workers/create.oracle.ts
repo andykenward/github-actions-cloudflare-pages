@@ -34,19 +34,23 @@
  * - Production URL: `url` and `alias` are the first target that is a URL
  *   serving production, or the Worker's dashboard page when none is. A wildcard
  *   anywhere but a final `/*` names no one page.
- * - Preview URLs: `url` is the deployment's first URL, and `alias` its
- *   Preview's, or `url` when that has none; an empty string is no URL. A
- *   deployment with no URL fails, saying how to turn Preview URLs on.
+ * - Preview URLs: `url` is the first item in the deployment's list, and `alias`
+ *   the first in its Preview's, or `url` when that has none. An empty first item
+ *   is no URL, whatever follows it. A deployment with no URL fails, saying how
+ *   to turn Preview URLs on.
  * - Identity: the id is wrangler's version or deployment id, and the Worker's
  *   name is wrangler's, or else the input's. Without either the step fails,
  *   saying what to set.
  * - Preview name: a valid branch, or `branch` input in its place, reaches
- *   wrangler unchanged; any other fails before wrangler runs.
+ *   `wrangler preview` unchanged; any other fails before wrangler runs. A
+ *   production deploy runs `wrangler deploy`, whatever the branch.
  * - One answer: a deploy wrangler reports in full succeeds, and the outputs and
  *   the job summary say what the returned deployment says.
- * - Step log: a deploy that succeeds logs all of wrangler's output.
- * - Interrupted preview: a preview reported without a URL fails, but it exists,
- *   so what a run cut short would record links to the Worker's dashboard page.
+ * - Step log: a deploy that succeeds logs all of wrangler's output, unchanged,
+ *   and the runner acts on none of it.
+ * - Interrupted deploy: what a run cut short would record is the deployment
+ *   wrangler reported. That holds for a preview without a URL too: the step
+ *   fails, but the deployment exists, and links to the Worker's dashboard page.
  * - Wrong kind: a run whose entry is the other command's fails, and sets no
  *   outputs.
  *
@@ -101,7 +105,7 @@ const LAW_IDENTITY = 'identity'
 const LAW_NAME = 'preview name'
 const LAW_ONE_ANSWER = 'one answer'
 const LAW_LOG = 'step log'
-const LAW_INTERRUPTED = 'interrupted preview'
+const LAW_INTERRUPTED = 'interrupted deploy'
 const LAW_WRONG_KIND = 'wrong kind'
 
 // ---------------------------------------------------------------------------
@@ -138,8 +142,18 @@ type Run = {
   /** The Worker's name in the entry, and in the input. */
   workerName: string | undefined
   workerNameInput: string | undefined
-  /** Whether the entry is this run's command's, or the other command's. */
-  reports: 'own' | 'other'
+  /** Wrangler's stdout. */
+  stdout: string
+  /** The other command's entry, when that is what wrangler wrote. */
+  other: Other | undefined
+}
+
+/** An entry of the other command: a Preview's, or a production deploy's. */
+type Other = {
+  id: Id
+  workerName: string | undefined
+  /** Its targets, or its URL lists. */
+  lists: 'given' | 'empty' | 'absent'
 }
 
 /** `text` after `padding` letters, which take a name to its length limit. */
@@ -153,9 +167,8 @@ type Production = Run & {
   /** Whether the entry has a `targets` list at all. */
   listsTargets: boolean
   workersDev: boolean
+  /** Nine stand for the first of a longer list, which wrangler cuts there. */
   routes: ReadonlyArray<Route>
-  /** Whether wrangler cut its list of routes short, with a line saying so. */
-  moreRoutes: boolean
   domains: ReadonlyArray<Domain>
   /** Targets that are no address: schedules, queues, workflows. */
   others: ReadonlyArray<string>
@@ -176,8 +189,31 @@ const {deployment_id: DEPLOYMENT_ID, preview_id: PREVIEW_ID} = PREVIEW_ENTRY
 const WORKERS_DEV = 'https://site.example.workers.dev'
 const DEPLOYMENT_URL = 'https://3bf3e78f-site.example.workers.dev'
 const PREVIEW_URL = 'https://main-site.example.workers.dev'
-/** Markup, so a summary that shows it raw differs from one that escapes it. */
-const STDOUT = 'Uploaded <site> & "assets"'
+const SECOND_URL = 'https://second.example.com'
+const DOMAIN_COUNT_MAX = 3
+/** Of more than 10 routes wrangler lists 9, and a line for the rest. */
+const ROUTE_COUNT_MAX = 9
+
+const joinLines = (lines: ReadonlyArray<string>) => lines.join('\n')
+const splitLines = (value: unknown) => String(value).split('\n')
+
+/**
+ * Lines and outer whitespace, so that cutting or trimming shows; markup, so a
+ * summary that shows it raw differs from one that escapes it; and a line the
+ * runner would act on.
+ */
+const outputLines = fc.array(
+  fc.constantFrom<string>(
+    '',
+    ' Uploaded <site> & "assets" ',
+    '::error::x',
+    'success'
+  ),
+  {maxLength: 4}
+)
+// `splitLines` takes a value apart again, for shrinking.
+// oxlint-disable-next-line unicorn/no-array-method-this-argument
+const stdout = outputLines.map(lines => joinLines(lines), splitLines)
 
 const zone = fc.constantFrom<Zone>('none', 'id', 'name')
 const host = fc.constantFrom('example.com', 'shop.example.com', 'a.b.test')
@@ -191,7 +227,8 @@ const route: fc.Arbitrary<Route> = fc.record({
   scheme: fc.constantFrom('', 'http://', 'https://'),
   wildcard: fc.constantFrom('', '*', '*.'),
   host,
-  path: fc.constantFrom('', '/', '/*', '/docs', '/docs/*', '/api*', '/*/x'),
+  // Cloudflare allows a wildcard only at the end of a path.
+  path: fc.constantFrom('', '/', '/*', '/docs', '/docs/*', '/api*'),
   zone
 })
 
@@ -210,7 +247,7 @@ const name: fc.Arbitrary<Name> = fc.record({
     {weight: 6, arbitrary: fc.constant(0)},
     {weight: 1, arbitrary: fc.integer({min: 250, max: 258})}
   ),
-  text: fc.string({unit: nameUnit, minLength: 1, maxLength: 4})
+  text: fc.string({unit: nameUnit, maxLength: 4})
 })
 
 const run = {
@@ -230,9 +267,18 @@ const run = {
     nil: undefined
   }),
   workerNameInput: fc.option(fc.constant('input-site'), {nil: undefined}),
-  reports: fc.oneof(
-    {weight: 9, arbitrary: fc.constant<Run['reports']>('own')},
-    {weight: 1, arbitrary: fc.constant<Run['reports']>('other')}
+  stdout,
+  other: fc.oneof(
+    // oxlint-disable-next-line unicorn/no-useless-undefined
+    {weight: 9, arbitrary: fc.constant(undefined)},
+    {
+      weight: 1,
+      arbitrary: fc.record<Other>({
+        id,
+        workerName: fc.option(fc.constantFrom('site', ''), {nil: undefined}),
+        lists: fc.constantFrom('given', 'empty', 'absent')
+      })
+    }
   )
 }
 
@@ -249,9 +295,11 @@ const production: fc.Arbitrary<Production> = fc.record({
     {weight: 3, arbitrary: fc.constant(false)},
     {weight: 1, arbitrary: fc.constant(true)}
   ),
-  routes: fc.array(route, {maxLength: 3}),
-  moreRoutes: fc.boolean(),
-  domains: fc.array(domain, {maxLength: 3}),
+  routes: fc.oneof(
+    {weight: 3, arbitrary: fc.array(route, {maxLength: 2})},
+    {weight: 1, arbitrary: fc.array(route, {maxLength: ROUTE_COUNT_MAX})}
+  ),
+  domains: fc.array(domain, {maxLength: DOMAIN_COUNT_MAX}),
   others: fc.array(
     fc.constantFrom(
       'schedule: 0 0 * * *',
@@ -265,10 +313,10 @@ const production: fc.Arbitrary<Production> = fc.record({
   )
 })
 
-/** The first URL is the one read, so a second must not be. */
+/** Only the first item counts, even when it is empty and a second is not. */
 const urls = (first: string) =>
   fc.option(
-    fc.array(fc.constantFrom(first, '', 'https://second.example.com'), {
+    fc.array(fc.constantFrom(first, '', SECOND_URL), {
       maxLength: 2
     }),
     {nil: undefined, freq: 5}
@@ -339,7 +387,10 @@ const isValidName = (value: string): boolean =>
     character => isAsciiLetterOrDigit(character) || '-_/.+='.includes(character)
   )
 
-/** The first of a list of URLs; an absent list and an empty string are none. */
+/**
+ * The first item of a list of URLs. An absent list and an empty first item are
+ * no URL, whatever follows: which later one to trust, nobody has said.
+ */
 const firstUrl = (list: ReadonlyArray<string> | undefined) =>
   list?.[0] === '' ? undefined : list?.[0]
 
@@ -436,7 +487,7 @@ const model = (history: History): Expected => {
       'Set the branch input to a valid name'
     )
   }
-  if (history.reports === 'other') {
+  if (history.other !== undefined) {
     return failed('wrong kind')
   }
   if (!hasIds(history)) {
@@ -483,13 +534,13 @@ const PRODUCTION: Production = {
   branchInput: undefined,
   workerName: 'site',
   workerNameInput: undefined,
-  reports: 'own',
+  stdout: 'success',
+  other: undefined,
   versionId: 'given',
   nullWorkerName: false,
   listsTargets: true,
   workersDev: false,
   routes: [],
-  moreRoutes: false,
   domains: [],
   others: []
 }
@@ -500,7 +551,8 @@ const PREVIEW: Preview = {
   branchInput: undefined,
   workerName: 'site',
   workerNameInput: undefined,
-  reports: 'own',
+  stdout: 'success',
+  other: undefined,
   previewId: 'given',
   deploymentId: 'given',
   deploymentUrls: [DEPLOYMENT_URL],
@@ -521,6 +573,8 @@ const ROUTE: Route = {
   path: '/*',
   zone: 'none'
 }
+
+const OTHER: Other = {id: 'given', workerName: 'site', lists: 'given'}
 
 type Enters = (history: History, expected: Expected) => boolean
 
@@ -563,162 +617,310 @@ const domainFirst = (
     )
   })
 
+/**
+ * What a constructed history starts from: its generated base, where that is of
+ * the same kind, with only the parts forced that let the deploy be reported in
+ * full. A state forces what it needs on top, so its bases differ in the rest.
+ */
+const productionFrom = (
+  base: History,
+  forced: (varied: Production) => Partial<Production>
+): Production => {
+  const varied = base.kind === 'production' ? base : PRODUCTION
+  const reported: Production = {
+    ...varied,
+    stdout: base.stdout,
+    workerNameInput: base.workerNameInput,
+    other: undefined,
+    workerName: varied.workerName || 'site',
+    versionId: 'given',
+    nullWorkerName: false,
+    listsTargets: true,
+    workersDev: false
+  }
+  return {...reported, ...forced(reported)}
+}
+
+const previewFrom = (
+  base: History,
+  forced: (varied: Preview) => Partial<Preview>
+): Preview => {
+  const varied = base.kind === 'preview' ? base : PREVIEW
+  const reported: Preview = {
+    ...varied,
+    stdout: base.stdout,
+    workerNameInput: base.workerNameInput,
+    other: undefined,
+    workerName: varied.workerName || 'site',
+    previewId: 'given',
+    deploymentId: 'given',
+    deploymentUrls: [DEPLOYMENT_URL],
+    ...(!isValidName(previewNameOf(varied)) && {
+      branch: MAIN,
+      branchInput: undefined
+    })
+  }
+  return {...reported, ...forced(reported)}
+}
+
+/** `first` before the base's domains, and no route that is a page. */
+const domainsFrom =
+  (...first: ReadonlyArray<Partial<Domain>>) =>
+  (varied: Production): Partial<Production> => ({
+    routes: varied.routes.filter(entry => routePage(entry) === undefined),
+    domains: [
+      ...first.map(entry => ({...DOMAIN, ...entry})),
+      ...varied.domains
+    ].slice(0, DOMAIN_COUNT_MAX)
+  })
+
+/** `first` before the base's routes. */
+const routesFrom =
+  (...first: ReadonlyArray<Partial<Route>>) =>
+  (varied: Production): Partial<Production> => ({
+    routes: [
+      ...first.map(entry => ({...ROUTE, ...entry})),
+      ...varied.routes
+    ].slice(0, ROUTE_COUNT_MAX)
+  })
+
+const WILDCARDS = Array.from({length: ROUTE_COUNT_MAX}, () => ({
+  ...ROUTE,
+  wildcard: '*.' as const
+}))
+
 /** Each state: the history built to enter it, and which histories do. */
-const STATES: Record<string, {from: History; enters: Enters}> = {
+const STATES: Record<
+  string,
+  {build: (base: History) => History; enters: Enters}
+> = {
   'a custom domain labelled for Previews': {
-    from: {...PRODUCTION, domains: [{...DOMAIN, previewsEnabled: true}]},
+    build: base => productionFrom(base, domainsFrom({previewsEnabled: true})),
     enters: domainFirst(
       ({enabled, previewsEnabled}) =>
-        enabled !== false && previewsEnabled !== undefined
+        enabled !== false && previewsEnabled === true
+    )
+  },
+  'a custom domain labelled without Previews': {
+    build: base => productionFrom(base, domainsFrom({previewsEnabled: false})),
+    enters: domainFirst(
+      ({enabled, previewsEnabled}) =>
+        enabled !== false && previewsEnabled === false
     )
   },
   'a custom domain labelled for production': {
-    from: {...PRODUCTION, domains: [{...DOMAIN, zone: 'name', enabled: true}]},
+    build: base =>
+      productionFrom(base, domainsFrom({zone: 'name', enabled: true})),
     enters: domainFirst(({enabled}) => enabled === true)
   },
   'a Preview-only domain before one that serves production': {
-    from: {
-      ...PRODUCTION,
-      domains: [
-        {...DOMAIN, enabled: false, previewsEnabled: true},
-        {...DOMAIN, host: 'example.com'}
-      ]
-    },
+    build: base =>
+      productionFrom(
+        base,
+        domainsFrom(
+          {enabled: false, previewsEnabled: true},
+          {host: 'example.com'}
+        )
+      ),
     enters: domainFirst(
       ({enabled}, history) =>
         enabled === false && productionPage(history) !== undefined
     )
   },
   'only a Preview-only domain': {
-    from: {
-      ...PRODUCTION,
-      domains: [{...DOMAIN, enabled: false, previewsEnabled: true}]
-    },
+    build: base =>
+      productionFrom(base, varied => ({
+        ...domainsFrom()(varied),
+        domains: [{...DOMAIN, enabled: false, previewsEnabled: true}]
+      })),
     enters: domainFirst(
       ({enabled}, history) =>
         enabled === false && productionPage(history) === undefined
     )
   },
   'a wildcard route before a page': {
-    from: {
-      ...PRODUCTION,
-      routes: [
-        {...ROUTE, wildcard: '*.'},
-        {...ROUTE, path: '/api*'},
-        {...ROUTE, path: '/docs'}
-      ]
-    },
+    build: base =>
+      productionFrom(
+        base,
+        routesFrom({wildcard: '*.'}, {path: '/api*'}, {path: '/docs'})
+      ),
     enters: routeFirst(
       (first, history) =>
         routePage(first) === undefined && productionPage(history) !== undefined
     )
   },
+  'the last route of a long list is the first page': {
+    build: base =>
+      productionFrom(base, () => ({
+        routes: [...WILDCARDS.slice(1), {...ROUTE, path: '/docs'}]
+      })),
+    enters: inProduction(
+      history =>
+        !history.workersDev &&
+        history.routes.length === ROUTE_COUNT_MAX &&
+        history.routes.findIndex(entry => routePage(entry) !== undefined) ===
+          ROUTE_COUNT_MAX - 1
+    )
+  },
   'a route with a path and a zone': {
-    from: {...PRODUCTION, routes: [{...ROUTE, path: '/docs/*', zone: 'id'}]},
+    build: base =>
+      productionFrom(base, routesFrom({path: '/docs/*', zone: 'id'})),
     enters: routeFirst(
       ({path, wildcard, zone: of}) =>
         path === '/docs/*' && wildcard === '' && of !== 'none'
     )
   },
   'a route with a scheme': {
-    from: {...PRODUCTION, routes: [{...ROUTE, scheme: 'http://'}]},
+    build: base => productionFrom(base, routesFrom({scheme: 'http://'})),
     enters: routeFirst(
       ({scheme, wildcard}) => scheme === 'http://' && wildcard === ''
     )
   },
   'the workers.dev host': {
-    from: {...PRODUCTION, workersDev: true, domains: [DOMAIN]},
+    build: base => productionFrom(base, () => ({workersDev: true})),
     enters: inProduction(({workersDev}) => workersDev)
   },
   'targets that are no address': {
-    from: {
-      ...PRODUCTION,
-      moreRoutes: true,
-      others: ['schedule: 0 0 * * *', 'Producer for jobs']
-    },
+    build: base =>
+      productionFrom(base, () => ({
+        routes: WILDCARDS,
+        domains: [],
+        others: ['schedule: 0 0 * * *', 'Producer for jobs']
+      })),
     enters: inProduction(
       history =>
         history.others.length > 0 &&
-        history.moreRoutes &&
+        history.routes.length === ROUTE_COUNT_MAX &&
         productionPage(history) === undefined
     )
   },
   'no list of targets': {
-    from: {...PRODUCTION, listsTargets: false},
+    build: base => productionFrom(base, () => ({listsTargets: false})),
     enters: (history, expected) =>
       history.kind === 'production' && !history.listsTargets && expected.ok
   },
   'a Preview with its own URL': {
-    from: PREVIEW,
+    build: base => previewFrom(base, () => ({previewUrls: [PREVIEW_URL]})),
     enters: inPreview(({previewUrls}) => firstUrl(previewUrls) !== undefined)
   },
   'a Preview whose first URL is empty': {
-    from: {...PREVIEW, previewUrls: ['']},
-    enters: inPreview(({previewUrls}) => previewUrls?.[0] === '')
+    build: base => previewFrom(base, () => ({previewUrls: ['', SECOND_URL]})),
+    enters: inPreview(
+      ({previewUrls}) => previewUrls?.[0] === '' && previewUrls.length > 1
+    )
   },
   'a Preview without a list of URLs': {
-    from: {...PREVIEW, previewUrls: undefined},
+    build: base => previewFrom(base, () => ({previewUrls: undefined})),
     enters: inPreview(({previewUrls}) => previewUrls === undefined)
   },
   'a deployment without a URL': {
-    from: {...PREVIEW, deploymentUrls: []},
+    build: base => previewFrom(base, () => ({deploymentUrls: []})),
     enters: failedAs('no Preview URL')
   },
+  'a deployment whose first URL is empty': {
+    build: base =>
+      previewFrom(base, () => ({deploymentUrls: ['', SECOND_URL]})),
+    enters: (history, expected) =>
+      history.kind === 'preview' &&
+      failedAs('no Preview URL')(history, expected) &&
+      history.deploymentUrls?.[1] === SECOND_URL
+  },
   'a name only the input gives': {
-    from: {...PREVIEW, workerName: undefined, workerNameInput: 'input-site'},
+    build: base =>
+      previewFrom(base, () => ({
+        workerName: undefined,
+        workerNameInput: 'input-site'
+      })),
     enters: (history, expected) =>
       expected.ok &&
       expected.record.name === history.workerNameInput &&
       history.workerName === undefined
   },
   'a name both give': {
-    from: {...PRODUCTION, workerNameInput: 'input-site'},
+    build: base =>
+      productionFrom(base, () => ({workerNameInput: 'input-site'})),
     enters: (history, expected) =>
       expected.ok &&
       history.workerNameInput !== undefined &&
       expected.record.name !== history.workerNameInput
   },
   'no name for the Worker': {
-    from: {...PRODUCTION, nullWorkerName: true},
+    build: base =>
+      productionFrom(base, () => ({
+        nullWorkerName: true,
+        workerNameInput: undefined
+      })),
     enters: failedAs('no Worker name')
   },
   'no deployment id': {
-    from: {...PREVIEW, deploymentId: 'empty'},
+    build: base => previewFrom(base, () => ({deploymentId: 'empty'})),
     enters: failedAs('no deployment reported')
   },
   'a name of 256 characters': {
-    from: {...PREVIEW, branch: {padding: 253, text: '/a9'}},
+    build: base =>
+      previewFrom(base, () => ({
+        branch: {padding: 253, text: '/a9'},
+        branchInput: undefined
+      })),
     enters: inPreview(history => previewNameOf(history).length === 256)
   },
   'a name of 257 characters': {
-    from: {...PREVIEW, branch: {padding: 254, text: 'a_Z'}},
+    build: base =>
+      previewFrom(base, () => ({
+        branch: {padding: 254, text: 'a_Z'},
+        branchInput: undefined
+      })),
     enters: (history, expected) =>
       failedAs('invalid name')(history, expected) &&
       isValidName(previewNameOf(history).slice(1))
   },
   'a name with a character Cloudflare refuses': {
-    from: {...PREVIEW, branch: {padding: 0, text: 'a@a'}},
+    build: base =>
+      previewFrom(base, () => ({
+        branch: {padding: 0, text: 'a@a'},
+        branchInput: undefined
+      })),
     enters: (history, expected) =>
       failedAs('invalid name')(history, expected) &&
       previewNameOf(history).includes('@')
   },
   'a branch input in place of the branch': {
-    from: {
-      ...PREVIEW,
-      branch: {padding: 0, text: '@'},
-      branchInput: {padding: 0, text: 'a/Z'}
-    },
+    build: base =>
+      previewFrom(base, () => ({
+        branch: {padding: 0, text: '@'},
+        branchInput: {padding: 0, text: 'a/Z'}
+      })),
     enters: inPreview(({branchInput}) => branchInput !== undefined)
   },
-  'a production deploy that reports a Preview': {
-    from: {...PRODUCTION, reports: 'other'},
+  'an empty branch input': {
+    build: base =>
+      previewFrom(base, () => ({
+        branch: MAIN,
+        branchInput: {padding: 0, text: ''}
+      })),
     enters: (history, expected) =>
-      history.kind === 'production' && failedAs('wrong kind')(history, expected)
+      failedAs('invalid name')(history, expected) &&
+      previewNameOf(history) === ''
+  },
+  'a production deploy that reports a Preview': {
+    build: base => productionFrom(base, () => ({other: OTHER})),
+    enters: (history, expected) =>
+      history.kind === 'production' &&
+      failedAs('wrong kind')(history, expected) &&
+      history.other?.lists === 'given'
   },
   'a preview that reports a production deploy': {
-    from: {...PREVIEW, reports: 'other'},
+    build: base => previewFrom(base, () => ({other: OTHER})),
     enters: (history, expected) =>
-      history.kind === 'preview' && failedAs('wrong kind')(history, expected)
+      history.kind === 'preview' &&
+      failedAs('wrong kind')(history, expected) &&
+      history.other?.lists === 'given'
+  },
+  'output of several lines': {
+    build: base =>
+      productionFrom(base, () => ({stdout: '\nsuccess\n::error::x\n'})),
+    enters: (history, expected) =>
+      expected.ok && history.stdout.trim().includes('\n')
   }
 }
 
@@ -779,7 +981,9 @@ const entryOf = (history: History): object =>
           ? [
               ...(history.workersDev ? [WORKERS_DEV] : []),
               ...history.routes.map(entry => routeTarget(entry)),
-              ...(history.moreRoutes ? ['...and 3 more routes'] : []),
+              ...(history.routes.length === ROUTE_COUNT_MAX
+                ? ['...and 3 more routes']
+                : []),
               ...history.domains.map(entry => domainTarget(entry)),
               ...history.others
             ]
@@ -807,16 +1011,27 @@ const cellShown = (html: string) => ({
   href: /<a href='([^']*)'/.exec(html)?.[1]
 })
 
+// oxlint-disable-next-line typescript/unbound-method
+const addTable = vi.mocked(summary.addTable)
+// oxlint-disable-next-line typescript/unbound-method
+const write = vi.mocked(summary.write)
+
+/** How often the summary was written with all its tables in it. */
+const summaryWrites = (): number => {
+  const tables = addTable.mock.invocationCallOrder
+  return write.mock.invocationCallOrder.filter(order =>
+    tables.every(table => table < order)
+  ).length
+}
+
 /**
  * The summary's rows by their label, header row left out. Anything that is no
  * row is kept under a label no summary has, so a check rejects it.
  */
 const summaryRows = () =>
   Object.fromEntries(
-    vi
-      // oxlint-disable-next-line typescript/unbound-method
-      .mocked(summary.addTable)
-      .mock.calls.flatMap(([rows]) => rows)
+    addTable.mock.calls
+      .flatMap(([rows]) => rows)
       .flatMap((row: unknown): ReadonlyArray<[string, unknown]> => {
         if (!Array.isArray(row)) {
           return [['no row', String(row)]]
@@ -828,12 +1043,31 @@ const summaryRows = () =>
       })
   )
 
-/** The entry in the output file: the run's own, or a full one of the other. */
+/** The entry in the output file: the run's own, or the other command's. */
 const reportedEntry = (history: History): object => {
-  if (history.reports === 'own') {
+  const {other} = history
+  if (other === undefined) {
     return entryOf(history)
   }
-  return entryOf(history.kind === 'production' ? PREVIEW : PRODUCTION)
+  const {id: given, workerName, lists} = other
+  if (history.kind === 'preview') {
+    return entryOf({
+      ...PRODUCTION,
+      workerName,
+      versionId: given,
+      listsTargets: lists !== 'absent',
+      workersDev: lists === 'given'
+    })
+  }
+  const listed = (url: string) =>
+    ({given: [url], empty: [], absent: undefined})[lists]
+  return entryOf({
+    ...PREVIEW,
+    workerName,
+    deploymentId: given,
+    deploymentUrls: listed(DEPLOYMENT_URL),
+    previewUrls: listed(PREVIEW_URL)
+  })
 }
 
 /**
@@ -868,10 +1102,10 @@ const driver = async (history: History, observe: Observe): Promise<void> => {
   vi.mocked(execFileAsync).mockReset()
   vi.mocked(setOutput).mockClear()
   vi.mocked(info).mockClear()
-  // oxlint-disable-next-line typescript/unbound-method
-  vi.mocked(summary.addTable).mockClear()
+  addTable.mockClear()
+  write.mockClear()
   vi.mocked(execFileAsync).mockImplementationOnce(
-    wranglerWriting(wranglerOutput(reportedEntry(history)), STDOUT)
+    wranglerWriting(wranglerOutput(reportedEntry(history)), history.stdout)
   )
   const owned = await loadOwned()
   if ('error' in owned) {
@@ -929,6 +1163,7 @@ const driver = async (history: History, observe: Observe): Promise<void> => {
       .mock.calls.map(([line]) => line.replaceAll(/[\da-f-]{36}/g, 'token'))
   )
   observe('summary', summaryRows())
+  observe('summary writes', summaryWrites())
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,10 +1254,11 @@ const checkRecord =
       : pass
   }
 
+/**
+ * What wrangler was run with: the command, and a preview's name. In a
+ * production deploy `--name` is the Worker's, which no law speaks of.
+ */
 const checkName = (history: History, trace: Trace, expected: Expected) => {
-  if (history.kind === 'production') {
-    return pass
-  }
   const runs = (at(trace, 'wrangler') ?? []) as ReadonlyArray<
     ReadonlyArray<string>
   >
@@ -1031,6 +1267,16 @@ const checkName = (history: History, trace: Trace, expected: Expected) => {
       differs('wrangler', LAW_NAME, runs, [], 'wrangler ran') ??
       failsSaying(LAW_NAME, resultOf(trace), expected.says) ??
       pass
+    )
+  }
+  if (history.kind === 'production') {
+    return (
+      differs(
+        'wrangler',
+        LAW_NAME,
+        runs.map(([command]) => command),
+        ['deploy']
+      ) ?? pass
     )
   }
   return (
@@ -1089,7 +1335,7 @@ const checkOneAnswer = (history: History, trace: Trace, expected: Expected) => {
     )
   }
   return (
-    differs('result', LAW_ONE_ANSWER, output, STDOUT) ??
+    differs('result', LAW_ONE_ANSWER, output, history.stdout) ??
     differs('outputs', LAW_ONE_ANSWER, at(trace, 'outputs'), {
       ...picked(deployment, 'id', 'url', 'environment', 'alias'),
       wrangler: output
@@ -1100,24 +1346,40 @@ const checkOneAnswer = (history: History, trace: Trace, expected: Expected) => {
       withoutGitRows(at(trace, 'summary')),
       rowsOf(history, deployment, output)
     ) ??
+    differs('summary writes', LAW_ONE_ANSWER, at(trace, 'summary writes'), 1) ??
     pass
   )
 }
 
-const checkLog = (_history: History, trace: Trace, expected: Expected) => {
-  if (!expected.ok) {
-    return pass
+/** The runner acts on nothing between the two markers. */
+const loggedVerbatim = (output: string) => [
+  '::stop-commands::token',
+  output,
+  '::token::'
+]
+
+const checkLog = (history: History, trace: Trace, expected: Expected) =>
+  expected.ok
+    ? (differs(
+        'log',
+        LAW_LOG,
+        at(trace, 'log'),
+        loggedVerbatim(history.stdout)
+      ) ?? pass)
+    : pass
+
+/** The deployment wrangler reported, even where the step then fails. */
+const reportedRecord = (
+  history: History,
+  expected: Expected
+): Reported | undefined => {
+  if (expected.ok) {
+    return expected.record
   }
-  const log = (at(trace, 'log') ?? []) as ReadonlyArray<string>
-  return (
-    differs(
-      'log',
-      LAW_LOG,
-      log.filter(line => line.includes(STDOUT)),
-      [STDOUT],
-      "the log should have wrangler's output once"
-    ) ?? pass
-  )
+  const worker = workerNameOf(history)
+  return expected.failure === 'no Preview URL' && worker !== undefined
+    ? recordOf(history, worker)
+    : undefined
 }
 
 const checkInterrupted = (
@@ -1125,15 +1387,11 @@ const checkInterrupted = (
   trace: Trace,
   expected: Expected
 ) => {
-  const worker = workerNameOf(history)
-  if (
-    expected.ok ||
-    expected.failure !== 'no Preview URL' ||
-    worker === undefined
-  ) {
+  const reported = reportedRecord(history, expected)
+  if (reported === undefined) {
     return pass
   }
-  const {alias: _alias, ...record} = recordOf(history, worker)
+  const {alias: _alias, ...record} = reported
   const {alias: _tracked, ...tracked} = {
     ...(at(trace, 'tracked') as object | undefined)
   } as Record<string, unknown>
@@ -1160,10 +1418,10 @@ const checkWrongKind = (
 // ---------------------------------------------------------------------------
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the five laws as stated; a custom domain with enabled: false is not the production URL; an empty alias is no alias; a Preview without a URL fails naming both ways to get one, preview_urls and a custom domain with previews_enabled; and, the same day, the step log, interrupted preview and wrong kind laws.'
+  'Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the five laws as stated; a custom domain with enabled: false is not the production URL; an empty alias is no alias; a Preview without a URL fails naming both ways to get one, preview_urls and a custom domain with previews_enabled; and, the same day, the step log, interrupted preview and wrong kind laws; after review, that the interrupted law, now interrupted deploy, covers every deployment wrangler reports, that only the first item of a list of URLs counts, and that the command is checked in production too.'
 
 const LIMITS =
-  "Real wrangler never runs: the order and format of its targets are read from its source (4.135.0 to 4.176.2, renderRoute and triggersDeploy), and a target in another format is not generated. No history cuts a run short: the tracked deployment is read after the step ends, and deploy.oracle.ts owns when it is recorded. A route's path has no spaces or parentheses. Of wrangler's arguments, only the command and --name of a preview are checked."
+  "Real wrangler never runs: the order and format of its targets are read from its source (4.135.0 to 4.176.2, renderRoute and triggersDeploy), and a target in another format is not generated. No history cuts a run short: the tracked deployment is read after the step ends, and deploy.oracle.ts owns when it is recorded. A route's path has no spaces or parentheses. Of wrangler's arguments, only the command and a preview's --name are checked. A list of more than 10 routes is always cut to nine and \"...and 3 more routes\"."
 
 const common = {
   histories: {
@@ -1171,11 +1429,13 @@ const common = {
     states: Object.keys(STATES),
     runs: 100,
     fixedSeeds: [1, 20_261_229],
-    bases: 1,
-    constructed: Object.entries(STATES).map(([state, {from}]) => ({
+    // Two of the five by default: each history writes and reads wrangler's
+    // output file, and the gap check gives a mutant 10 seconds.
+    bases: 2,
+    constructed: Object.entries(STATES).map(([state, {build}]) => ({
       name: state,
       enters: [state],
-      build: (): History => from
+      build
     }))
   },
   model,
@@ -1247,6 +1507,63 @@ oracleProperty({
   ]
 })
 
+// These two next: only they reject some mutants, and the gap check stops at 10
+// seconds. The production law stays first, because the check judges a mutant of
+// the entry schemas by the file's first test alone.
+oracleProperty({
+  ...common,
+  owns: ['src/common/cloudflare/workers/create.ts#createWorkersDeployment'],
+  id: LAW_WRONG_KIND,
+  law: {
+    statement:
+      "For every run whose entry is the other command's, a Preview for a production deploy or a version for a preview, the step fails and sets no outputs.",
+    authority: DECISION,
+    limits: `${LIMITS} What the failure says is not checked.`
+  },
+  check: checkWrongKind,
+  calibrations: [
+    {
+      name: 'outputs a Preview as the production deploy',
+      law: LAW_WRONG_KIND,
+      history: {constructed: 'a production deploy that reports a Preview'},
+      corrupt: observing('outputs', {environment: 'preview'})
+    }
+  ]
+})
+
+oracleProperty({
+  ...common,
+  owns: [
+    'src/common/cloudflare/workers/create.ts#createWorkersDeploymentPreview',
+    'src/common/cloudflare/workers/create.ts#createWorkersDeploymentProduction',
+    'src/common/cloudflare/workers/create.ts#createWorkersDeploymentRun',
+    'src/common/cloudflare/workers/create.ts#onEntry',
+    'src/common/cloudflare/workers/create.ts#workersDeployment'
+  ],
+  id: LAW_INTERRUPTED,
+  law: {
+    statement:
+      "For every deploy wrangler reports with its ids and a Worker name, the deployment tracked for a run cut short is that one: its product, id, name, environment, dashboard page and payload, and the URL the step reports. For a preview without a URL, where the step fails, that URL is the Worker's dashboard page.",
+    authority: `src/common/cloudflare/workers/create.ts, createWorkersDeploymentPreview: "With preview URLs off it has neither, and both are the Worker's dashboard page"; src/common/deployment.ts, TrackDeployment: "once wrangler has reported the deployment, with that". ${DECISION}`,
+    limits: `${LIMITS} The tracked alias is not checked: a GitHub Deployment doesn't record it.`
+  },
+  check: checkInterrupted,
+  calibrations: [
+    {
+      name: 'tracks no production deploy',
+      law: LAW_INTERRUPTED,
+      history: {constructed: 'the workers.dev host'},
+      corrupt: observing('tracked', 'nothing reported')
+    },
+    {
+      name: 'tracks no deployment',
+      law: LAW_INTERRUPTED,
+      history: {constructed: 'a deployment without a URL'},
+      corrupt: observing('tracked', 'nothing reported')
+    }
+  ]
+})
+
 oracleProperty({
   ...common,
   owns: [
@@ -1257,7 +1574,7 @@ oracleProperty({
   id: LAW_PREVIEW,
   law: {
     statement:
-      'For every preview, url is the first URL of the deployment, and alias the first URL of its Preview, or url when that has none; an empty string is no URL. A deployment with no URL fails, saying that the Preview has none and to set preview_urls, or previews_enabled on a custom domain, to true.',
+      'For every preview, url is the first item in the list of URLs of the deployment, and alias the first in that of its Preview, or url when that has none. An absent list, an empty one and one whose first item is empty give no URL, whatever follows the first item. A deployment with no URL fails, saying that the Preview has none and to set preview_urls, or previews_enabled on a custom domain, to true.',
     authority: `workers/README.md, Outputs: url is "URL of this deployment", alias "URL of the Preview, which later deployments to it keep"; src/common/deployment.ts, alias: "The URL that follows the branch, or url when there is none"; workers/README.md, Troubleshooting: "the Preview has no URL"; Cloudflare Docs, Workers Previews, Custom domains: "Enable at least one host to get a Preview URL". ${DECISION}`,
     limits: LIMITS
   },
@@ -1331,26 +1648,68 @@ oracleProperty({
   ]
 })
 
-oracleProperty({
-  ...common,
+const nameProperty = {
+  model,
+  driver,
+  check: checkName,
   owns: [
     'src/common/cloudflare/workers/create.ts#isPreviewName',
     'src/common/cloudflare/workers/create.ts#createWorkersDeployment'
   ],
-  id: LAW_NAME,
   law: {
     statement:
-      'For every branch, or branch input in its place, a preview hands wrangler that name unchanged when it is valid: at most 256 ASCII letters, digits and - _ / . + =, starting and ending with a letter or digit. Any other name fails before wrangler runs, naming it and saying to set the branch input.',
-    authority: `docs/architecture.md, Workers deploy step: "Preview name valid? at most 256 of A-Z a-z 0-9 - _ / . + =", before wrangler runs; workers/README.md, Inputs, branch: "Name of the Preview to deploy to. Defaults to the branch from the GitHub context"; Cloudflare API, Create Preview, name: at most 256, ^[a-zA-Z0-9]([a-zA-Z0-9\\-_/.+=]*[a-zA-Z0-9])?$. ${DECISION}`,
+      'For every branch, or branch input in its place, a preview hands wrangler that name unchanged when it is valid: at most 256 ASCII letters, digits and - _ / . + =, starting and ending with a letter or digit. Any other name fails before wrangler runs, naming it and saying to set the branch input. A production deploy runs wrangler deploy, once, whatever the branch.',
+    authority: `docs/architecture.md, Workers deploy step: "Preview name valid? at most 256 of A-Z a-z 0-9 - _ / . + =", before wrangler runs; workers/README.md, Inputs, branch: "Name of the Preview to deploy to. Defaults to the branch from the GitHub context", and cloudflare-environment: "production runs wrangler deploy; preview runs wrangler preview"; Cloudflare API, Create Preview, name: at most 256, ^[a-zA-Z0-9]([a-zA-Z0-9\\-_/.+=]*[a-zA-Z0-9])?$. ${DECISION}`,
     limits: LIMITS
-  },
-  check: checkName,
+  }
+}
+
+const ASCII = Array.from({length: 128}, (_unused, code) =>
+  String.fromCodePoint(code)
+)
+
+/**
+ * Names where one ASCII character decides: each one refused inside a name or at
+ * an end of it, each one allowed at both ends, and all those allowed inside.
+ */
+const ASCII_NAMES: ReadonlyArray<string> = [
+  ...ASCII.flatMap(character =>
+    [`a${character}a`, `${character}a`, `a${character}`].filter(
+      text => !isValidName(text)
+    )
+  ),
+  ...ASCII.filter(character => isValidName(character)).map(
+    character => `${character}-${character}`
+  ),
+  `a${ASCII.filter(character => isValidName(`a${character}a`)).join('')}a`
+]
+
+// A generated name rarely has one fault, and one that is only this character.
+oracleProperty({
+  ...nameProperty,
+  id: `${LAW_NAME}, each ASCII character`,
+  histories: ASCII_NAMES.map((text): History => ({
+    ...PREVIEW,
+    branch: {padding: 0, text}
+  }))
+})
+
+oracleProperty({
+  ...common,
+  ...nameProperty,
+  id: LAW_NAME,
   calibrations: [
     {
       name: 'runs wrangler with a name Cloudflare refuses',
       law: LAW_NAME,
       history: {constructed: 'a name with a character Cloudflare refuses'},
       corrupt: observing('wrangler', [['preview', '--name=a@a']])
+    },
+    {
+      name: 'runs wrangler preview in production',
+      law: LAW_NAME,
+      history: {constructed: 'the workers.dev host'},
+      corrupt: observing('wrangler', [['preview', '--name=production']])
     },
     {
       name: 'cleans the name up',
@@ -1371,7 +1730,7 @@ oracleProperty({
   id: LAW_ONE_ANSWER,
   law: {
     statement:
-      'For every deploy wrangler reports with its ids, a Worker name and, for a preview, a URL, the step succeeds, and the outputs id, url, environment, alias and wrangler and the job summary say what the returned deployment and wrangler output say.',
+      'For every deploy wrangler reports with its ids, a Worker name and, for a preview, a URL, the step succeeds, and the outputs id, url, environment, alias and wrangler and the job summary, written once, say what the returned deployment and wrangler output say.',
     authority: `workers/README.md, Outputs, and Features: "write a job summary"; Inputs, wrangler-comment-output: "The wrangler output and the job summary always have it". ${DECISION}`,
     limits: `${LIMITS} The summary's heading and its branch and commit rows, which Pages shares, are not checked.`
   },
@@ -1390,6 +1749,12 @@ oracleProperty({
       corrupt: returning(({alias}) => ({url: alias}))
     },
     {
+      name: 'builds the job summary but never writes it',
+      law: LAW_ONE_ANSWER,
+      history: {constructed: 'the workers.dev host'},
+      corrupt: observing('summary writes', 0)
+    },
+    {
       name: 'leaves the job summary empty',
       law: LAW_ONE_ANSWER,
       history: {constructed: 'the workers.dev host'},
@@ -1404,64 +1769,25 @@ oracleProperty({
   id: LAW_LOG,
   law: {
     statement:
-      "For every deploy that succeeds, the step log has all of wrangler's output, once and unchanged.",
-    authority: `README.md, Pull request comment: "the step log has all of it". ${DECISION}`,
-    limits: `${LIMITS} How the runner is kept from acting on the output is logVerbatim's.`
+      "For every deploy that succeeds, the step log has all of wrangler's output, once and unchanged, and the runner is told to act on none of it.",
+    authority: `README.md, Pull request comment: "the step log has all of it"; src/common/utils.ts, logVerbatim: "Logs another tool's output without the runner acting on it". ${DECISION}`,
+    limits: `${LIMITS} That the marker's token is random is utils.test.ts's.`
   },
   check: checkLog,
   calibrations: [
     {
-      name: "logs the end of wrangler's output only",
+      name: "logs the first line of wrangler's output only",
       law: LAW_LOG,
-      history: {constructed: 'the workers.dev host'},
-      corrupt: observing('log', [STDOUT.slice(1)])
-    }
-  ]
-})
-
-oracleProperty({
-  ...common,
-  owns: [
-    'src/common/cloudflare/workers/create.ts#createWorkersDeploymentPreview',
-    'src/common/cloudflare/workers/create.ts#createWorkersDeploymentRun',
-    'src/common/cloudflare/workers/create.ts#onEntry',
-    'src/common/cloudflare/workers/create.ts#workersDeployment'
-  ],
-  id: LAW_INTERRUPTED,
-  law: {
-    statement:
-      "For every preview wrangler reports with its ids and a Worker name but no URL, the deployment tracked for a run cut short is that one, and its URL is the Worker's dashboard page.",
-    authority: `src/common/cloudflare/workers/create.ts, createWorkersDeploymentPreview: "With preview URLs off it has neither, and both are the Worker's dashboard page"; src/common/deployment.ts, TrackDeployment: "once wrangler has reported the deployment, with that". ${DECISION}`,
-    limits: `${LIMITS} The tracked alias is not checked: a GitHub Deployment doesn't record it.`
-  },
-  check: checkInterrupted,
-  calibrations: [
+      history: {constructed: 'output of several lines'},
+      corrupt: observing('log', loggedVerbatim(''))
+    },
     {
-      name: 'tracks no deployment',
-      law: LAW_INTERRUPTED,
-      history: {constructed: 'a deployment without a URL'},
-      corrupt: observing('tracked', 'nothing reported')
-    }
-  ]
-})
-
-oracleProperty({
-  ...common,
-  owns: ['src/common/cloudflare/workers/create.ts#createWorkersDeployment'],
-  id: LAW_WRONG_KIND,
-  law: {
-    statement:
-      "For every run whose entry is the other command's, a Preview for a production deploy or a version for a preview, the step fails and sets no outputs.",
-    authority: DECISION,
-    limits: `${LIMITS} What the failure says is not checked.`
-  },
-  check: checkWrongKind,
-  calibrations: [
-    {
-      name: 'outputs a Preview as the production deploy',
-      law: LAW_WRONG_KIND,
-      history: {constructed: 'a production deploy that reports a Preview'},
-      corrupt: observing('outputs', {environment: 'preview'})
+      name: 'logs the output for the runner to act on',
+      law: LAW_LOG,
+      history: {constructed: 'output of several lines'},
+      corrupt: observationAs('log', value =>
+        (value as ReadonlyArray<string>).slice(1, 2)
+      )
     }
   ]
 })
