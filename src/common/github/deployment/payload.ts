@@ -21,20 +21,18 @@ class PayloadError extends Schema.TaggedError<
   message: Schema.String
 }) {}
 
+const decodeV2 = Schema.decodeUnknownOption(PayloadV2)
+const decodeV1 = Schema.decodeUnknownOption(PayloadV1)
+const decodeWorkers = Schema.decodeUnknownOption(PayloadWorkers)
+
 /**
  * A deployment payload arrives either already decoded or as a JSON string,
- * depending on how it was written. Each schema accepts both; a malformed
- * string decodes as neither and fails below rather than throwing.
+ * depending on how it was written, so a string is parsed once, here, and the
+ * schemas read the value. A malformed string reads as `undefined`, which
+ * decodes as nothing rather than throwing.
  */
-const decodeV2 = Schema.decodeUnknownOption(
-  Schema.Union([PayloadV2, Schema.fromJsonString(PayloadV2)])
-)
-const decodeV1 = Schema.decodeUnknownOption(
-  Schema.Union([PayloadV1, Schema.fromJsonString(PayloadV1)])
-)
-const decodeWorkers = Schema.decodeUnknownOption(
-  Schema.Union([PayloadWorkers, Schema.fromJsonString(PayloadWorkers)])
-)
+const payloadValue = (payload: unknown): unknown =>
+  typeof payload === 'string' ? parseJson(payload) : payload
 
 export type Product = 'pages' | 'workers'
 
@@ -53,28 +51,30 @@ type PayloadShape =
  * one while counting it as another would remove a deployment the run never
  * selected.
  */
-const payloadShape = (payload: unknown): PayloadShape | undefined => {
-  const value = typeof payload === 'string' ? parseJson(payload) : payload
+const payloadShapeOf = (value: unknown): PayloadShape | undefined => {
   if (
     Predicate.hasProperty(value, 'cloudflare') &&
     Predicate.hasProperty(value, 'cloudflareId')
   ) {
     return undefined
   }
-  const workers = decodeWorkers(payload)
+  const workers = decodeWorkers(value)
   if (Option.isSome(workers)) {
     return {product: 'workers', payload: workers.value}
   }
-  const v2 = decodeV2(payload)
+  const v2 = decodeV2(value)
   if (Option.isSome(v2)) {
     return {product: 'pages', payload: v2.value}
   }
-  const v1 = decodeV1(payload)
+  const v1 = decodeV1(value)
   if (Option.isSome(v1)) {
     return {product: 'pages', legacy: true, payload: v1.value}
   }
   return undefined
 }
+
+const payloadShape = (payload: unknown): PayloadShape | undefined =>
+  payloadShapeOf(payloadValue(payload))
 
 /**
  * The product a payload records, without reading any input, or `undefined`
@@ -92,9 +92,9 @@ export const payloadProduct = (payload: unknown): Product | undefined =>
  * which Cloudflare deployment it records.
  */
 export const isMalformedPayload = (payload: unknown): boolean => {
-  const value = typeof payload === 'string' ? parseJson(payload) : payload
+  const value = payloadValue(payload)
   return (
-    payloadProduct(payload) === undefined &&
+    payloadShapeOf(value) === undefined &&
     (Predicate.hasProperty(value, 'cloudflare') ||
       Predicate.hasProperty(value, 'cloudflareId'))
   )
