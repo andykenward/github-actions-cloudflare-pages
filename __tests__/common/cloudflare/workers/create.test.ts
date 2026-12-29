@@ -351,6 +351,27 @@ describe('createWorkersDeployment', () => {
     }).pipe(Effect.provide(CommonLayer))
   )
 
+  it.effect(
+    'reports the deployment URL as alias when the Preview URL is empty',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(execFileAsync).mockImplementationOnce(
+          wranglerWriting(
+            wranglerOutput({...PREVIEW_ENTRY, preview_urls: ['']})
+          )
+        )
+
+        const {deployment} = yield* createWorkersDeployment({
+          ...OPTIONS,
+          environment: 'preview'
+        })
+
+        expect(deployment.alias).toBe(PREVIEW_ENTRY.deployment_urls[0])
+      }).pipe(Effect.provide(CommonLayer))
+  )
+
   it.effect('records production at the dashboard when no target is a URL', () =>
     Effect.gen(function* () {
       expect.assertions(2)
@@ -391,7 +412,7 @@ describe('createWorkersDeployment', () => {
       branch: undefined,
       output: wranglerOutput({...PREVIEW_ENTRY, deployment_urls: []}),
       message:
-        'Workers Deployment: the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.'
+        'Workers Deployment: the Preview has no URL. In the Wrangler config, set preview_urls to true, or previews_enabled to true on a custom domain, then run wrangler deploy.'
     },
     {
       title: 'wrangler reports an empty deployment id',
@@ -443,9 +464,24 @@ describe(targetUrl, () => {
       expected: 'https://worker.example.workers.dev'
     },
     {target: 'example.com (custom domain)', expected: 'https://example.com'},
+    {
+      target: 'example.com (custom domain) [previews: enabled]',
+      expected: 'https://example.com'
+    },
+    {
+      target:
+        'example.com (custom domain - zone name: example.com) [production: enabled, previews: disabled]',
+      expected: 'https://example.com'
+    },
+    {
+      target:
+        'example.com (custom domain) [production: disabled, previews: enabled]',
+      expected: undefined
+    },
     {target: 'example.com/*', expected: 'https://example.com'},
     {target: '*.example.com/*', expected: undefined},
     {target: 'schedule: 0 0 * * *', expected: undefined},
+    {target: 'schedule: @daily', expected: undefined},
     {target: '', expected: undefined}
   ])('reads $target as $expected', ({target, expected}) => {
     expect.assertions(1)

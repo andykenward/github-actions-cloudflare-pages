@@ -245,7 +245,7 @@ flowchart TD
   entry -- preview --> url{"Preview has a URL?"}
   url -- no --> fail
   url -- yes --> record["Deployment: id is the deployment id,<br/>alias the Preview URL"]
-  entry -- deploy --> record2["Deployment: id is the version id,<br/>url the first route or workers.dev target"]
+  entry -- deploy --> record2["Deployment: id is the version id,<br/>url the first target that is a URL serving production,<br/>or the dashboard"]
   record --> report(["Outputs and job summary"])
   record2 --> report
 

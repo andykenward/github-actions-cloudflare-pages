@@ -90,6 +90,7 @@ Wrangler reads the Worker, its assets and its Preview settings from the config f
   "compatibility_date": "2026-12-01",
   "assets": {"directory": "./dist"},
   // Gives each Preview a URL; without one the preview step fails.
+  // previews_enabled on a custom domain also gives each Preview a URL.
   "preview_urls": true,
   // Settings for Previews; {} uses the Worker's own.
   "previews": {}
@@ -139,13 +140,13 @@ Deploying to both while you move? Give Workers its own GitHub Environments (e.g.
 
 Messages shared with the Pages action (inputs, environments, pull requests, Wrangler) are in its [Troubleshooting](../README.md#troubleshooting).
 
-| Message                                                                                                 | Cause and fix                                                                                                                                               |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Workers Deployment: '<name>' is not a valid Preview name: …`                                           | Preview names allow only letters, digits and `- _ / . + =` — a branch like `dependabot/npm_and_yarn/@types/node` doesn't fit. Set `branch` to a valid name. |
-| `Workers Deployment: wrangler <command> reported no deployment. Use wrangler-version 4.135.0 or newer.` | Older Wrangler versions don't report the deployment. Raise or remove `wrangler-version`.                                                                    |
-| `Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name.`             | Neither the Wrangler config nor the input names the Worker. Set `name` in the config, or the input.                                                         |
-| `Workers Deployment: the Preview has no URL. …`                                                         | Preview URLs are off for the Worker. Set `preview_urls` to `true` in the [Wrangler config](#wrangler-config).                                               |
-| An error printed by Wrangler                                                                            | The deploy failed and Wrangler's message says why. Check the token's permission, `cloudflare-account-id` and the Wrangler config.                           |
+| Message                                                                                                 | Cause and fix                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Workers Deployment: '<name>' is not a valid Preview name: …`                                           | Preview names allow only letters, digits and `- _ / . + =` — a branch like `dependabot/npm_and_yarn/@types/node` doesn't fit. Set `branch` to a valid name.                                                                                                                     |
+| `Workers Deployment: wrangler <command> reported no deployment. Use wrangler-version 4.135.0 or newer.` | Older Wrangler versions don't report the deployment. Raise or remove `wrangler-version`.                                                                                                                                                                                        |
+| `Workers Deployment: wrangler didn't report the Worker's name. Set cloudflare-worker-name.`             | Neither the Wrangler config nor the input names the Worker. Set `name` in the config, or the input.                                                                                                                                                                             |
+| `Workers Deployment: the Preview has no URL. …`                                                         | Preview URLs are off for the Worker. In the [Wrangler config](#wrangler-config), set `preview_urls` to `true`, or `previews_enabled` to `true` on a [custom domain][Previews custom domains]. Then run `wrangler deploy` once: the setting takes effect on a production deploy. |
+| An error printed by Wrangler                                                                            | The deploy failed and Wrangler's message says why. Check the token's permission, `cloudflare-account-id` and the Wrangler config.                                                                                                                                               |
 
 ## Upgrading
 
@@ -154,6 +155,7 @@ Upgrading from an older version? Check [CHANGELOG.md](../CHANGELOG.md) for break
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/
 [Cloudflare Access]: https://developers.cloudflare.com/cloudflare-one/policies/access/
 [Preview]: https://developers.cloudflare.com/workers/previews/
+[Previews custom domains]: https://developers.cloudflare.com/workers/previews/custom-domains/
 [Workers Builds]: https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/
 [Wrangler]: https://developers.cloudflare.com/workers/wrangler/
 [pull request]: https://docs.github.com/en/pull-requests

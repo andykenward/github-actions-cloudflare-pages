@@ -33,8 +33,8 @@ paths:
 `createWorkersDeployment` (`src/common/cloudflare/workers/create.ts`) replaces steps 2–4 of Deploy; steps 1, 5 and 6 are the same `runDeploy`.
 
 - `cloudflare-environment: production` runs `wrangler deploy --tag <sha>`; `preview` runs `wrangler preview --name <branch> --tag <sha>` (Cloudflare Previews, beta). Both through `runWrangler`; `wranglerWorkers` (`src/common/cloudflare/workers/wrangler.ts`) reads the `deploy` / `preview` entry from the output file with `wranglerEntry`. No polling: wrangler returns once the version is live.
-- The entries need wrangler 4.135.0+ (`WORKERS_WRANGLER_VERSION_MIN`); 4.135.0's `preview` entry has no `worker_name`, so the name falls back to `cloudflare-worker-name`. A missing entry, a missing Worker name, a Preview without a URL (`preview_urls` off) or an invalid Preview name (checked before wrangler runs, by `isPreviewName`) fails with `WorkersDeploymentError`.
-- A preview's `id` is the Preview deployment id, `url` its deployment URL and `alias` the Preview URL; production's `id` is the version id and `url` the first route or `workers.dev` target (`targetUrl`), or the dashboard.
+- The entries need wrangler 4.135.0+ (`WORKERS_WRANGLER_VERSION_MIN`); 4.135.0's `preview` entry has no `worker_name`, so the name falls back to `cloudflare-worker-name`. A missing entry, a missing Worker name, a Preview without a URL (neither `preview_urls` nor a custom domain's `previews_enabled` on) or an invalid Preview name (checked before wrangler runs, by `isPreviewName`) fails with `WorkersDeploymentError`.
+- A preview's `id` is the Preview deployment id, `url` its deployment URL and `alias` the Preview URL; production's `id` is the version id and `url` the first target that is a URL serving production (`targetUrl`), or the dashboard. Wrangler labels a custom domain that sets `enabled` or `previews_enabled`, as in `example.com (custom domain) [production: disabled, previews: enabled]`: `production: disabled` serves Previews only, so it is skipped.
 
 ## Delete (`src/delete/main.ts`)
 
