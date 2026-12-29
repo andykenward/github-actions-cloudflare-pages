@@ -29,6 +29,6 @@ jobs:
           persist-credentials: false
       # The oxc-format-and-lint hook runs oxfmt and oxlint from node_modules.
       - uses: $/.github/actions/setup-pnpm
-      - uses: j178/prek-action@v3.1.2
+      - uses: j178/prek-action@v3.1.3
         with:
           prek-version: '0.5.10' # match mise.toml
