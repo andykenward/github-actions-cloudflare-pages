@@ -232,6 +232,21 @@ describe('batchDelete', () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect("says so when GitHub can't find the comment", () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const errors = [{...errorAt('deleteIssueComment'), type: 'NOT_FOUND'}]
+      interceptDeletes({errors})
+
+      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+        ...ROW,
+        success: true,
+        warning: `The comment is already gone, or github-token can't see it: ${JSON.stringify(errors)}`
+      })
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect('fails the row when the whole GitHub request errors', () =>
     Effect.gen(function* () {
       expect.assertions(2)

@@ -345,8 +345,8 @@ flowchart TD
     workersDelete -- "any other error" --> rowFail
 
     mutation -- "no usable reply, or<br/>the deployment is still there" --> rowFail
-    mutation -- "only the comment is still there" --> rowWarn(["Row: ok, with a warning"])
-    mutation -- "deleted, or NOT_FOUND" --> rowOk(["Row: ok"])
+    mutation -- "only the comment is still there,<br/>or it is NOT_FOUND" --> rowWarn(["Row: ok, with a warning"])
+    mutation -- "deleted, or the deployment<br/>is NOT_FOUND" --> rowOk(["Row: ok"])
   end
 
   each --> decode

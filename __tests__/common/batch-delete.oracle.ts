@@ -9,7 +9,7 @@
  * run // GitHub refuses the deployment only           → ❌ "Still on GitHub: the deployment: …"
  * run // GitHub refuses the comment only              → ✅ "Still on GitHub: the comment: …"
  * run // GitHub refuses the status only               → ✅, no reason: nothing is left
- * run // another run deleted the deployment first     → ✅, no reason
+ * run // GitHub can't find the comment                → ✅ "The comment is already gone, or …"
  * run // GitHub answers 502                           → ❌, with its url and comment id
  * run // an old payload, and no account input         → ❌, with its url and comment id
  * ```
@@ -21,13 +21,18 @@
  * deployment is gone, and a re-run can only help when it isn't, because the
  * GitHub Deployment is how a re-run finds anything at all.
  *
+ * GitHub's NOT_FOUND can mean gone, or hidden from the token. The step has just
+ * listed the deployment with that token, so for a deployment it means gone. It
+ * never read the comment, so for a comment the row says both.
+ *
  * The laws, each in full in its `oracleProperty`:
  *
  * - Mark: ✅ exactly when GitHub's reply shows that the deployment is gone,
  *   whoever deleted it. No usable reply is a ❌.
  * - Log: "GitHub Deployment Deleted" names the ✅ rows' deployments, once each.
  * - Reason: when GitHub replied, the Error column names what is left on it:
- *   the deployment, the comment or both, and is empty when nothing is.
+ *   the deployment, the comment or both. A comment GitHub can't find is reported
+ *   as gone or not visible to the token. It is empty when there is neither.
  * - Details: every row has its deployment's environment, url and comment id,
  *   whatever fails.
  *
@@ -171,13 +176,14 @@ const arbitrary: fc.Arbitrary<History> = fc.record({
 // Model: what is left on GitHub, read off how it was asked
 // ---------------------------------------------------------------------------
 
-type Left = 'deployment' | 'comment'
+/** What is left on GitHub, or a comment GitHub can't find. */
+type Reported = 'deployment' | 'comment' | 'comment not found'
 
 type Row = {
   id: string
   gone: boolean
-  /** What is left on GitHub; `undefined` when it gave no usable reply. */
-  left: ReadonlyArray<Left> | undefined
+  /** `undefined` when GitHub gave no usable reply. */
+  reported: ReadonlyArray<Reported> | undefined
   environment: string
   url: string
   commentId: string
@@ -190,37 +196,42 @@ const urlOf = (index: number) => `https://d${index}.example.dev/?a=1&b=2`
 const commentIdOf = (index: number) => `IC_${index}`
 
 /**
- * What is left, by the README's order: Cloudflare first, which an old payload
+ * What the row reports, by the README's order: Cloudflare first, which an old payload
  * can't be deleted from without the inputs it needs, and GitHub only once
  * the deployment is gone from there. GitHub leaves what it refuses, and
  * everything when it runs nothing.
  */
-const leftOf = (
+const reportedOf = (
   entry: Deployment,
   hasInputs: boolean
-): ReadonlyArray<Left> | undefined => {
+): ReadonlyArray<Reported> | undefined => {
   const asked =
     entry.kind === 'workers-production' ||
     (entry.cloudflare === 'deleted' && (entry.kind !== 'pages-v1' || hasInputs))
   if (!asked || entry.github === 'http error' || entry.github === 'no reply') {
     return undefined
   }
-  const ran = entry.github === 'runs'
+  if (entry.github !== 'runs') {
+    return entry.hasComment ? ['deployment', 'comment'] : ['deployment']
+  }
+  const comment = {
+    deleted: [],
+    refused: ['comment' as const],
+    gone: ['comment not found' as const]
+  }
   return [
-    ...(ran && entry.deployment !== 'refused' ? [] : ['deployment' as const]),
-    ...(!entry.hasComment || (ran && entry.comment !== 'refused')
-      ? []
-      : ['comment' as const])
+    ...(entry.deployment === 'refused' ? ['deployment' as const] : []),
+    ...(entry.hasComment ? comment[entry.comment] : [])
   ]
 }
 
 const model = ({hasInputs, deployments}: History): Expected =>
   deployments.map((entry, index) => {
-    const left = leftOf(entry, hasInputs)
+    const reported = reportedOf(entry, hasInputs)
     return {
       id: idOf(index),
-      gone: left !== undefined && !left.includes('deployment'),
-      left,
+      gone: reported !== undefined && !reported.includes('deployment'),
+      reported,
       environment: entry.environment,
       url: urlOf(index),
       commentId: entry.hasComment ? commentIdOf(index) : ''
@@ -265,6 +276,11 @@ const STATES: Record<string, Partial<Deployment> & {hasInputs?: boolean}> = {
     comment: 'gone'
   },
   'only the comment gone': {comment: 'gone'},
+  'the deployment gone, without a comment': {
+    hasComment: false,
+    statusSet: false,
+    deployment: 'gone'
+  },
   'a rate limit': {github: 'runs nothing'},
   'an invalid request': {github: 'invalid'},
   'not found, without saying what': {github: 'unplaced'},
@@ -561,21 +577,29 @@ const rowsIn = (trace: Trace) =>
   (trace.find(({checkpoint}) => checkpoint === 'rows')?.value ??
     []) as ReadonlyArray<ShownRow>
 
-/** The README's wording for what is left. */
-const LEFT: ReadonlyArray<readonly [string, ReadonlyArray<Left>]> = [
+/** The README's wording for what a row reports. */
+const WORDING: ReadonlyArray<readonly [string, ReadonlyArray<Reported>]> = [
   [
     'Still on GitHub: the deployment and its comment: ',
     ['deployment', 'comment']
   ],
   ['Still on GitHub: the deployment: ', ['deployment']],
-  ['Still on GitHub: the comment: ', ['comment']]
+  ['Still on GitHub: the comment: ', ['comment']],
+  [
+    "Still on GitHub: the deployment. The comment is already gone, or github-token can't see it: ",
+    ['deployment', 'comment not found']
+  ],
+  [
+    "The comment is already gone, or github-token can't see it: ",
+    ['comment not found']
+  ]
 ]
 
-/** What an Error cell says is left; any other text is reported as it is. */
+/** What an Error cell reports; any other text is reported as it is. */
 const named = (error: string): unknown =>
   error === ''
     ? []
-    : (LEFT.find(([text]) => error.startsWith(text))?.[1] ?? error)
+    : (WORDING.find(([text]) => error.startsWith(text))?.[1] ?? error)
 
 const checkMark = (_history: History, trace: Trace, expected: Expected) =>
   differs(
@@ -594,7 +618,7 @@ const checkLog = (_history: History, trace: Trace, expected: Expected) =>
   ) ?? pass
 
 const checkReason = (_history: History, trace: Trace, expected: Expected) => {
-  const replied = expected.filter(({left}) => left !== undefined)
+  const replied = expected.filter(({reported}) => reported !== undefined)
   return (
     differs(
       'rows',
@@ -603,7 +627,7 @@ const checkReason = (_history: History, trace: Trace, expected: Expected) => {
         id,
         named(rowsIn(trace).find(row => row.id === id)?.error ?? 'no row')
       ]),
-      replied.map(({id, left}) => [id, left])
+      replied.map(({id, reported}) => [id, reported])
     ) ?? pass
   )
 }
@@ -631,10 +655,10 @@ const checkDetails = (_history: History, trace: Trace, expected: Expected) =>
 // ---------------------------------------------------------------------------
 
 const DECISION =
-  'Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the four laws as stated; a comment left alone keeps the row ✅, as decided on 2026-12-18.'
+  "Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the four laws as stated; a comment left alone keeps the row ✅, as decided on 2026-12-18. Later that day: a comment GitHub can't find is reported as gone or not visible to the token."
 
 const LIMITS =
-  "Real GitHub never runs: that a node which is gone gives an error of type NOT_FOUND is an assumption, not a recorded reply. A payload that can't be read never gets a row here: the step skips it. Which deployments are deleted and whether the step fails are selection.oracle.ts's."
+  "Real GitHub never runs: that a node which is gone gives an error of type NOT_FOUND is an assumption, not a recorded reply. So is that a NOT_FOUND for the deployment means gone, not hidden from the token: the step has just listed it with that token. A payload that can't be read never gets a row here: the step skips it. Which deployments are deleted and whether the step fails are selection.oracle.ts's."
 
 const common = {
   histories: {
@@ -751,7 +775,7 @@ oracleProperty({
   id: LAW_REASON,
   law: {
     statement:
-      'For every row whose request GitHub replied to, the Error column names what is still on GitHub, "the deployment", "the comment" or "the deployment and its comment", and is empty when nothing is. A comment that is already gone is not named, nor is one the payload never recorded.',
+      'For every row whose request GitHub replied to, the Error column names what is still on GitHub, "the deployment", "the comment" or "the deployment and its comment", and says that a comment GitHub can\'t find is already gone or not visible to the token. It is empty when there is neither. A comment the payload never recorded is not named.',
     authority: `delete/README.md, Troubleshooting: "Still on GitHub: …". ${DECISION}`,
     limits: `${LIMITS} GitHub's own errors, after the names, are batch-delete.test.ts's. A row without a usable reply says why in words of its own.`
   },
@@ -766,7 +790,13 @@ oracleProperty({
       })
     },
     {
-      name: 'reports a comment that is already gone',
+      name: "says nothing of a comment GitHub can't find",
+      law: LAW_REASON,
+      history: {constructed: 'only the comment gone'},
+      corrupt: firstRow({error: ''})
+    },
+    {
+      name: "calls a comment GitHub can't find still there",
       law: LAW_REASON,
       history: {constructed: 'only the comment gone'},
       corrupt: firstRow({error: 'Still on GitHub: the comment: []'})

@@ -45,7 +45,7 @@ export type BatchDeleteItem = {
   environmentUrl?: string
   commentId?: string
   error?: string
-  /** Deleted, but its comment is still there. */
+  /** Deleted, but its comment is still there, or GitHub can't find it. */
   warning?: string
 }
 
@@ -56,6 +56,9 @@ type Outcome =
 /** Without `deleteIssueComment` when the payload recorded no comment. */
 type BatchDeleteData =
   Partial<DeactivateAndDeleteGitHubDeploymentAndCommentMutation>
+
+const COMMENT_NOT_FOUND =
+  "The comment is already gone, or github-token can't see it"
 
 const batchDeleteRow = (
   deployment: GitHubDeployment,
@@ -115,9 +118,12 @@ const batchDeleteGitHubRequest = Effect.fn('batchDeleteGitHubRequest')(
  * What the reply to `batchDeleteGitHubRequest` means for the row. The
  * request's fields run in order — set the status, delete the deployment,
  * delete the comment — and one failing doesn't stop the next, so each deletion
- * is read on its own: done when it has data, or when GitHub says there is no
- * such node (another run got there first). A rate limit or an invalid request
- * has no data at all: everything is left.
+ * is read on its own. A rate limit or an invalid request has no data at all:
+ * everything is left.
+ *
+ * NOT_FOUND can mean gone, or hidden from the token. The run has just listed
+ * the deployment with this token, so there it means that another run got there
+ * first. It never read the comment, so the row says both.
  *
  * Only the deployment decides the row: it's what a re-run would find, so a
  * comment left alone is a warning, and a status that wasn't set is nothing
@@ -127,24 +133,32 @@ const batchDeleteOutcome = (
   {data, errors = []}: GraphqlResponse<BatchDeleteData>,
   hasComment: boolean
 ): Outcome => {
-  const isGone = (field: keyof BatchDeleteData): boolean =>
-    Boolean(data?.[field]) ||
+  const isNotFound = (field: keyof BatchDeleteData): boolean =>
     errors.some(({type, path}) => type === 'NOT_FOUND' && path?.[0] === field)
+  const reason = (text: string): string =>
+    `${text}: ${formatGraphqlErrors(errors)}`
 
-  const isDeploymentGone = isGone('deleteDeployment')
-  const isCommentGone = !hasComment || isGone('deleteIssueComment')
-  const reason = (left: string): string =>
-    `Still on GitHub: ${left}: ${formatGraphqlErrors(errors)}`
+  const isDeploymentGone =
+    Boolean(data?.deleteDeployment) || isNotFound('deleteDeployment')
+  const isCommentNotFound = isNotFound('deleteIssueComment')
+  const isCommentLeft =
+    hasComment && !data?.deleteIssueComment && !isCommentNotFound
 
   if (!isDeploymentGone) {
-    const left = isCommentGone
-      ? 'the deployment'
-      : 'the deployment and its comment'
-    return {success: false, error: reason(left)}
+    const left = isCommentLeft
+      ? 'Still on GitHub: the deployment and its comment'
+      : 'Still on GitHub: the deployment'
+    return {
+      success: false,
+      error: reason(isCommentNotFound ? `${left}. ${COMMENT_NOT_FOUND}` : left)
+    }
   }
-  return isCommentGone
-    ? {success: true}
-    : {success: true, warning: reason('the comment')}
+  if (isCommentLeft) {
+    return {success: true, warning: reason('Still on GitHub: the comment')}
+  }
+  return isCommentNotFound
+    ? {success: true, warning: reason(COMMENT_NOT_FOUND)}
+    : {success: true}
 }
 
 const batchDeleteCloudflare = (payload: DecodedPayload) => {
