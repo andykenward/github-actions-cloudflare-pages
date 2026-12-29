@@ -2,7 +2,8 @@
  * This oracle owns what a GitHub Deployment's payload records: the JSON
  * `createGitHubDeployment` writes for a Pages or Workers deployment, and how
  * the delete action reads any stored payload back with `getPayload`,
- * `payloadProduct`, `workersDeploymentId` and `isMalformedPayload`. It owns
+ * `payloadProduct`, `payloadDetails`, `workersDeploymentId` and
+ * `isMalformedPayload`. It owns
  * `src/common/github/deployment/payload.ts`, `types.ts` and the encoder in
  * `create.ts`, and the input provider and V1 inputs a legacy payload reads.
  *
@@ -50,10 +51,11 @@
  * an older delete action would send to Pages (types.ts); a deployment whose
  * `cloudflare` has another key writes nothing, though a key whose value is
  * `undefined` is no key, as JSON drops it. Readers agree: for
- * every stored value, the four readers say what the shapes say it records;
+ * every stored value, the five readers say what the shapes say it records;
  * `payloadProduct` is `getPayload`'s product, `workersDeploymentId` is its id
  * exactly when it is Workers, `payloadProduct` is undefined exactly when
- * `getPayload` fails with `PayloadError` (`Payload is not valid`), and
+ * `getPayload` fails with `PayloadError` (`Payload is not valid`), as
+ * `payloadDetails` is, and
  * `isMalformedPayload` is true exactly for a value with a `cloudflare` or
  * `cloudflareId` key that records nothing. Legacy: a V1 payload (a
  * `cloudflareId` and no `cloudflare` key) takes the
@@ -990,6 +992,10 @@ const driver = async (
     answer(() => payload.payloadProduct(value))
   )
   observe(
+    'payloadDetails',
+    answer(() => payload.payloadDetails(value))
+  )
+  observe(
     'workersDeploymentId',
     answer(() => payload.workersDeploymentId(value))
   )
@@ -1043,10 +1049,20 @@ const checkWritten = (history: History, trace: Trace, expected: Expected) =>
       ) ?? pass)
     : pass
 
+/** Whether a reader returned something other than `undefined`. */
+const hasValue = (answered: unknown): boolean =>
+  isRecord(answered) && answered.value !== undefined
+
 const checkAgreeRead = (trace: Trace, expected: Expected) =>
   differs('payloadProduct', LAW_AGREE, observed(trace, 'payloadProduct'), {
     value: expected.product
   }) ??
+  differs(
+    'payloadDetails',
+    LAW_AGREE,
+    hasValue(observed(trace, 'payloadDetails')),
+    expected.product !== undefined
+  ) ??
   differs(
     'workersDeploymentId',
     LAW_AGREE,
@@ -1087,6 +1103,7 @@ const checkLegacy = (_history: History, trace: Trace, expected: Expected) => {
 
 const SYNC_READERS = [
   'payloadProduct',
+  'payloadDetails',
   'workersDeploymentId',
   'isMalformedPayload'
 ]
@@ -1562,7 +1579,7 @@ oracleProperty({
   id: LAW_AGREE,
   law: {
     statement:
-      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a payload with both a cloudflare and a cloudflareId key records nothing.',
+      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", as payloadDetails is, and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a payload with both a cloudflare and a cloudflareId key records nothing.',
     authority: `src/common/github/deployment/payload.ts: payloadProduct, "The product a payload records"; workersDeploymentId, "The Workers deployment id a payload records"; getPayload, "The Cloudflare deployment, URL and comment a GitHub Deployment's payload records"; isMalformedPayload, "it can't tell which Cloudflare deployment it records". ${DECISION}`,
     limits: LIMITS
   },
@@ -1671,7 +1688,7 @@ oracleProperty({
   id: LAW_NO_THROW,
   law: {
     statement:
-      'For every JSON value or string, payloadProduct, workersDeploymentId and isMalformedPayload return, and getPayload succeeds or fails with PayloadError or ConfigError: it never throws or dies.',
+      'For every JSON value or string, payloadProduct, payloadDetails, workersDeploymentId and isMalformedPayload return, and getPayload succeeds or fails with PayloadError or ConfigError: it never throws or dies.',
     authority: `src/common/github/deployment/payload.ts: "a malformed string decodes as neither and fails below rather than throwing". ${DECISION}`,
     limits: LIMITS
   },

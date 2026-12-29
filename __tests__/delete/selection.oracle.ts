@@ -180,7 +180,7 @@ type PreviewExtras = {
 }
 
 /**
- * Where a deletion is refused: on Cloudflare, on GitHub's status update, or
+ * Where a deletion is refused: on Cloudflare, on GitHub, or
  * only the PR comment's deletion, after the status and the deletion went.
  */
 type Refusal = 'cloudflare' | 'github' | 'comment'
@@ -482,7 +482,7 @@ const refusedAt = (
 }
 
 /**
- * Whether a refusal fails the row: the status update, or Cloudflare. A refused
+ * Whether a refusal fails the row: GitHub's or Cloudflare's. A refused
  * comment deletion comes after the deployment is gone, so the row succeeds.
  */
 const fails = (at: Refusal | undefined) =>
@@ -1306,27 +1306,24 @@ const standIn = (
     record.github.push(deployment.id)
     if (world.refused.get(deployment.id) === 'github') {
       return json({
+        // A refused status doesn't stop the deletion, so both are refused.
         data: {},
-        errors: [
-          {
-            type: 'FORBIDDEN',
-            path: ['createDeploymentStatus'],
-            message: 'Resource not accessible by integration'
-          }
-        ]
+        errors: ['createDeploymentStatus', 'deleteDeployment'].map(field => ({
+          type: 'FORBIDDEN',
+          path: [field],
+          message: 'Resource not accessible by integration'
+        }))
       })
     }
     if (world.githubDeleted.has(deployment.id)) {
       return json({
         // GitHub also sends each failed field as null; the action reads only `errors`.
         data: {},
-        errors: [
-          {
-            type: 'NOT_FOUND',
-            path: ['createDeploymentStatus'],
-            message: `Could not resolve to a node with the global id of '${deployment.id}'.`
-          }
-        ]
+        errors: ['createDeploymentStatus', 'deleteDeployment'].map(field => ({
+          type: 'NOT_FOUND',
+          path: [field],
+          message: `Could not resolve to a node with the global id of '${deployment.id}'.`
+        }))
       })
     }
     world.githubDeleted.add(deployment.id)
@@ -1339,9 +1336,9 @@ const standIn = (
         },
         errors: [
           {
-            type: 'NOT_FOUND',
+            type: 'FORBIDDEN',
             path: ['deleteIssueComment'],
-            message: `Could not resolve to a node with the global id of '${commentId}'.`
+            message: 'Resource not accessible by integration'
           }
         ]
       })
@@ -2638,7 +2635,7 @@ oracleProperty({
     authority:
       'delete/README.md: "A run deletes at most 500 deployments, oldest first … With more, it warns"; "What it deletes" table (Workers production: nothing on Cloudflare). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a deployment listed twice is deleted once.',
     limits:
-      "A refused deletion is refused in the first run only, so a re-run deletes it; how batchDelete recovers inside a row is its own behavior. A Workers Preview deleted whole is deleteWorkersDeployment behavior. The stand-in's answers to a repeated deletion (GitHub's NOT_FOUND on createDeploymentStatus, Cloudflare's 404 with 8000009 or 10071) and its shifted pages are the shapes the APIs document, not recorded responses."
+      "A refused deletion is refused in the first run only, so a re-run deletes it; how batchDelete recovers inside a row is its own behavior. A Workers Preview deleted whole is deleteWorkersDeployment behavior. The stand-in's answers to a repeated deletion (GitHub's NOT_FOUND on createDeploymentStatus and deleteDeployment, Cloudflare's 404 with 8000009 or 10071) and its shifted pages are the shapes the APIs document, not recorded responses."
   },
   owns: [
     'src/delete/main.ts#run',
@@ -2986,9 +2983,9 @@ oracleProperty({
     statement:
       "For every listing, when a run deletes a deployment on Cloudflare and GitHub but GitHub refuses to delete its PR comment, the deployment's row is a ✅ whose Error cell gives the reason, and the run fails only if another row did.",
     authority:
-      '.claude/rules/action-runtime.md, Delete step 2: "a status error fails the row, later errors only warn and put the reason in the row\'s warning (shown in the summary\'s Error column)". Decision by Andy Kenward (GitHub andykenward), 2026-12-18: adopt this law.',
+      'delete/README.md, Troubleshooting: "Still on GitHub: the comment" is a ✅ row. Decision by Andy Kenward (GitHub andykenward), 2026-12-18: adopt this law.',
     limits:
-      "The stand-in refuses the comment with GitHub's NOT_FOUND, in the first run only; a refused deleteDeployment after a successful status is not generated. The Error cell is checked to be non-empty, not for its text."
+      "The stand-in refuses the comment with GitHub's FORBIDDEN, in the first run only. The Error cell is checked to be non-empty, not for its text: batch-delete.oracle.ts owns that, and every other mix of what GitHub refuses."
   },
   owns: [
     'src/delete/main.ts#run',

@@ -100,6 +100,16 @@ export const isMalformedPayload = (payload: unknown): boolean => {
   )
 }
 
+/**
+ * The URL and comment a payload records, or `undefined` when it doesn't
+ * decode. Reads no input, so it has them for a V1 payload `getPayload` fails
+ * on.
+ */
+export const payloadDetails = (
+  payload: unknown
+): {url: string; commentId?: string | undefined} | undefined =>
+  payloadShape(payload)?.payload
+
 export const workersDeploymentId = (payload: unknown): string | undefined => {
   const shape = payloadShape(payload)
   return shape?.product === 'workers' ? shape.payload.cloudflare.id : undefined

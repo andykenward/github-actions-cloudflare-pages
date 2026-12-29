@@ -100,9 +100,14 @@ describe('batchDelete', () => {
       },
       deployment: {id: 'DE_kwDOJn0nrM5U35aT'}
     }
+    // As GitHub answers: a field that errors is null.
+    const answer = (field: string) =>
+      errors?.some(({path}) => path?.[0] === field)
+        ? null
+        : {clientMutationId: null}
     const data = {
-      createDeploymentStatus: {clientMutationId: null},
-      deleteDeployment: {clientMutationId: null}
+      createDeploymentStatus: answer('createDeploymentStatus'),
+      deleteDeployment: answer('deleteDeployment')
     }
 
     if (withComment) {
@@ -113,7 +118,7 @@ describe('batchDelete', () => {
         },
         withData
           ? {
-              data: {...data, deleteIssueComment: {clientMutationId: null}},
+              data: {...data, deleteIssueComment: answer('deleteIssueComment')},
               errors
             }
           : // GitHub omits `data` when it ran nothing.
@@ -185,28 +190,31 @@ describe('batchDelete', () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
-  it.effect('fails the row when the status update errors', () =>
-    Effect.gen(function* () {
-      expect.assertions(2)
+  it.effect(
+    'fails the row when GitHub refuses the deletion, naming what is left',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(2)
 
-      const errors = [
-        errorAt('createDeploymentStatus'),
-        errorAt('deleteDeployment')
-      ]
-      interceptDeletes({errors})
+        const errors = [
+          errorAt('createDeploymentStatus'),
+          errorAt('deleteDeployment'),
+          errorAt('deleteIssueComment')
+        ]
+        interceptDeletes({errors})
 
-      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
-        ...ROW,
-        success: false,
-        error: 'Updating GitHub deployment status failed'
-      })
-      expect(core.warning).toHaveBeenCalledWith(
-        `delete - Error updating GitHub deployment status: ${JSON.stringify(errors)}`
-      )
-    }).pipe(Effect.provide(TestLayer))
+        expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+          ...ROW,
+          success: false,
+          error: `Still on GitHub: the deployment and its comment: ${JSON.stringify(errors)}`
+        })
+        expect(core.warning).toHaveBeenCalledWith(
+          `delete - GitHub reported errors deleting deployment ${ROW.deploymentId}: ${JSON.stringify(errors)}`
+        )
+      }).pipe(Effect.provide(TestLayer))
   )
 
-  it.effect('succeeds with a warning when a later field errors', () =>
+  it.effect('succeeds with a warning when only the comment is left', () =>
     Effect.gen(function* () {
       expect.assertions(2)
 
@@ -216,11 +224,26 @@ describe('batchDelete', () => {
       expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
         ...ROW,
         success: true,
-        warning: `Deleting the GitHub deployment or its comment failed: ${JSON.stringify(errors)}`
+        warning: `Still on GitHub: the comment: ${JSON.stringify(errors)}`
       })
       expect(core.warning).toHaveBeenCalledWith(
-        `delete - Error deleting GitHub deployment or its comment: ${JSON.stringify(errors)}`
+        `delete - GitHub reported errors deleting deployment ${ROW.deploymentId}: ${JSON.stringify(errors)}`
       )
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("says so when GitHub can't find the comment", () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      const errors = [{...errorAt('deleteIssueComment'), type: 'NOT_FOUND'}]
+      interceptDeletes({errors})
+
+      expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
+        ...ROW,
+        success: true,
+        warning: `The comment is already gone, or github-token can't see it: ${JSON.stringify(errors)}`
+      })
     }).pipe(Effect.provide(TestLayer))
   )
 
@@ -232,15 +255,15 @@ describe('batchDelete', () => {
       const errors = [
         {type: 'RATE_LIMITED', message: 'API rate limit exceeded'}
       ]
-      interceptDeletes({errors})
+      interceptDeletes({errors, withData: false})
 
       expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
         ...ROW,
         success: false,
-        error: 'Deleting GitHub deployment failed'
+        error: `Still on GitHub: the deployment and its comment: ${JSON.stringify(errors)}`
       })
       expect(core.warning).toHaveBeenCalledWith(
-        `delete - GitHub ran none of the deployment mutations: ${JSON.stringify(errors)}`
+        `delete - GitHub reported errors deleting deployment ${ROW.deploymentId}: ${JSON.stringify(errors)}`
       )
     }).pipe(Effect.provide(TestLayer))
   )
@@ -268,7 +291,7 @@ describe('batchDelete', () => {
       expect(yield* batchDelete(DEPLOYMENT)).toStrictEqual({
         ...ROW,
         success: false,
-        error: 'Deleting GitHub deployment failed'
+        error: `Still on GitHub: the deployment and its comment: ${JSON.stringify(errors)}`
       })
     }).pipe(Effect.provide(TestLayer))
   )

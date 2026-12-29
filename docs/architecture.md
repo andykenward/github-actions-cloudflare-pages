@@ -344,10 +344,9 @@ flowchart TD
     workersDelete -- "deleted, gone, or production kept" --> mutation
     workersDelete -- "any other error" --> rowFail
 
-    mutation -- "no data, or an error without a path" --> rowFail
-    mutation -- "status mutation failed" --> rowFail
-    mutation -- "a later mutation failed" --> rowWarn(["Row: ok, with a warning"])
-    mutation -- "no errors" --> rowOk(["Row: ok"])
+    mutation -- "no usable reply, or<br/>the deployment is still there" --> rowFail
+    mutation -- "only the comment is still there,<br/>or it is NOT_FOUND" --> rowWarn(["Row: ok, with a warning"])
+    mutation -- "deleted, or the deployment<br/>is NOT_FOUND" --> rowOk(["Row: ok"])
   end
 
   each --> decode
@@ -469,6 +468,6 @@ Every module in `src/`, and which action uses it (`all` means all three).
 | `src/common/github/deployment/deployment-status.ts`  | `deploymentStatusInput`                                                                                                                                        | all             |
 | `src/common/github/deployment/types.ts`              | `Payload`, `PayloadV1`, `PayloadV2`, `PayloadWorkers`, `GitHubDeployment` schemas                                                                              | all             |
 | `src/common/github/deployment/get.ts`                | `getGitHubDeployments`                                                                                                                                         | delete          |
-| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`, `isMalformedPayload`                                                                                                           | delete          |
+| `src/common/github/deployment/payload.ts`            | `getPayload`, `payloadProduct`, `payloadDetails`, `isMalformedPayload`                                                                                         | delete          |
 
 GraphQL operations sit beside the module that sends them, as `.graphql` files (`src/common/github/comment.graphql`, `src/common/github/environment.graphql`, `src/common/github/deployment/create.graphql`, `src/common/github/deployment/delete.graphql`); `pnpm run codegen` turns them into typed documents.
