@@ -90,7 +90,7 @@ Wrangler reads the Worker, its assets and its Preview settings from the config f
   "compatibility_date": "2026-12-01",
   "assets": {"directory": "./dist"},
   // Gives each Preview a URL; without one the preview step fails.
-  // previews_enabled on a custom domain does too.
+  // previews_enabled on a custom domain also gives each Preview a URL.
   "preview_urls": true,
   // Settings for Previews; {} uses the Worker's own.
   "previews": {}

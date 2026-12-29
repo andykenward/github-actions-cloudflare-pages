@@ -69,7 +69,8 @@ export const isPreviewName = (name: string): boolean =>
  * `example.com/*` give `https://example.com`; a wildcard host such as
  * `*.example.com/*` gives nothing, and neither does a custom domain that
  * serves Previews only, `example.com (custom domain) [production: disabled]`.
- * Any other text, such as `schedule: 0 0 * * *`, doesn't parse as a URL.
+ * Text with a space, such as `schedule: @daily`, is no address, though
+ * `URL` would read the part before an `@` as a username.
  */
 export const targetUrl = (target: string): string | undefined => {
   if (target.includes('[production: disabled')) {
@@ -77,7 +78,7 @@ export const targetUrl = (target: string): string | undefined => {
   }
   const route = target.replace(/ \(.*$/u, '').replace(/\/\*$/u, '')
   const url = /^https?:\/\//u.test(route) ? route : `https://${route}`
-  return !route.includes('*') && URL.canParse(url) ? url : undefined
+  return !/[\s*]/u.test(route) && URL.canParse(url) ? url : undefined
 }
 
 const workersDeployment = (

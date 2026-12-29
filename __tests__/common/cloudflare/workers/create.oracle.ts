@@ -304,6 +304,8 @@ const production: fc.Arbitrary<Production> = fc.record({
     fc.constantFrom(
       'schedule: 0 0 * * *',
       'schedule: */5 * * * *',
+      'schedule: @daily',
+      'Producer for jobs@site',
       'Producer for jobs',
       'Consumer for jobs',
       'workflow: import',
@@ -921,6 +923,20 @@ const STATES: Record<
       productionFrom(base, () => ({stdout: '\nsuccess\n::error::x\n'})),
     enters: (history, expected) =>
       expected.ok && history.stdout.trim().includes('\n')
+  },
+  // A URL parser reads the text before an @ as a username.
+  'a target with an @ that is no address': {
+    build: base =>
+      productionFrom(base, () => ({
+        routes: WILDCARDS,
+        domains: [],
+        others: ['schedule: @daily', 'Producer for jobs@site']
+      })),
+    enters: inProduction(
+      history =>
+        history.others.some(other => other.includes('@')) &&
+        productionPage(history) === undefined
+    )
   }
 }
 

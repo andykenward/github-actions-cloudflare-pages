@@ -481,6 +481,7 @@ describe(targetUrl, () => {
     {target: 'example.com/*', expected: 'https://example.com'},
     {target: '*.example.com/*', expected: undefined},
     {target: 'schedule: 0 0 * * *', expected: undefined},
+    {target: 'schedule: @daily', expected: undefined},
     {target: '', expected: undefined}
   ])('reads $target as $expected', ({target, expected}) => {
     expect.assertions(1)
