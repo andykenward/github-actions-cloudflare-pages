@@ -43,11 +43,13 @@
  * against a stand-in `fetch`, and reads the job summary's file and the log
  * after the step ends, whether it passes or fails.
  *
- * Limits. Real GitHub never runs. That a refused field is `null` in `data`,
- * with an error whose `path` starts with it, is the GraphQL specification's;
- * that a node which is gone gives the type `NOT_FOUND` is an assumption, not a
- * recorded reply. Which deployments are deleted, with which requests, and whether the step
- * fails, is
+ * Limits. Real GitHub never runs, but the stand-in answers for a deployment as
+ * GitHub did on 2026-12-29, to this repository's `GITHUB_TOKEN`: a refused field
+ * is `null` in `data`, with an error whose `path` starts with it. The type is
+ * `FORBIDDEN` without `deployments: write`, whether or not the token can read
+ * deployments, and `NOT_FOUND` once the deployment is gone. Not recorded: the
+ * replies to other tokens, in a private repository, and for a comment. Which
+ * deployments are deleted, with which requests, and whether the step fails, is
  * `selection.oracle.ts`'s.
  */
 
@@ -658,7 +660,7 @@ const DECISION =
   "Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the four laws as stated; a comment left alone keeps the row ✅, as decided on 2026-12-18. Later that day: a comment GitHub can't find is reported as gone or not visible to the token."
 
 const LIMITS =
-  "Real GitHub never runs: that a node which is gone gives an error of type NOT_FOUND is an assumption, not a recorded reply. So is that a NOT_FOUND for the deployment means gone, not hidden from the token: the step has just listed it with that token. A payload that can't be read never gets a row here: the step skips it. Which deployments are deleted and whether the step fails are selection.oracle.ts's."
+  "Real GitHub never runs. Its replies for a deployment were recorded on 2026-12-29 with this repository's GITHUB_TOKEN: FORBIDDEN without deployments: write, NOT_FOUND once it is gone. Not recorded: its replies to other tokens, in a private repository, and for a comment. A payload that can't be read never gets a row here: the step skips it. Which deployments are deleted and whether the step fails are selection.oracle.ts's."
 
 const common = {
   histories: {
