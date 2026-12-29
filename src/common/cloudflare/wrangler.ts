@@ -172,6 +172,30 @@ export type WranglerOptions = {
   workingDirectory: string
 }
 
+/**
+ * Logs what a wrangler that failed or was stopped wrote, which no output or
+ * comment shows then. A failed run's stderr is already its error's message,
+ * so only a stopped run's is logged. Output past the size limit is what
+ * stopped the run, and is too much for the log.
+ */
+const runWranglerProcessLog = (error: unknown): void => {
+  if (hasCode(error, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')) {
+    return
+  }
+  const written = (stream: 'stdout' | 'stderr') =>
+    Predicate.hasProperty(error, stream) && Predicate.isString(error[stream])
+      ? error[stream]
+      : ''
+  const stdout = written('stdout')
+  if (stdout !== '') {
+    logVerbatim(stdout)
+  }
+  const stderr = written('stderr')
+  if (error instanceof Error && error.name === 'AbortError' && stderr !== '') {
+    logVerbatim(stderr)
+  }
+}
+
 const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
   commandArguments: ReadonlyArray<string>,
   {wranglerVersion, apiToken, accountId, workingDirectory}: WranglerOptions,
@@ -192,7 +216,12 @@ const runWranglerProcess = Effect.fn('runWranglerProcess')(function* (
           maxBuffer: WRANGLER_OUTPUT_SIZE_MAX,
           signal
         }
-      )
+      ).catch((error: unknown) => {
+        // On the promise, not the effect: an interrupt or the timeout stops
+        // waiting for the effect, but `onInterrupt` still waits for this.
+        runWranglerProcessLog(error)
+        throw error
+      })
       return running
     },
     catch: WranglerError.from

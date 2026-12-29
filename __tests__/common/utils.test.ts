@@ -187,7 +187,7 @@ describe(execFileAsync, () => {
     expect(error).toMatchObject({name: 'AbortError'})
   })
 
-  test('rejects with the stderr and exit code of a command that fails', async () => {
+  test('rejects with the output and exit code of a command that fails', async () => {
     expect.assertions(1)
 
     await expect(
@@ -195,9 +195,31 @@ describe(execFileAsync, () => {
     ).rejects.toMatchObject({
       message: 'Command failed: sh -c echo out; echo bad >&2; exit 3\nbad\n',
       code: 3,
+      stdout: 'out\n',
       stderr: 'bad\n'
     })
   })
+
+  test('rejects with what a stopped command wrote', async () => {
+    expect.assertions(1)
+
+    const controller = new AbortController()
+    const running = execFileAsync(
+      'sh',
+      ['-c', 'echo out; echo warn >&2; sleep 15'],
+      {...OPTIONS, signal: controller.signal}
+    )
+    // Both lines are written at once; the sleep is what gets stopped.
+    setTimeout(() => {
+      controller.abort()
+    }, 500)
+
+    await expect(running).rejects.toMatchObject({
+      name: 'AbortError',
+      stdout: 'out\n',
+      stderr: 'warn\n'
+    })
+  }, 10_000)
 
   test('stops a command that writes more than maxBuffer', async () => {
     expect.assertions(1)
