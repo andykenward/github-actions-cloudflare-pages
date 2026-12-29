@@ -9,5 +9,5 @@ These changes, described under "Patch Changes", can also break or alter a workin
 - **Wrangler needs Node.js 22.19 or later** on the runner's `PATH` (was 22.12). Upgrade Node, or pin `wrangler-version` to 4.171.1.
 - **A `workflow_run` deploy started by a push no longer fails when its branch has no pull request.** A preview workflow that relied on that failure can now deploy `main` to production. Check `github.event.workflow_run.event == 'pull_request'` in the job's `if:`.
 - **The delete action can delete a Workers Preview that several branches share.** With `keep-latest: 0` (the default) and no `github-environment`, when the Preview's latest deployment is the closing branch's, the whole Preview goes, with the other branches' deployments. Before, it was kept, with a warning.
-- **A blank `keep-latest` fails the delete action** instead of meaning `0`, for example when it comes from a variable that isn't set. Omit the input or set a number.
-- **The delete action deletes nothing for a tag**, and warns. Before, it deleted the deployments GitHub lists for the tag's name.
+- **An empty `keep-latest` fails the delete action** instead of meaning `0`, for example when it comes from a variable that isn't set. Omit the input or set a number.
+- **The delete action deletes nothing for a tag**, and warns, except on `workflow_run`. Before, it deleted the deployments GitHub lists for the tag's name.

@@ -78,6 +78,8 @@ permissions: {}
 
 jobs:
   deploy:
+    # Not for a pull request from a fork, which is not supported.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # The action waits up to 10 minutes for Cloudflare.
     permissions:
@@ -224,7 +226,7 @@ sequenceDiagram
 ```
 
 1. **Checks while uploading.** While Wrangler uploads `directory`, the action checks that `github-environment` exists and finds the pull request to comment on. If either fails, the upload is stopped and the step fails. An upload still running after 30 minutes is stopped too, and the step fails.
-2. **Waits for Cloudflare.** It polls the deployment Wrangler just created every second, for up to 10 minutes, until it's live. A rate limit, a Cloudflare server error, a network failure, a request with no reply within 30 seconds, or Cloudflare not finding the deployment it has just created (a 404 with code `8000009`) is retried on the next poll, waiting longer when Cloudflare's `Retry-After` asks to. If Cloudflare answers with a different deployment than the one Wrangler reported, the step fails at once. A build still running after 10 minutes fails the step. So does a failed, canceled or skipped build, once the outputs and job summary are written: the error links to the Cloudflare build log, and no pull request comment or GitHub Deployment is created.
+2. **Waits for Cloudflare.** It polls the deployment Wrangler just created every second, for up to 10 minutes, until it's live. A rate limit, a Cloudflare server error, a network failure, a request with no reply within 30 seconds, or Cloudflare not finding the deployment it has just created (a 404 with code `8000009`) is retried on the next poll, waiting longer when Cloudflare's `Retry-After` asks to. If Cloudflare answers with a different deployment than the one Wrangler reported, the step fails at once. A build still running after 10 minutes fails the step. So does a failed, canceled or skipped build, once the outputs and job summary are written: the error links to the Cloudflare build log, and no pull request comment or GitHub Deployment is created. A build that ran past the 10 minutes can still go live later, with nothing on GitHub pointing to it.
 3. **Reports.** It sets the [outputs](#outputs) and writes a [job summary] with the environment, branch, commit, status, URLs and Wrangler output.
 4. **Comments** on the pull request, if there is one — see [below](#which-pull-request-gets-the-comment). Set `wrangler-comment-output: false` to leave the Wrangler output out of the comment. If posting the comment fails, the step warns and carries on, so the deployment is still recorded.
 5. **Records a [GitHub Deployment]** in `github-environment`, with a success status that links to the deployment URL and its Cloudflare build log.
@@ -243,7 +245,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-GitHub kills a cancelled job after about 10 seconds, and a runner can stop without warning, so in rare cases a deployment is still left unrecorded. For Workers, also see [Cancelled runs](workers/README.md#cancelled-runs).
+GitHub kills a cancelled job after about 10 seconds, and a runner can stop without warning, so in rare cases a deployment is still left unrecorded. In a job that uses `container:`, none of this works: the runner doesn't pass the cancel on to the action, so it doesn't stop Wrangler, record the deployment or warn. For Workers, also see [Cancelled runs](workers/README.md#cancelled-runs).
 
 ### Supported events
 

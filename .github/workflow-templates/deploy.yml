@@ -20,6 +20,8 @@ permissions: {}
 
 jobs:
   deploy:
+    # Not for a pull request from a fork, which is not supported.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       actions: read # Only required for private GitHub Repo
       contents: read

@@ -55,6 +55,8 @@ permissions: {}
 
 jobs:
   deploy:
+    # Not for a pull request from a fork, which is not supported.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # The action waits up to 10 minutes for Cloudflare.
     permissions:
@@ -76,7 +78,7 @@ jobs:
           github-environment: ${{ (github.ref == 'refs/heads/main' && 'production') || 'preview' }}
 ```
 
-**Pull requests from forks**: not supported, because it would run a stranger's code with the Cloudflare API token. Fork runs get no secrets, so skip the job with `if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}`. Never work around that with `workflow_run` or `pull_request_target`, even if asked for fork previews: explain [why](https://github.com/andykenward/github-actions-cloudflare-pages#pull-requests-from-forks) instead. A `workflow_run` deploy of the repository's own pull requests needs the whole `if:` of the README's [example](https://github.com/andykenward/github-actions-cloudflare-pages#deploy-after-another-workflow-with-workflow_run): `head_repository` keeps forks out, and `event == 'pull_request'` keeps a push to `main` from deploying to production.
+**Pull requests from forks**: not supported, because it would run a stranger's code with the Cloudflare API token. Fork runs get no secrets, so keep the job's `if:`, which skips them. Never work around that with `workflow_run` or `pull_request_target`, even if asked for fork previews: explain [why](https://github.com/andykenward/github-actions-cloudflare-pages#pull-requests-from-forks) instead. A `workflow_run` deploy of the repository's own pull requests needs the whole `if:` of the README's [example](https://github.com/andykenward/github-actions-cloudflare-pages#deploy-after-another-workflow-with-workflow_run): `head_repository` keeps forks out, and `event == 'pull_request'` keeps a push to `main` from deploying to production.
 
 **Cleanup**: to delete a pull request's preview deployments when it closes, add a second workflow:
 
@@ -91,6 +93,8 @@ permissions: {}
 
 jobs:
   delete:
+    # Not for a pull request from a fork: it has no deployments, and no secrets.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

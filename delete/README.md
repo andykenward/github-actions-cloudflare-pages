@@ -46,6 +46,8 @@ permissions: {}
 
 jobs:
   delete:
+    # Not for a pull request from a fork: it has no deployments, and no secrets.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -63,10 +65,10 @@ jobs:
 
 Which deployments a run deletes depends on its event:
 
-- **`pull_request`, `workflow_run`:** those of the pull request's or triggering run's branch. If its commit is in a fork, it deletes nothing and warns: the fork chooses its branch's name, so it could name one of yours.
+- **`pull_request`, `workflow_run`:** those of the pull request's or triggering run's branch. If its commit is in a fork, it deletes nothing and warns: the fork chooses its branch's name, so it could name one of yours. Keep the job's `if:` as well: in a public repository a fork's `pull_request` run gets no secrets, so without it the step fails with `Input required and not supplied: cloudflare-api-token` before it can warn.
 - **`delete`, or a `push` that deletes a branch:** those of the deleted branch, read from the event payload.
 - **Any other `push`, `create`, `workflow_dispatch`:** those of the branch the run is on.
-- **A tag, on any of these:** none, with a warning. GitHub lists a tag's deployments together with those of a branch of the same name.
+- **A tag, on any of these but `workflow_run`:** none, with a warning. GitHub lists a tag's deployments together with those of a branch of the same name, so cleaning up a branch also deletes those of a tag named like it. A `workflow_run` doesn't say that its run was for a tag, so there the tag's name is taken for a branch, and the deployments of both are deleted. If the triggering workflow runs on tags, skip the job for them.
 - **Any other event** (`schedule`, `pull_request_target`, `release`, …): the step fails.
 
 ## Keep only the latest on `main`
@@ -93,7 +95,7 @@ cleanup:
         keep-latest: 2
 ```
 
-`keep-latest` counts each Cloudflare product in each GitHub Environment separately, so a site running both Pages and Workers keeps the newest 2 of each, and a preview recorded on `main` (for example by a run on `main` that deploys to a preview environment) never pushes out a production deployment. Environment names are compared ignoring case, as GitHub does, so `Production` and `production` count as one. A deployment GitHub lists twice — a deploy landing while the action pages through the list — is counted and deleted once.
+`keep-latest` counts each Cloudflare product in each GitHub Environment separately, so a site running both Pages and Workers keeps the newest 2 of each, and a preview recorded on `main` (for example by a run on `main` that deploys to a preview environment) never pushes out a production deployment. Two projects of the same product share one count when they share an environment, so one project's deploys push out the other's: give each project its own GitHub Environment. Environment names are compared ignoring case, as GitHub does, so `Production` and `production` count as one. A deployment GitHub lists twice — a deploy landing while the action pages through the list — is counted and deleted once.
 
 ## Permissions
 

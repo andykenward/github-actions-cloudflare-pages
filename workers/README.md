@@ -45,6 +45,8 @@ permissions: {}
 
 jobs:
   deploy:
+    # Not for a pull request from a fork, which is not supported.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -68,6 +70,8 @@ jobs:
 ```
 
 Keep the `concurrency` group: it cancels outdated previews and queues production deploys. See [Queue production deploys, cancel outdated previews](../README.md#queue-production-deploys-cancel-outdated-previews). Set `cloudflare-worker-name` too, so that a cancelled run can look up a Preview Wrangler hadn't reported yet.
+
+Keep the job's `if:` too: deploying a pull request from a fork is not supported, and the action refuses it. See [Pull requests from forks](../README.md#pull-requests-from-forks).
 
 Unlike Pages, Cloudflare doesn't decide production from the branch: `cloudflare-environment` does. Setting it and `github-environment` from one expression keeps them in step:
 

@@ -17,6 +17,8 @@ permissions: {}
 
 jobs:
   delete:
+    # Not for a pull request from a fork: it has no deployments, and no secrets.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       actions: read # Only required for private GitHub Repo
       contents: read
