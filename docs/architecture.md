@@ -327,10 +327,10 @@ flowchart TD
   tag -- no --> list
   list["REST list for the branch, newest first<br/>up to 100 pages of 100"] --> keep["runDeploymentsToDelete<br/>skip other tools' deployments, count each id once<br/>skip the newest keep-latest<br/>of each product in each GitHub Environment"]
   keep --> product["Keep only cloudflare-product's, if set"]
-  product --> cap["Take the oldest 500<br/>warn if there were more"]
+  product --> cap["Take the oldest 200<br/>warn if there were more"]
   cap --> any{"Any left?"}
   any -- no --> emptySummary(["Summary: no deployments to delete"])
-  any -- yes --> each["For each, 5 at a time: batchDelete"]
+  any -- yes --> each["For each, 5 at a time: batchDelete<br/>its GraphQL request one at a time, 1s apart<br/>(runPacedGitHubApi)"]
 
   subgraph one["batchDelete — one deployment"]
     decode{"getPayload"}

@@ -50,7 +50,7 @@
  * deployments, and `NOT_FOUND` once the deployment is gone. Not recorded: the
  * replies to other tokens, in a private repository, and for a comment. Which
  * deployments are deleted, with which requests, and whether the step fails, is
- * `selection.oracle.ts`'s.
+ * the delete-selection oracles' (`__tests__/delete/selection*.oracle.ts`).
  */
 
 import type {Observation} from '@tanstack/oracles'
@@ -64,6 +64,8 @@ import {differs, oracleProperty, pass} from '@tanstack/oracles'
 import * as Effect from 'effect/Effect'
 import fc from 'fast-check'
 import {vi} from 'vitest'
+
+import {withFakeTimeouts} from '@/tests/helpers/fake-timeouts.js'
 
 // The summary is the real one, written to a file; only the log is replaced.
 vi.mock(import('@actions/core'), async importOriginal => {
@@ -542,7 +544,10 @@ const driver = async (
   try {
     const {run, DeleteLayer} = await import('@/delete/main.js')
     // Whether the step fails is another oracle's: only what it wrote counts.
-    await Effect.runPromiseExit(run.pipe(Effect.provide(DeleteLayer)))
+    // GitHub's deletions wait a second each: on faked time, not the wall's.
+    await withFakeTimeouts(() =>
+      Effect.runPromiseExit(run.pipe(Effect.provide(DeleteLayer)))
+    )
   } catch (error) {
     // Production that throws while it loads writes no rows.
     observe('load', String(error))
@@ -812,7 +817,7 @@ oracleProperty({
   law: {
     statement:
       "For every deployment the delete action deletes, its row has the deployment's environment, the url its payload records and its comment id, empty when it has none, whatever Cloudflare or GitHub answers, and also when an old payload can't be deleted for want of the account and project inputs.",
-    authority: `selection.oracle.ts, failed deletion: "writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url". ${DECISION}`,
+    authority: `selection-failure.oracle.ts, failed deletion: "writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url". ${DECISION}`,
     limits: LIMITS
   },
   check: checkDetails,

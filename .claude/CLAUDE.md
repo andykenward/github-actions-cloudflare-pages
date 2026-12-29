@@ -51,6 +51,7 @@ The scripts whose name doesn't say what they do; the rest are in `package.json`.
 - `docs/architecture.md` — mermaid diagrams of the module map, layers, deploy and delete flows, and an index of every `src/` module. Read it before changing a flow.
 - `__tests__/` mirrors `src/` with `.test.ts` files; `__fixtures__/` is hand-maintained test data; `input-keys.ts` names every action input.
 - `bin/` — dev scripts (codegen, payload download, version sync). `example/`, `example-workers/` — the demos this repo's workflows deploy (see Cloudflare projects). `schema/github/` — GitHub GraphQL SDL, refreshed weekly.
+- `skills/github-actions-cloudflare-pages/` — the agent skill published with the action (kept in its archive, see the docs rule); `.agents/skills/` — third-party skills, pinned by `skills-lock.json`.
 
 ## Cloudflare projects
 

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 
 import {info, warning} from '@actions/core'
+import * as Context from 'effect/Context'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
+import * as Semaphore from 'effect/Semaphore'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
@@ -16,6 +19,7 @@ import {
   DeletingDeploymentIds
 } from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
+import {GitHubApi} from '@/common/github/api/client.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {GitHubContext} from '@/common/github/context.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
@@ -34,16 +38,28 @@ import {DeleteInputs} from './inputs.js'
 
 /**
  * Bounds the fan-out: each deletion is one Cloudflare DELETE and one GitHub
- * GraphQL request, so this many run at once on a busy repository.
+ * GraphQL request, so this many run at once on a busy repository. Their
+ * GitHub requests still go one at a time (`runPacedGitHubApi`).
  */
 const DELETE_CONCURRENCY = 5
 
 /**
- * The most deployments one run deletes. Each is one Cloudflare and one GitHub
- * request, and GitHub's GraphQL budget is 5 000 points an hour; a run that
- * hits the cap says so and the next run continues.
+ * GitHub asks clients to "pause at least 1 second between mutative requests
+ * and avoid concurrent requests", or risk its secondary rate limit.
  */
-const DELETE_COUNT_MAX = 500
+const GITHUB_DELETION_INTERVAL_SECONDS = 1
+
+/**
+ * The most deployments one run deletes. At a second each on GitHub, 200 take
+ * about 3.5 minutes, inside the 5-minute `timeout-minutes` the README's
+ * examples set; a run that hits the cap says so and the next run continues.
+ */
+const DELETE_COUNT_MAX = 200
+
+export const DeleteCountMax = Context.Reference<number>(
+  'github-actions-cloudflare-pages/delete/main/DeleteCountMax',
+  {defaultValue: () => DELETE_COUNT_MAX}
+)
 
 const HEADING = 'andykenward/github-actions-cloudflare-pages'
 
@@ -99,7 +115,7 @@ const deletedSummary =
  * Which of the `listed` deployments (newest first) this run deletes: those
  * of `product` (both when `undefined`), all but the newest `keepLatest` of
  * each product in each GitHub Environment, and of those only the oldest
- * `DELETE_COUNT_MAX`, so repeated runs converge on `keepLatest`.
+ * `deleteCountMax`, so repeated runs converge on `keepLatest`.
  * `remainingCount` is how many were eligible before that cap.
  *
  * Environment names compare ignoring case, as GitHub's do.
@@ -116,7 +132,8 @@ const deletedSummary =
 const runDeploymentsToDelete = (
   listed: ReadonlyArray<GitHubDeployment>,
   keepLatest: number,
-  product: Product | undefined
+  product: Product | undefined,
+  deleteCountMax: number
 ): {
   toDelete: ReadonlyArray<GitHubDeployment>
   remainingCount: number
@@ -145,7 +162,7 @@ const runDeploymentsToDelete = (
       )
     })
     .map(({deployment}) => deployment)
-  const toDelete = remaining.slice(-DELETE_COUNT_MAX)
+  const toDelete = remaining.slice(-deleteCountMax)
   // A payload of the deploy actions' shape that doesn't decode is skipped
   // too, but named in a warning rather than counted as another tool's.
   const malformedIds = [
@@ -176,8 +193,15 @@ const runDeploymentsToDelete = (
 const MALFORMED_ID_COUNT_MAX = 10
 
 const runLogSelection = (
-  listedCount: number,
-  keepLatest: number,
+  {
+    listedCount,
+    keepLatest,
+    deleteCountMax
+  }: {
+    listedCount: number
+    keepLatest: number
+    deleteCountMax: number
+  },
   {
     remainingCount,
     skippedCount,
@@ -204,9 +228,9 @@ const runLogSelection = (
       `${PREFIX} Skipping ${malformedIds.length} deployments whose payload looks like the deploy actions' but isn't valid: ${malformedIds.slice(0, MALFORMED_ID_COUNT_MAX).join(', ')}${more}`
     )
   }
-  if (remainingCount > DELETE_COUNT_MAX) {
+  if (remainingCount > deleteCountMax) {
     warning(
-      `${PREFIX} Deleting the oldest ${DELETE_COUNT_MAX} of ${remainingCount} deployments; re-run to delete the rest`
+      `${PREFIX} Deleting the oldest ${deleteCountMax} of ${remainingCount} deployments; re-run to delete the rest`
     )
   }
 }
@@ -239,6 +263,26 @@ const runFailure = (
 }
 
 /**
+ * `GitHubApi` for one run's deletions: one request at a time, each starting
+ * a second after the one before, however that one ended. The pause runs
+ * beside the request, so a reply slower than the second costs no more.
+ */
+const runPacedGitHubApi = Effect.gen(function* () {
+  const github = yield* GitHubApi
+  const turn = yield* Semaphore.make(1)
+  const pause = Effect.sleep(Duration.seconds(GITHUB_DELETION_INTERVAL_SECONDS))
+  return GitHubApi.of({
+    request: params =>
+      Effect.all([Effect.exit(github.request(params)), pause], {
+        concurrency: 'unbounded'
+      }).pipe(
+        Effect.flatMap(([exit]) => exit),
+        Semaphore.withPermit(turn)
+      )
+  })
+})
+
+/**
  * The branch's deployments, newest first. None when the run's commit is in a
  * fork: the fork names the branch, so a pull request from a fork's `main`
  * would delete the deployments of this repository's.
@@ -259,14 +303,19 @@ const runList = Effect.fn('runList')(function* (
 export const run = Effect.gen(function* () {
   const {keepLatest, gitHubEnvironment, cloudflareProduct} = yield* DeleteInputs
 
+  const deleteCountMax = yield* DeleteCountMax
   const deploymentsListed = yield* runList(gitHubEnvironment)
 
   const selected = runDeploymentsToDelete(
     deploymentsListed,
     keepLatest,
-    cloudflareProduct
+    cloudflareProduct,
+    deleteCountMax
   )
-  runLogSelection(deploymentsListed.length, keepLatest, selected)
+  runLogSelection(
+    {listedCount: deploymentsListed.length, keepLatest, deleteCountMax},
+    selected
+  )
   const {toDelete} = selected
 
   if (toDelete.length === 0) {
@@ -297,7 +346,8 @@ export const run = Effect.gen(function* () {
       new Set(
         toDelete.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
       )
-    )
+    ),
+    Effect.provideServiceEffect(GitHubApi, runPacedGitHubApi)
   )
 
   yield* writeDeleteSummary(deletedSummary(rows))

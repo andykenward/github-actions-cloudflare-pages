@@ -18,7 +18,7 @@ flowchart TD
   list["List the GitHub Deployments<br/>for the branch"] --> keep["Skip other tools' deployments,<br/>and the newest keep-latest<br/>of each product in each environment"]
   keep --> each["For each, 5 at a time"]
   each --> cloudflare["Delete it on Cloudflare<br/>(already gone counts as deleted)"]
-  cloudflare -- "deleted" --> github["Mark it INACTIVE, then delete<br/>the GitHub Deployment and comment<br/>(already gone counts as deleted)"]
+  cloudflare -- "deleted" --> github["Mark it INACTIVE, then delete<br/>the GitHub Deployment and comment<br/>(already gone counts as deleted),<br/>one at a time, 1s apart"]
   cloudflare -- "failed" --> failed["Row fails, the rest carry on"]
   github -- "Deployment still there" --> failed
   github -- "Deployment gone" --> summary["Job summary of every row"]
@@ -28,7 +28,7 @@ flowchart TD
   result -- "no" --> pass(["Step passes"])
 ```
 
-A run deletes at most 500 deployments, oldest first. With more, it warns and the next run continues.
+A run deletes at most 200 deployments, oldest first. With more, it warns and the next run continues. GitHub's side of each deletion runs one at a time, a second apart, as GitHub asks of clients to stay under its [secondary rate limit](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#secondary-rate-limits), so 200 take about 3.5 minutes.
 
 ## Quick start
 
@@ -117,7 +117,7 @@ permissions:
 | `keep-latest`          | no       | `0`     | Number of the newest deployments of each Cloudflare product (Pages, Workers) in each GitHub Environment to keep, up to 10000. `0` deletes them all; a negative or larger number fails the step, and so does a value that is set but empty or only whitespace (such as an unset variable), rather than meaning `0`. |
 | `cloudflare-product`   | no       | —       | `pages` or `workers` to delete only that product's deployments. Leave undefined, or empty, to delete both.                                                                                                                                                                                                         |
 
-A run deletes at most 500 deployments, oldest first; with more, it warns and the next run continues. It lists at most 10 000 from GitHub; with more, the step fails before deleting anything, so set `github-environment` to list fewer.
+A run deletes at most 200 deployments, oldest first, a second apart on GitHub; with more, it warns and the next run continues. It lists at most 10 000 from GitHub; with more, the step fails before deleting anything, so set `github-environment` to list fewer.
 
 ## Troubleshooting
 
@@ -133,7 +133,7 @@ A run deletes at most 500 deployments, oldest first; with more, it warns and the
 | `Input required and not supplied: keep-latest`                                                                               | `keep-latest` was given an empty or whitespace-only value, often from a variable that isn't set. Omit the input for `0`, or set it to a number.                                                                                                                                                                                                                                                                                                                                                        |
 | `delete - Skipping <n> deployments whose payload looks like the deploy actions' but isn't valid: <ids>`                      | A warning, not a failure, naming the first 10 (newest first), then `, …`: these deployments' payload has this action's shape but doesn't decode, records an empty Cloudflare id or name, has a key in `cloudflare` that its product doesn't write, or pairs a `cloudflare` with a legacy `cloudflareId` (edited by hand, or written by a release this one can't read). They're kept and don't count toward `keep-latest`. Delete them by hand from the repository's Deployments page if they're stale. |
 | `Cloudflare Workers Preview <id> kept: it has deployments this run doesn't delete, so its latest, <id>, stays on Cloudflare` | A warning, not a failure: the Preview holds a deployment this run doesn't delete (one of the newest, another environment's, another branch's through the `branch` input, or one GitHub has no record of). Its GitHub Deployment is still deleted. `keep-latest: 0` without `github-environment` deletes the whole Preview.                                                                                                                                                                             |
-| `delete - Deleting the oldest 500 of <n> deployments; re-run to delete the rest`                                             | A warning, not a failure: more than 500 deployments were due. Re-run until it stops.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `delete - Deleting the oldest 200 of <n> deployments; re-run to delete the rest`                                             | A warning, not a failure: more than 200 deployments were due. Re-run until it stops.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `GitHub API listing <path> still had pages after 100; narrow the query`                                                      | More than 10 000 deployments reference the branch. Set `github-environment` to list fewer, or delete some by hand.                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Errors about inputs or the GitHub API read the same as the deploy action's — see its [Troubleshooting](../README.md#troubleshooting).

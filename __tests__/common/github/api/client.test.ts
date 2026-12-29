@@ -60,6 +60,50 @@ describe(GitHubApi, () => {
       }).pipe(Effect.provide(CommonLayer))
   )
 
+  it.effect(
+    'fails with the status and GitHub message on a non-2xx response',
+    () =>
+      Effect.gen(function* () {
+        expect.assertions(2)
+
+        // A secondary rate limit is a 403, as a missing permission is: only the
+        // body's `message` tells them apart.
+        mockApi.mockAgent
+          .get('https://api.github.com')
+          .intercept({path: '/graphql', method: 'POST'})
+          .reply(403, {
+            message: 'You have exceeded a secondary rate limit.',
+            documentation_url: 'https://docs.github.com/graphql'
+          })
+
+        const github = yield* GitHubApi
+        const error = yield* Effect.flip(github.request({query: QUERY}))
+
+        expect(error.message).toBe(
+          'GitHub API request failed: 403 Forbidden: You have exceeded a secondary rate limit.'
+        )
+        expect(error.cause).toMatchObject({status: 403})
+      }).pipe(Effect.provide(CommonLayer))
+  )
+
+  it.effect('fails with the status when a non-2xx response is not JSON', () =>
+    Effect.gen(function* () {
+      expect.assertions(1)
+
+      mockApi.mockAgent
+        .get('https://api.github.com')
+        .intercept({path: '/graphql', method: 'POST'})
+        .reply(502, '<html>Bad Gateway</html>', {
+          headers: {'content-type': 'text/html'}
+        })
+
+      const github = yield* GitHubApi
+      const error = yield* Effect.flip(github.request({query: QUERY}))
+
+      expect(error.message).toBe('GitHub API request failed: 502 Bad Gateway')
+    }).pipe(Effect.provide(CommonLayer))
+  )
+
   it.effect('fails when a 2xx response is not JSON', () =>
     Effect.gen(function* () {
       expect.assertions(2)
