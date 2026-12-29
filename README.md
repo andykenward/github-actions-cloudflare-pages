@@ -88,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to Cloudflare Pages
-        uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+        uses: andykenward/github-actions-cloudflare-pages@abfbb3fea54ffd3462919eb4318da73d700eedcb #v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -332,7 +332,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
       # Install dependencies and build the site here.
       - name: Deploy to Cloudflare Pages
-        uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+        uses: andykenward/github-actions-cloudflare-pages@abfbb3fea54ffd3462919eb4318da73d700eedcb #v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
