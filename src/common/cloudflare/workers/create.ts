@@ -64,43 +64,36 @@ export const isPreviewName = (name: string): boolean =>
   name.length <= PREVIEW_NAME_LENGTH_MAX && PREVIEW_NAME_PATTERN.test(name)
 
 /**
- * A `wrangler deploy` target as a URL, or `undefined` when it isn't one:
- * `example.com (custom domain)` and `example.com/*` give
- * `https://example.com`; a wildcard host such as `*.example.com/*` gives
- * nothing.
+ * A `wrangler deploy` target as a URL of the production deploy, or
+ * `undefined` when it isn't one: `example.com (custom domain)` and
+ * `example.com/*` give `https://example.com`; a wildcard host such as
+ * `*.example.com/*` gives nothing, and neither does a custom domain that
+ * serves Previews only, `example.com (custom domain) [production: disabled]`.
+ * Any other text, such as `schedule: 0 0 * * *`, doesn't parse as a URL.
  */
 export const targetUrl = (target: string): string | undefined => {
-  const route = target
-    .replace(/ \(.*\)$/u, '')
-    .replace(/\/\*$/u, '')
-    .trim()
-  if (route === '' || route.includes('*') || /\s/u.test(route)) {
+  if (target.includes('[production: disabled')) {
     return undefined
   }
-  const candidate = /^https?:\/\//u.test(route) ? route : `https://${route}`
-  return URL.canParse(candidate) ? candidate : undefined
+  const route = target.replace(/ \(.*$/u, '').replace(/\/\*$/u, '')
+  const url = /^https?:\/\//u.test(route) ? route : `https://${route}`
+  return !route.includes('*') && URL.canParse(url) ? url : undefined
 }
 
 const workersDeployment = (
   cloudflare: WorkersCloudflare,
   url: string,
   alias: string
-): Deployment => {
-  assert.ok(cloudflare.id.length > 0)
-  assert.ok(cloudflare.workerName.length > 0)
-  const logUrl = getWorkersLogEndpoint(cloudflare)
-  assert.ok(URL.canParse(logUrl))
-  return {
-    product: 'Cloudflare Workers',
-    id: cloudflare.id,
-    url,
-    alias,
-    environment: cloudflare.environment,
-    name: cloudflare.workerName,
-    logUrl,
-    cloudflare
-  }
-}
+): Deployment => ({
+  product: 'Cloudflare Workers',
+  id: cloudflare.id,
+  url,
+  alias,
+  environment: cloudflare.environment,
+  name: cloudflare.workerName,
+  logUrl: getWorkersLogEndpoint(cloudflare),
+  cloudflare
+})
 
 /**
  * The Preview deployment's record. `url` is the deployment's own URL and
@@ -120,7 +113,7 @@ const createWorkersDeploymentPreview = (
     previewId: entry.preview_id
   }
   const url = entry.deployment_urls?.[0] || getWorkersLogEndpoint(cloudflare)
-  return workersDeployment(cloudflare, url, entry.preview_urls?.[0] ?? url)
+  return workersDeployment(cloudflare, url, entry.preview_urls?.[0] || url)
 }
 
 /**
@@ -294,7 +287,7 @@ const createWorkersDeploymentRun = Effect.fn('createWorkersDeploymentRun')(
     )
     if (entry.type === 'preview' && !entry.deployment_urls?.[0]) {
       return yield* new WorkersDeploymentError({
-        message: `${PREFIX} the Preview has no URL. Turn preview URLs on for the Worker: set preview_urls to true in the Wrangler config.`
+        message: `${PREFIX} the Preview has no URL. In the Wrangler config, set preview_urls to true, or previews_enabled to true on a custom domain, then run wrangler deploy.`
       })
     }
     return {deployment, stdout}
