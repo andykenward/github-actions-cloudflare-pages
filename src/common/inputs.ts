@@ -19,7 +19,7 @@ import {
  * Kept in lockstep with `devDependencies.wrangler` by `bin/sync-versions.ts`,
  * which matches this declaration by regex — keep the shape of this line stable.
  */
-const WRANGLER_VERSION_DEFAULT = '4.173.1'
+const WRANGLER_VERSION_DEFAULT = '4.176.2'
 
 /**
  * The Pages action requires both and the Workers action the account; the
