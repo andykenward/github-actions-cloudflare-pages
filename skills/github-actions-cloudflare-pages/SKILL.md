@@ -92,7 +92,7 @@ permissions: {}
 jobs:
   delete:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read # Only required for a private repo.
       contents: read

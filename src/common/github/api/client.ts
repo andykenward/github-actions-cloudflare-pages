@@ -1,5 +1,7 @@
 import type {GraphQLError} from 'graphql'
 
+import assert from 'node:assert/strict'
+
 import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -10,6 +12,7 @@ import type {TypedDocumentString} from '@/gql/graphql.js'
 
 import {errorMessage} from '@/common/errors.js'
 import {CommonInputs, secret} from '@/common/inputs.js'
+import {parseJson} from '@/common/json.js'
 
 import {GitHubContext} from '../context.js'
 
@@ -74,6 +77,26 @@ export class GitHubApiError extends Schema.TaggedError<
     new GitHubApiError({message: formatGraphqlErrors(errors), cause: errors})
 }
 
+/**
+ * The error for a non-2xx reply, REST or GraphQL: the status, then GitHub's
+ * own `message` when the body has one. A 403 is a missing permission or a
+ * secondary rate limit, and only that message tells them apart. The status
+ * stays on the error, as the cause a caller can inspect.
+ */
+export const responseError = (response: Response, body: unknown): Error => {
+  assert.ok(!response.ok)
+  const reason =
+    Predicate.hasProperty(body, 'message') &&
+    Predicate.isString(body.message) &&
+    body.message !== ''
+      ? `: ${body.message}`
+      : ''
+  const error = new Error(
+    `GitHub API request failed: ${response.status} ${response.statusText}${reason}`
+  )
+  return Object.assign(error, {status: response.status})
+}
+
 const isGraphqlResponse = (body: unknown): body is GraphqlResponse =>
   Predicate.isObject(body) &&
   !Array.isArray(body) &&
@@ -103,9 +126,8 @@ const fetchGraphql = async <TData, TVariables extends Variables>(
    * `errors` field and would otherwise read as `data: undefined`.
    */
   if (!response.ok) {
-    throw new Error(
-      `GitHub API request failed: ${response.status} ${response.statusText}`
-    )
+    // An HTML error page from a proxy has no `message` to read.
+    throw responseError(response, parseJson(await response.text()))
   }
 
   const body: unknown = await response.json().catch((error: unknown) => {

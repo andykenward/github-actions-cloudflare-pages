@@ -158,7 +158,9 @@ describe(GitHubRestApi, () => {
       const error = yield* Effect.flip(listDeployments)
 
       expect(error._tag).toBe('GitHubApiError')
-      expect(error.message).toBe('Resource not accessible by integration')
+      expect(error.message).toBe(
+        'GitHub API request failed: 403 Forbidden: Resource not accessible by integration'
+      )
       expect(error.cause).toMatchObject({status: 403})
     }).pipe(Effect.provide(RestApiLayer))
   )

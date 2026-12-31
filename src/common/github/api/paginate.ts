@@ -7,7 +7,7 @@ import * as Layer from 'effect/Layer'
 import {CommonInputs, secret} from '@/common/inputs.js'
 
 import {GitHubContext} from '../context.js'
-import {GitHubApiError} from './client.js'
+import {GitHubApiError, responseError} from './client.js'
 
 /** GitHub's maximum `per_page`. */
 export const PAGE_SIZE = 100
@@ -61,21 +61,8 @@ const fetchPage = async (
     )
   })
 
-  /**
-   * A REST error body carries the reason as `message` (e.g. `Resource not
-   * accessible by integration`). The status stays on the error, as the cause
-   * a caller can inspect.
-   */
   if (!response.ok) {
-    const message =
-      typeof body === 'object' &&
-      body !== null &&
-      'message' in body &&
-      typeof body.message === 'string'
-        ? body.message
-        : `GitHub API request failed: ${response.status} ${response.statusText}`
-
-    throw Object.assign(new Error(message), {status: response.status})
+    throw responseError(response, body)
   }
 
   if (!Array.isArray(body)) {

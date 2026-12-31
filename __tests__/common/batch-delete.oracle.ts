@@ -28,7 +28,8 @@
  * The laws, each in full in its `oracleProperty`:
  *
  * - Mark: ✅ exactly when GitHub's reply shows that the deployment is gone,
- *   whoever deleted it. No usable reply is a ❌.
+ *   whoever deleted it. No usable reply is a ❌, and so is a deletion never
+ *   sent because GitHub answered an earlier one with a rate limit.
  * - Log: "GitHub Deployment Deleted" names the ✅ rows' deployments, once each.
  * - Reason: when GitHub replied, the Error column names what is left on it:
  *   the deployment, the comment or both. A comment GitHub can't find is reported
@@ -50,7 +51,7 @@
  * deployments, and `NOT_FOUND` once the deployment is gone. Not recorded: the
  * replies to other tokens, in a private repository, and for a comment. Which
  * deployments are deleted, with which requests, and whether the step fails, is
- * `selection.oracle.ts`'s.
+ * the delete-selection oracles' (`__tests__/delete/selection*.oracle.ts`).
  */
 
 import type {Observation} from '@tanstack/oracles'
@@ -64,6 +65,8 @@ import {differs, oracleProperty, pass} from '@tanstack/oracles'
 import * as Effect from 'effect/Effect'
 import fc from 'fast-check'
 import {vi} from 'vitest'
+
+import {withFakeTimeouts} from '@/tests/helpers/fake-timeouts.js'
 
 // The summary is the real one, written to a file; only the log is replaced.
 vi.mock(import('@actions/core'), async importOriginal => {
@@ -186,6 +189,8 @@ type Row = {
   gone: boolean
   /** `undefined` when GitHub gave no usable reply. */
   reported: ReadonlyArray<Reported> | undefined
+  /** Whether GitHub, if asked, answers with a rate limit, which ends the asking. */
+  limited: boolean
   environment: string
   url: string
   commentId: string
@@ -234,6 +239,7 @@ const model = ({hasInputs, deployments}: History): Expected =>
       id: idOf(index),
       gone: reported !== undefined && !reported.includes('deployment'),
       reported,
+      limited: entry.github === 'runs nothing',
       environment: entry.environment,
       url: urlOf(index),
       commentId: entry.hasComment ? commentIdOf(index) : ''
@@ -455,7 +461,9 @@ const githubAnswer = (entry: Deployment, query: string): Response => {
 const respond = (
   history: History,
   input: string | URL | Request,
-  init?: RequestInit
+  init: RequestInit | undefined,
+  /** The deployments GitHub is asked to delete, in order. */
+  asked: Array<string>
 ): Response => {
   const url = new URL(input instanceof Request ? input.url : String(input))
   if (url.pathname === '/repos/owner/repo/deployments') {
@@ -475,6 +483,7 @@ const respond = (
     query: string
     variables: {deployment: {id: string}}
   }
+  asked.push(variables.deployment.id)
   const index = history.deployments.findIndex(
     (_entry, at) => idOf(at) === variables.deployment.id
   )
@@ -535,14 +544,18 @@ const driver = async (
       'INPUT_CLOUDFLARE-PROJECT-NAME': ''
     })
   })
+  const asked: Array<string> = []
   globalThis.fetch = (input, init) =>
     // A throw in `respond` rejects, as a failed fetch does.
-    Promise.resolve().then(() => respond(history, input, init))
+    Promise.resolve().then(() => respond(history, input, init, asked))
   vi.mocked(core.info).mockClear()
   try {
     const {run, DeleteLayer} = await import('@/delete/main.js')
     // Whether the step fails is another oracle's: only what it wrote counts.
-    await Effect.runPromiseExit(run.pipe(Effect.provide(DeleteLayer)))
+    // GitHub's deletions wait a second each: on faked time, not the wall's.
+    await withFakeTimeouts(() =>
+      Effect.runPromiseExit(run.pipe(Effect.provide(DeleteLayer)))
+    )
   } catch (error) {
     // Production that throws while it loads writes no rows.
     observe('load', String(error))
@@ -556,6 +569,7 @@ const driver = async (
       }
     }
   }
+  observe('asked', asked)
   observe('rows', summaryRows(readFileSync(SUMMARY_PATH, 'utf8')))
   observe(
     'logged',
@@ -603,12 +617,30 @@ const named = (error: string): unknown =>
     ? []
     : (WORDING.find(([text]) => error.startsWith(text))?.[1] ?? error)
 
+/**
+ * What each row owes once a rate limit has stopped the run. Which deletions
+ * GitHub was asked for by then depends on their order, which is not promised,
+ * so it is read from the trace. Without a limit every deletion is owed.
+ */
+const owed = (trace: Trace, expected: Expected): Expected => {
+  const asked = trace.find(({checkpoint}) => checkpoint === 'asked')
+    ?.value as ReadonlyArray<string>
+  const stopped = expected.some(
+    ({id, limited}) => limited && asked.includes(id)
+  )
+  return expected.map(row =>
+    stopped && !asked.includes(row.id)
+      ? {...row, gone: false, reported: undefined}
+      : row
+  )
+}
+
 const checkMark = (_history: History, trace: Trace, expected: Expected) =>
   differs(
     'rows',
     LAW_MARK,
     rowsIn(trace).map(({id, mark}) => [id, mark]),
-    expected.map(({id, gone}) => [id, gone ? '✅' : '❌'])
+    owed(trace, expected).map(({id, gone}) => [id, gone ? '✅' : '❌'])
   ) ?? pass
 
 const checkLog = (_history: History, trace: Trace, expected: Expected) =>
@@ -616,11 +648,15 @@ const checkLog = (_history: History, trace: Trace, expected: Expected) =>
     'logged',
     LAW_LOG,
     trace.find(({checkpoint}) => checkpoint === 'logged')?.value,
-    expected.filter(({gone}) => gone).map(({id}) => id)
+    owed(trace, expected)
+      .filter(({gone}) => gone)
+      .map(({id}) => id)
   ) ?? pass
 
 const checkReason = (_history: History, trace: Trace, expected: Expected) => {
-  const replied = expected.filter(({reported}) => reported !== undefined)
+  const replied = owed(trace, expected).filter(
+    ({reported}) => reported !== undefined
+  )
   return (
     differs(
       'rows',
@@ -723,8 +759,8 @@ oracleProperty({
   id: LAW_MARK,
   law: {
     statement:
-      "For every deployment the delete action deletes, its row is ✅ exactly when GitHub's reply shows that the GitHub Deployment is gone, whether this run or something else deleted it. Otherwise it is ❌: when GitHub refuses the deletion or runs nothing, when it gives no usable reply, and when Cloudflare failed first, or couldn't be asked, so GitHub was never asked.",
-    authority: `delete/README.md, What it deletes: "Delete it on Cloudflare (already gone counts as deleted)", "Any row failed?" → "Step fails"; Troubleshooting: "Still on GitHub: the deployment". ${DECISION}`,
+      "For every deployment the delete action deletes, its row is ✅ exactly when GitHub's reply shows that the GitHub Deployment is gone, whether this run or something else deleted it. Otherwise it is ❌: when GitHub refuses the deletion or runs nothing, when it gives no usable reply, and when GitHub was never asked, because Cloudflare failed first or couldn't be asked, or because GitHub had answered another deletion with a rate limit.",
+    authority: `delete/README.md, What it deletes: "Delete it on Cloudflare (already gone counts as deleted)", "Any row failed?" → "Step fails"; Troubleshooting: "Still on GitHub: the deployment". ${DECISION} Decision by Andy Kenward (GitHub andykenward), 2026-12-31: a rate limit stops the run, and what was not tried is a ❌.`,
     limits: LIMITS
   },
   check: checkMark,
@@ -812,7 +848,7 @@ oracleProperty({
   law: {
     statement:
       "For every deployment the delete action deletes, its row has the deployment's environment, the url its payload records and its comment id, empty when it has none, whatever Cloudflare or GitHub answers, and also when an old payload can't be deleted for want of the account and project inputs.",
-    authority: `selection.oracle.ts, failed deletion: "writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url". ${DECISION}`,
+    authority: `selection-failure.oracle.ts, failed deletion: "writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url". ${DECISION}`,
     limits: LIMITS
   },
   check: checkDetails,

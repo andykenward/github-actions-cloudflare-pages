@@ -1,7 +1,11 @@
 import {info, setSecret, summary, warning} from '@actions/core'
 import {it} from '@effect/vitest'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
+import {TestClock} from 'effect/testing'
 import {describe, expect, vi} from 'vitest'
 
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
@@ -11,6 +15,7 @@ import {
   DeleteWholePreviews,
   DeletingDeploymentIds
 } from '@/common/cloudflare/workers/delete.js'
+import {GitHubApi, GitHubApiError} from '@/common/github/api/client.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {GitHubContext} from '@/common/github/context.js'
 import {DeleteLayer, run} from '@/delete/main.js'
@@ -141,6 +146,111 @@ describe('delete', () => {
         Effect.provide(listing([DEPLOYMENT])),
         Effect.provide(DeleteLayer)
       )
+    )
+
+    it.effect(
+      'sends GitHub requests one at a time, a second apart, even after a failure',
+      () => {
+        const starts: Array<number> = []
+        let inFlight = 0
+        let inFlightMax = 0
+        // Fails the first request, as a secondary rate limit's 403 does.
+        const github = Layer.succeed(
+          GitHubApi,
+          GitHubApi.of({
+            request: () =>
+              Effect.gen(function* () {
+                starts.push(yield* Clock.currentTimeMillis)
+                inFlight++
+                inFlightMax = Math.max(inFlightMax, inFlight)
+                yield* Effect.yieldNow
+                inFlight--
+                return starts.length === 1
+                  ? yield* GitHubApiError.from(new Error('403 Forbidden'))
+                  : ({data: {}} as never)
+              })
+          })
+        )
+
+        return Effect.gen(function* () {
+          expect.assertions(2)
+
+          vi.mocked(batchDelete).mockImplementation(() =>
+            Effect.gen(function* () {
+              const api = yield* GitHubApi
+              yield* Effect.result(api.request({query: 'mutation'}))
+              return {...ROW, success: true}
+            })
+          )
+
+          const running = yield* Effect.forkChild(run)
+          yield* TestClock.adjust(Duration.seconds(3))
+          yield* Fiber.join(running)
+
+          expect(starts).toStrictEqual([0, 1000, 2000])
+          expect(inFlightMax).toBe(1)
+        }).pipe(
+          Effect.provide(
+            listing([withId('DE_1'), withId('DE_2'), withId('DE_3')])
+          ),
+          Effect.provide(github),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
+    it.effect(
+      'gives up on a GitHub request after 30 s, and stops at a rate limit',
+      () => {
+        let requestCount = 0
+        // Never answers the first request, and rate limits the second.
+        const github = Layer.succeed(
+          GitHubApi,
+          GitHubApi.of({
+            request: () =>
+              Effect.suspend(() => {
+                requestCount++
+                return requestCount === 1
+                  ? Effect.never
+                  : Effect.succeed({errors: [{type: 'RATE_LIMITED'}]})
+              })
+          })
+        )
+        const errors: Array<string> = []
+
+        return Effect.gen(function* () {
+          expect.assertions(2)
+
+          vi.mocked(batchDelete).mockImplementation(() =>
+            Effect.gen(function* () {
+              const api = yield* GitHubApi
+              yield* api.request({query: 'mutation'})
+              return {...ROW, success: true}
+            }).pipe(
+              Effect.catch(error => {
+                errors.push(error.message)
+                return Effect.succeed({...ROW, success: false})
+              })
+            )
+          )
+
+          const running = yield* Effect.forkChild(Effect.exit(run))
+          yield* TestClock.adjust(Duration.seconds(31))
+          yield* Fiber.join(running)
+
+          expect(requestCount).toBe(2)
+          expect(errors).toStrictEqual([
+            'GitHub did not reply within 30s; re-run to delete what is left',
+            'Not tried on GitHub, which was rate limiting or not replying; wait a few minutes, then re-run to delete it'
+          ])
+        }).pipe(
+          Effect.provide(
+            listing([withId('DE_1'), withId('DE_2'), withId('DE_3')])
+          ),
+          Effect.provide(github),
+          Effect.provide(DeleteLayer)
+        )
+      }
     )
 
     it.effect('escapes the values it writes to the summary table', () =>
@@ -330,7 +440,7 @@ describe('delete', () => {
       }
     )
 
-    it.effect('deletes at most 500 of the oldest, and says so', () =>
+    it.effect('deletes at most 200 of the oldest, and says so', () =>
       Effect.gen(function* () {
         expect.assertions(3)
 
@@ -341,18 +451,18 @@ describe('delete', () => {
         yield* run
 
         expect(warning).toHaveBeenCalledWith(
-          'delete - Deleting the oldest 500 of 501 deployments; re-run to delete the rest'
+          'delete - Deleting the oldest 200 of 201 deployments; re-run to delete the rest'
         )
         const deleted = vi
           .mocked(batchDelete)
           .mock.calls.map(([{node_id}]) => node_id)
-        expect(deleted).toHaveLength(500)
+        expect(deleted).toHaveLength(200)
         // Listed newest first: the newest, DE_0, is the one left over.
         expect(deleted).not.toContain('DE_0')
       }).pipe(
         Effect.provide(
           listing(
-            Array.from({length: 501}, (_unused, index) => withId(`DE_${index}`))
+            Array.from({length: 201}, (_unused, index) => withId(`DE_${index}`))
           )
         ),
         Effect.provide(DeleteLayer)
