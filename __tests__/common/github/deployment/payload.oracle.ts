@@ -1274,6 +1274,16 @@ const withoutComment = ({commentId: _dropped, ...history}: Written): Written =>
   history
 
 const constructed = [
+  // First: each property's first test is the first to load payload.ts, and
+  // alone sees its module-level code (the error class, the decoders, the body
+  // of getPayload), so it reads a payload getPayload rejects, through every
+  // decoder.
+  {
+    name: "another tool's payload",
+    enters: [STATE_FOREIGN],
+    build: (base: History): History =>
+      storedHistory(base, () => ({note: 'another key'}))
+  },
   {
     name: 'a Pages payload written with a comment',
     enters: [STATE_PAGES_WRITTEN],
@@ -1374,12 +1384,6 @@ const constructed = [
       }))
   },
   {
-    name: "another tool's payload",
-    enters: [STATE_FOREIGN],
-    build: (base: History): History =>
-      storedHistory(base, () => ({note: 'another key'}))
-  },
-  {
     name: 'a payload that is not JSON',
     enters: [STATE_NOT_JSON, STATE_FOREIGN],
     build: (base: History): History =>
@@ -1466,6 +1470,74 @@ const recordAs = (change: (value: Loose) => unknown) =>
       ? {...outcome, value: change(outcome.value)}
       : outcome
   )
+
+// First in the file: its first test alone sees payload.ts's module-level code,
+// and readers agree is the law that checks that history's whole failure.
+oracleProperty({
+  ...common,
+  owns: [
+    'src/common/github/deployment/payload.ts',
+    'src/common/github/deployment/types.ts#PayloadV1',
+    'src/common/github/deployment/types.ts#PayloadV2',
+    'src/common/github/deployment/types.ts#PayloadWorkers',
+    'src/common/github/deployment/types.ts#Payload',
+    'src/common/github/deployment/create.ts#encodePayload',
+    'src/common/config/provider.ts#actionInputProvider',
+    'src/common/inputs.ts#payloadV1Config'
+  ],
+  id: LAW_AGREE,
+  law: {
+    statement:
+      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", as payloadDetails is, and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a payload with both a cloudflare and a cloudflareId key records nothing.',
+    authority: `src/common/github/deployment/payload.ts: payloadProduct, "The product a payload records"; workersDeploymentId, "The Workers deployment id a payload records"; getPayload, "The Cloudflare deployment, URL and comment a GitHub Deployment's payload records"; isMalformedPayload, "it can't tell which Cloudflare deployment it records". ${DECISION}`,
+    limits: LIMITS
+  },
+  check: checkAgree,
+  calibrations: [
+    {
+      name: 'deletes a Workers preview as Pages',
+      law: LAW_AGREE,
+      history: {constructed: 'a stored Workers preview payload'},
+      corrupt: observationAs('payloadProduct', () => ({value: 'pages'}))
+    },
+    {
+      name: 'reads a payload of both shapes as Pages',
+      law: LAW_AGREE,
+      history: {constructed: 'a cloudflare with Pages and Workers keys'},
+      corrupt: observationAs('getPayload', () => ({
+        ok: true,
+        value: {
+          url: URLS[0],
+          cloudflare: PAGES,
+          product: 'pages',
+          legacy: false
+        }
+      }))
+    },
+    {
+      name: 'reads a cloudflare with an unknown key as Pages',
+      law: LAW_AGREE,
+      history: {constructed: 'a stored cloudflare with an unknown key'},
+      corrupt: observationAs('payloadProduct', () => ({value: 'pages'}))
+    },
+    {
+      name: "warns about another tool's payload",
+      law: LAW_AGREE,
+      history: {constructed: "another tool's payload"},
+      corrupt: observationAs('isMalformedPayload', () => ({value: true}))
+    },
+    {
+      name: 'fails a payload that records nothing without saying why',
+      law: LAW_AGREE,
+      history: {constructed: "another tool's payload"},
+      corrupt: observationAs('getPayload', () => ({
+        ok: false,
+        tag: 'PayloadError',
+        message: ''
+      }))
+    }
+  ]
+})
 
 oracleProperty({
   ...common,
@@ -1560,72 +1632,6 @@ oracleProperty({
             }
           : written
       )
-    }
-  ]
-})
-
-oracleProperty({
-  ...common,
-  owns: [
-    'src/common/github/deployment/payload.ts',
-    'src/common/github/deployment/types.ts#PayloadV1',
-    'src/common/github/deployment/types.ts#PayloadV2',
-    'src/common/github/deployment/types.ts#PayloadWorkers',
-    'src/common/github/deployment/types.ts#Payload',
-    'src/common/github/deployment/create.ts#encodePayload',
-    'src/common/config/provider.ts#actionInputProvider',
-    'src/common/inputs.ts#payloadV1Config'
-  ],
-  id: LAW_AGREE,
-  law: {
-    statement:
-      'For every stored payload (any JSON value, as an object or a string), the readers say what the shapes say it records: payloadProduct is getPayload\'s product, workersDeploymentId is its id exactly when it is a Workers payload, payloadProduct is undefined exactly when getPayload fails with PayloadError, "Payload is not valid", as payloadDetails is, and isMalformedPayload is true exactly for a payload with a cloudflare or cloudflareId key that records nothing. A cloudflare holds exactly the keys of its shape, so one with any other key fits no shape, and a payload with both a cloudflare and a cloudflareId key records nothing.',
-    authority: `src/common/github/deployment/payload.ts: payloadProduct, "The product a payload records"; workersDeploymentId, "The Workers deployment id a payload records"; getPayload, "The Cloudflare deployment, URL and comment a GitHub Deployment's payload records"; isMalformedPayload, "it can't tell which Cloudflare deployment it records". ${DECISION}`,
-    limits: LIMITS
-  },
-  check: checkAgree,
-  calibrations: [
-    {
-      name: 'deletes a Workers preview as Pages',
-      law: LAW_AGREE,
-      history: {constructed: 'a stored Workers preview payload'},
-      corrupt: observationAs('payloadProduct', () => ({value: 'pages'}))
-    },
-    {
-      name: 'reads a payload of both shapes as Pages',
-      law: LAW_AGREE,
-      history: {constructed: 'a cloudflare with Pages and Workers keys'},
-      corrupt: observationAs('getPayload', () => ({
-        ok: true,
-        value: {
-          url: URLS[0],
-          cloudflare: PAGES,
-          product: 'pages',
-          legacy: false
-        }
-      }))
-    },
-    {
-      name: 'reads a cloudflare with an unknown key as Pages',
-      law: LAW_AGREE,
-      history: {constructed: 'a stored cloudflare with an unknown key'},
-      corrupt: observationAs('payloadProduct', () => ({value: 'pages'}))
-    },
-    {
-      name: "warns about another tool's payload",
-      law: LAW_AGREE,
-      history: {constructed: "another tool's payload"},
-      corrupt: observationAs('isMalformedPayload', () => ({value: true}))
-    },
-    {
-      name: 'fails a payload that records nothing without saying why',
-      law: LAW_AGREE,
-      history: {constructed: "another tool's payload"},
-      corrupt: observationAs('getPayload', () => ({
-        ok: false,
-        tag: 'PayloadError',
-        message: ''
-      }))
     }
   ]
 })
