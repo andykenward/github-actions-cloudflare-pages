@@ -315,7 +315,7 @@ flowchart TD
 
 ## Delete
 
-`run` (`src/delete/main.ts`) lists and selects; `batchDelete` (`src/common/batch-delete.ts`) deletes one deployment and never fails — it returns a row saying what happened, so one bad deployment doesn't stop the rest. Only a GitHub rate limit does: `runDelete` then starts no more, and `runPacedGitHubApi` sends no more.
+`run` (`src/delete/main.ts`) lists and selects; `batchDelete` (`src/common/batch-delete.ts`) deletes one deployment and never fails — it returns a row saying what happened, so one bad deployment doesn't stop the rest. Only a GitHub rate limit, or three GitHub requests in a row with no reply, does: `runDelete` then starts no more, and `runPacedGitHubApi` sends no more.
 
 ```mermaid
 flowchart TD
@@ -330,7 +330,7 @@ flowchart TD
   product --> cap["Take the oldest 200<br/>warn if there were more"]
   cap --> any{"Any left?"}
   any -- no --> emptySummary(["Summary: no deployments to delete"])
-  any -- yes --> each["For each, 5 at a time: batchDelete<br/>its GraphQL request one at a time, 1s apart,<br/>30s for a reply (runPacedGitHubApi)<br/>after a GitHub rate limit: a failed row, not tried<br/>(runDelete)"]
+  any -- yes --> each["For each, 5 at a time: batchDelete<br/>its GraphQL request one at a time, 1s apart,<br/>30s for a reply (runPacedGitHubApi)<br/>after a GitHub rate limit, or 3 without a reply in a row:<br/>a failed row, not tried<br/>(runDelete)"]
 
   subgraph one["batchDelete — one deployment"]
     decode{"getPayload"}

@@ -5,11 +5,13 @@ import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Predicate from 'effect/Predicate'
 import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 
 import type {BatchDeleteItem} from '@/common/batch-delete.js'
+import type {GraphqlResponse} from '@/common/github/api/client.js'
 import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 import type {Product} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
@@ -20,11 +22,7 @@ import {
   DeletingDeploymentIds
 } from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
-import {
-  formatGraphqlErrors,
-  GitHubApi,
-  GitHubApiError
-} from '@/common/github/api/client.js'
+import {GitHubApi, GitHubApiError} from '@/common/github/api/client.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {GitHubContext} from '@/common/github/context.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
@@ -62,13 +60,18 @@ const GITHUB_REPLY_TIMEOUT_SECONDS = 30
 const GITHUB_REPLY_TIMEOUT = Duration.seconds(GITHUB_REPLY_TIMEOUT_SECONDS)
 
 /**
- * In GitHub's reply to a request over a rate limit: the `message` of a 403 or
- * 429, or a GraphQL error's `RATE_LIMITED` type.
+ * With no reply to this many deletions in a row, GitHub is taken to be down.
+ * Waiting out `GITHUB_REPLY_TIMEOUT` for each would outlast the job, which is then
+ * killed before the summary is written.
  */
+const GITHUB_SILENT_COUNT_MAX = 3
+
+/** In a GraphQL error's `RATE_LIMITED` type, or in GitHub's own message. */
 const RATE_LIMIT = /rate.limit/i
+const HTTP_STATUS_TOO_MANY_REQUESTS = 429
 
 const NOT_TRIED =
-  'Not tried on GitHub, whose rate limit was reached; wait a few minutes, then re-run to delete it'
+  'Not tried on GitHub, which was rate limiting or not replying; wait a few minutes, then re-run to delete it'
 
 /**
  * The most deployments one run deletes. GitHub answers each in about 0.9 to
@@ -285,44 +288,72 @@ const runFailure = (
 }
 
 /**
+ * Whether GitHub refused a request with a rate limit. A 403 is one only if its
+ * message says so, or it is a missing permission; a 429 always is.
+ */
+const isRateLimitError = ({message, cause}: GitHubApiError): boolean =>
+  RATE_LIMIT.test(message) ||
+  (Predicate.hasProperty(cause, 'status') &&
+    cause.status === HTTP_STATUS_TOO_MANY_REQUESTS)
+
+/**
+ * The same, in a GraphQL reply. Only an error's own words count: the rest can
+ * echo what was sent, such as the url of a branch named `fix-rate-limit`.
+ */
+const isRateLimitReply = ({errors = []}: GraphqlResponse): boolean =>
+  errors.some(({type, message}) => RATE_LIMIT.test(`${type} ${message}`))
+
+/**
  * `GitHubApi` for one run's deletions: one request at a time, each starting
  * a second after the one before, however that one ended. The pause runs
  * beside the request, so a reply slower than the second costs no more. Once
- * GitHub answers with a rate limit, `isLimited` is set and nothing more is
- * sent: requests made while limited can prolong the limit.
+ * GitHub answers with a rate limit, or not at all `GITHUB_SILENT_COUNT_MAX`
+ * times in a row, `isStopped` is set and nothing more is sent.
  */
 const runPacedGitHubApi = Effect.fn('runPacedGitHubApi')(function* (
-  isLimited: Ref.Ref<boolean>
+  isStopped: Ref.Ref<boolean>
 ) {
   const github = yield* GitHubApi
   const turn = yield* Semaphore.make(1)
   const pause = Effect.sleep(Duration.seconds(GITHUB_DELETION_INTERVAL_SECONDS))
-  const noteLimit = (reply: string) =>
-    RATE_LIMIT.test(reply) ? Ref.set(isLimited, true) : Effect.void
+  const silentCount = yield* Ref.make(0)
+  const noteReply = (isRateLimit: boolean) =>
+    Ref.set(silentCount, 0).pipe(
+      Effect.andThen(Ref.set(isStopped, isRateLimit))
+    )
+  const noteSilence = Ref.updateAndGet(silentCount, count => count + 1).pipe(
+    Effect.flatMap(count =>
+      Ref.set(isStopped, count >= GITHUB_SILENT_COUNT_MAX)
+    )
+  )
 
   return GitHubApi.of({
     request: params => {
       const send = github.request(params).pipe(
+        Effect.tap(reply => noteReply(isRateLimitReply(reply))),
+        Effect.tapError(error => noteReply(isRateLimitError(error))),
         Effect.timeoutOrElse({
           duration: GITHUB_REPLY_TIMEOUT,
           orElse: () =>
-            Effect.fail(
-              GitHubApiError.from(
-                new Error(
-                  `GitHub did not reply within ${Duration.format(GITHUB_REPLY_TIMEOUT)}; re-run to delete what is left`
+            noteSilence.pipe(
+              Effect.andThen(
+                Effect.fail(
+                  GitHubApiError.from(
+                    new Error(
+                      `GitHub did not reply within ${Duration.format(GITHUB_REPLY_TIMEOUT)}; re-run to delete what is left`
+                    )
+                  )
                 )
               )
             )
-        }),
-        Effect.tap(({errors = []}) => noteLimit(formatGraphqlErrors(errors))),
-        Effect.tapError(({message}) => noteLimit(message))
+        })
       )
       const paced = Effect.all([Effect.exit(send), pause], {
         concurrency: 'unbounded'
       }).pipe(Effect.flatMap(([exit]) => exit))
-      return Ref.get(isLimited).pipe(
-        Effect.flatMap(limited =>
-          limited
+      return Ref.get(isStopped).pipe(
+        Effect.flatMap(stopped =>
+          stopped
             ? Effect.fail(GitHubApiError.from(new Error(NOT_TRIED)))
             : paced
         ),
@@ -333,23 +364,23 @@ const runPacedGitHubApi = Effect.fn('runPacedGitHubApi')(function* (
 })
 
 /**
- * A row for each of `toDelete`. After a GitHub rate limit no other deletion
- * starts, so Cloudflare keeps what GitHub still lists; the few already past
- * Cloudflare are finished by a re-run.
+ * A row for each of `toDelete`. Once GitHub has stopped the run, no other
+ * deletion starts, so Cloudflare keeps what GitHub still lists; the few already
+ * past Cloudflare are finished by a re-run.
  */
 const runDelete = Effect.fn('runDelete')(function* (
   toDelete: ReadonlyArray<GitHubDeployment>
 ) {
-  const isLimited = yield* Ref.make(false)
+  const isStopped = yield* Ref.make(false)
   // `unicorn/no-array-for-each` matches on the name; this is Effect's
   // bounded-concurrency combinator, not `Array#forEach`.
   // oxlint-disable-next-line unicorn/no-array-for-each
   return yield* Effect.forEach(
     toDelete,
     deployment =>
-      Ref.get(isLimited).pipe(
-        Effect.flatMap(limited =>
-          limited
+      Ref.get(isStopped).pipe(
+        Effect.flatMap(stopped =>
+          stopped
             ? Effect.succeed(
                 batchDeleteRow(deployment, {success: false, error: NOT_TRIED})
               )
@@ -357,7 +388,7 @@ const runDelete = Effect.fn('runDelete')(function* (
         )
       ),
     {concurrency: DELETE_CONCURRENCY}
-  ).pipe(Effect.provideServiceEffect(GitHubApi, runPacedGitHubApi(isLimited)))
+  ).pipe(Effect.provideServiceEffect(GitHubApi, runPacedGitHubApi(isStopped)))
 })
 
 /**

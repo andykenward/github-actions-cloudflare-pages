@@ -22,8 +22,8 @@
  * fewer than 5 can be in flight (Decision by Andy Kenward, GitHub
  * andykenward, 2026-12-29). A GitHub deletion with no reply within 30 s is
  * given up: its row fails, saying so, and the next one starts (Decision by
- * Andy Kenward, GitHub andykenward, 2026-12-31). A rate limit stops the run
- * instead: that is `selection-limit.oracle.ts`'s law. A `pull_request` or `workflow_run` whose commit
+ * Andy Kenward, GitHub andykenward, 2026-12-31). A rate limit, or a third such
+ * deletion in a row, stops the run instead: that is `selection-limit.oracle.ts`'s law. A `pull_request` or `workflow_run` whose commit
  * is in another repository deletes nothing and warns once: that repository
  * chose the branch's name (Decision by Andy Kenward, GitHub andykenward,
  * 2026-12-22: forks are not supported). One for this repository's own commit
@@ -408,7 +408,6 @@ oracleProperty({
     'src/delete/main.ts#runDelete',
     'src/delete/main.ts#runPacedGitHubApi',
     'src/delete/main.ts#request',
-    'src/delete/main.ts#noteLimit',
     'src/delete/main.ts#orElse',
     'src/delete/main.ts#GITHUB_REPLY_TIMEOUT'
   ],
@@ -478,18 +477,17 @@ oracleProperty({
   id: 'delete-selection/github-timeout',
   law: {
     statement:
-      'For every listing, a GitHub deletion with no reply within 30 s is given up: its row is a ❌ that says GitHub did not reply within 30s, and the run still sends every other GitHub deletion.',
+      'For every listing, a GitHub deletion with no reply within 30 s is given up: its row is a ❌ that says GitHub did not reply within 30s, and the run still sends every other GitHub deletion, unless that was the third in a row with no reply.',
     authority:
-      'Decision by Andy Kenward (GitHub andykenward), 2026-12-31: a deletion with no reply within 30 s is abandoned and its row fails, saying so; the next one then starts, and the rest carry on.',
+      'Decision by Andy Kenward (GitHub andykenward), 2026-12-31: a deletion with no reply within 30 s is abandoned and its row fails, saying so; the next one then starts, and the rest carry on. Decision by Andy Kenward (GitHub andykenward), 2026-12-31: three in a row stop the run (the outage law).',
     limits:
-      'The stand-in keeps a deployment whose deletion it never answers, so a re-run deletes it. GitHub may have deleted it all the same; then a re-run does not list it.'
+      'At most two deletions get no reply here. The stand-in keeps a deployment whose deletion it never answers, so a re-run deletes it. GitHub may have deleted it all the same; then a re-run does not list it.'
   },
   owns: [
     'src/delete/main.ts#run',
     'src/delete/main.ts#runDelete',
     'src/delete/main.ts#runPacedGitHubApi',
     'src/delete/main.ts#request',
-    'src/delete/main.ts#noteLimit',
     'src/delete/main.ts#orElse',
     'src/delete/main.ts#GITHUB_REPLY_TIMEOUT'
   ],

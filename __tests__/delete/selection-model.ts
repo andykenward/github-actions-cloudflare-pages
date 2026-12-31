@@ -10,8 +10,8 @@
  * deploys that land before page 2 is read), the three inputs, and up to two
  * deletions the stand-in refuses in the first run, on Cloudflare, on GitHub
  * (in the reply, with an HTTP 403 for a missing permission, or by never
- * replying), or only the PR comment. A rate limit, which stops the run, is
- * `selection-limit.oracle.ts`'s alone. Payloads come in every form the action reads: Pages V2
+ * replying), or only the PR comment. What stops a run (a rate limit, or three deletions in
+ * a row with no reply) is `selection-limit.oracle.ts`'s alone. Payloads come in every form the action reads: Pages V2
  * and legacy V1, Workers production and preview, each as an object or as its
  * JSON string, with or without a PR comment. Payloads it didn't write come in
  * several forms too: empty (GitHub Pages), another tool's keys, `null`, plain
@@ -137,7 +137,13 @@ type Refusal =
  * How GitHub says a request is rate limited: with an HTTP status and a
  * `message`, or, for GraphQL's own limit, a 200 with an error.
  */
-export const RATE_LIMITS = ['limit-403', 'limit-429', 'limit-graphql'] as const
+export const RATE_LIMITS = [
+  'limit-403',
+  'limit-429',
+  'limit-429-html',
+  'limit-graphql',
+  'limit-graphql-message'
+] as const
 export type RateLimit = (typeof RATE_LIMITS)[number]
 
 export type History = {
@@ -1282,18 +1288,24 @@ const runEnvironment = (history: History) => ({
  * GitHub's answer to a rate-limited request: as it documents a secondary rate
  * limit, a 403 or 429 with a message, or as GraphQL's own, a 200.
  */
-const rateLimitReply = (limit: RateLimit): Response =>
-  limit === 'limit-graphql'
-    ? json({
-        errors: [{type: 'RATE_LIMITED', message: 'API rate limit exceeded'}]
-      })
-    : json(
-        {
-          message: 'You have exceeded a secondary rate limit.',
-          documentation_url: 'https://docs.github.com/graphql'
-        },
-        limit === 'limit-403' ? 403 : 429
-      )
+const rateLimitReply = (limit: RateLimit): Response => {
+  const message = 'You have exceeded a secondary rate limit.'
+  const documented = {
+    message,
+    documentation_url: 'https://docs.github.com/graphql'
+  }
+  const replies: Record<RateLimit, () => Response> = {
+    'limit-403': () => json(documented, 403),
+    'limit-429': () => json(documented, 429),
+    // From a proxy in front of the API: only the status says what it is.
+    'limit-429-html': () => new Response('<html>', {status: 429}),
+    // The type is what GitHub documents; the message is free text.
+    'limit-graphql': () =>
+      json({errors: [{type: 'RATE_LIMITED', message: 'Try again later'}]}),
+    'limit-graphql-message': () => json({errors: [{message}]})
+  }
+  return replies[limit]()
+}
 
 const isRateLimit = (at: Refusal | RateLimit | undefined): at is RateLimit =>
   RATE_LIMITS.some(limit => limit === at)
@@ -1310,8 +1322,6 @@ const standIn = (
     previewsDeleted: Array<string>
     /** Each Cloudflare deployment gone in this run, a whole Preview's included. */
     destroyed: Array<string>
-    /** Whether GitHub has answered with a rate limit. */
-    limited: boolean
   }
 ) => {
   // Deleted deployments drop out of what GitHub lists.
@@ -1371,7 +1381,6 @@ const standIn = (
     record.github.push(deployment.id)
     const refusal = world.refused.get(deployment.id)
     if (isRateLimit(refusal)) {
-      record.limited = true
       return rateLimitReply(refusal)
     }
     if (refusal === 'github-silent') {
@@ -1387,7 +1396,9 @@ const standIn = (
         errors: ['createDeploymentStatus', 'deleteDeployment'].map(field => ({
           type: 'FORBIDDEN',
           path: [field],
-          message: 'Resource not accessible by integration'
+          message: 'Resource not accessible by integration',
+          // What was sent, echoed: a branch's name in it says nothing of GitHub.
+          extensions: {value: 'https://fix-rate-limit.example.dev'}
         }))
       })
     }
@@ -1616,9 +1627,11 @@ export const runOnce = async (
     cloudflare: [] as Array<string>,
     previewsDeleted: [] as Array<string>,
     destroyed: [] as Array<string>,
-    limited: false,
-    /** The Cloudflare deletions sent after GitHub answered with a rate limit. */
-    cloudflareAfterLimit: [] as Array<string>
+    /**
+     * In order: each Cloudflare deletion as it starts, and each GitHub one
+     * (`github <id>`) as it is answered or given up.
+     */
+    events: [] as Array<string>
   }
   const respond = standIn(world, record)
   // Deletion requests in flight: each answer waits a macrotask, so the
@@ -1643,8 +1656,8 @@ export const runOnce = async (
     }
     const cloudflareDeletion =
       PAGES_PATH.exec(url.pathname)?.[1] ?? PREVIEW_PATH.exec(url.pathname)?.[3]
-    if (record.limited && cloudflareDeletion !== undefined) {
-      record.cloudflareAfterLimit.push(cloudflareDeletion)
+    if (cloudflareDeletion !== undefined) {
+      record.events.push(`cloudflare ${cloudflareDeletion}`)
     }
     const end = () => {
       if (deleting) {
@@ -1652,6 +1665,7 @@ export const runOnce = async (
       }
       if (onGitHub) {
         github.now--
+        record.events.push(`github ${record.github.at(-1)}`)
       }
     }
     return new Promise<Response>((resolve, reject) => {

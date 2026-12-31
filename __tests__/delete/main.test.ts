@@ -241,7 +241,7 @@ describe('delete', () => {
           expect(requestCount).toBe(2)
           expect(errors).toStrictEqual([
             'GitHub did not reply within 30s; re-run to delete what is left',
-            'Not tried on GitHub, whose rate limit was reached; wait a few minutes, then re-run to delete it'
+            'Not tried on GitHub, which was rate limiting or not replying; wait a few minutes, then re-run to delete it'
           ])
         }).pipe(
           Effect.provide(
