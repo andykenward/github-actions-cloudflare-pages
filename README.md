@@ -88,7 +88,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to Cloudflare Pages
-        uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+        uses: andykenward/github-actions-cloudflare-pages@abfbb3fea54ffd3462919eb4318da73d700eedcb #v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -223,7 +223,7 @@ sequenceDiagram
   Action->>GitHub: Create the GitHub Deployment
 ```
 
-1. **Checks while uploading.** While Wrangler uploads `directory`, the action checks that `github-environment` exists and finds the pull request to comment on. If either fails, the upload is stopped and the step fails. An upload still running after 30 minutes is stopped too, and the step fails.
+1. **Checks while uploading.** While Wrangler uploads `directory`, the action checks that `github-environment` exists and finds the pull request to comment on. If either fails, the upload is stopped and the step fails. An upload still running after 30 minutes is stopped too, and the step fails. When Wrangler fails or is stopped, the step log has what it wrote by then.
 2. **Waits for Cloudflare.** It polls the deployment Wrangler just created every second, for up to 10 minutes, until it's live. A rate limit, a Cloudflare server error, a network failure, a request with no reply within 30 seconds, or Cloudflare not finding the deployment it has just created (a 404 with code `8000009`) is retried on the next poll, waiting longer when Cloudflare's `Retry-After` asks to. If Cloudflare answers with a different deployment than the one Wrangler reported, the step fails at once. A build still running after 10 minutes fails the step. So does a failed, canceled or skipped build, once the outputs and job summary are written: the error links to the Cloudflare build log, and no pull request comment or GitHub Deployment is created.
 3. **Reports.** It sets the [outputs](#outputs) and writes a [job summary] with the environment, branch, commit, status, URLs and Wrangler output.
 4. **Comments** on the pull request, if there is one — see [below](#which-pull-request-gets-the-comment). Set `wrangler-comment-output: false` to leave the Wrangler output out of the comment. If posting the comment fails, the step warns and carries on, so the deployment is still recorded.
@@ -332,7 +332,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
       # Install dependencies and build the site here.
       - name: Deploy to Cloudflare Pages
-        uses: andykenward/github-actions-cloudflare-pages@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+        uses: andykenward/github-actions-cloudflare-pages@abfbb3fea54ffd3462919eb4318da73d700eedcb #v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}

@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
       # Install dependencies and build here, e.g. `npm ci && npm run build`.
       - name: Deploy to Cloudflare Workers
-        uses: andykenward/github-actions-cloudflare-pages/workers@698addb59e9c3dde2f2956db17a2356d2dd7ccc9 #v3.7.1
+        uses: andykenward/github-actions-cloudflare-pages/workers@abfbb3fea54ffd3462919eb4318da73d700eedcb #v4.0.0
         with:
           cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           cloudflare-account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
