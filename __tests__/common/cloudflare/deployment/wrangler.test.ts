@@ -240,6 +240,81 @@ describe('wranglerPagesDeploy', () => {
     }).pipe(Effect.provide(Layer.succeed(WranglerTimeout, Duration.millis(50))))
   )
 
+  it.effect(
+    'logs the stdout of a wrangler that fails, whose stderr is the error',
+    () => {
+      vi.stubEnv('RUNNER_TEMP', runnerTemp)
+
+      return Effect.gen(function* () {
+        expect.assertions(3)
+
+        const stderr = '✘ [ERROR] A request to the Cloudflare API failed.'
+        vi.mocked(execFileAsync).mockRejectedValueOnce(
+          Object.assign(new Error('Command failed: npx wrangler …'), {
+            code: 1,
+            stdout: 'Uploading... (3/3)',
+            stderr
+          })
+        )
+
+        const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
+
+        expect(error.message).toBe(stderr)
+        expect(info).toHaveBeenCalledWith('Uploading... (3/3)')
+        expect(info).not.toHaveBeenCalledWith(stderr)
+      })
+    }
+  )
+
+  it.live('logs what wrangler wrote before WranglerTimeout stopped it', () =>
+    Effect.gen(function* () {
+      expect.assertions(3)
+
+      vi.mocked(execFileAsync).mockImplementationOnce(
+        (_file, _args, {signal}) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              reject(
+                Object.assign(
+                  new DOMException('The operation was aborted', 'AbortError'),
+                  {stdout: 'Uploading... (1/3)', stderr: '▲ [WARNING] slow'}
+                )
+              )
+            })
+          })
+      )
+
+      const error = yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
+
+      expect(error._tag).toBe('WranglerTimeoutError')
+      expect(info).toHaveBeenCalledWith('Uploading... (1/3)')
+      expect(info).toHaveBeenCalledWith('▲ [WARNING] slow')
+    }).pipe(Effect.provide(Layer.succeed(WranglerTimeout, Duration.millis(50))))
+  )
+
+  it.effect(
+    'does not log the output of a wrangler stopped for writing too much',
+    () => {
+      vi.stubEnv('RUNNER_TEMP', runnerTemp)
+
+      return Effect.gen(function* () {
+        expect.assertions(1)
+
+        vi.mocked(execFileAsync).mockRejectedValueOnce(
+          Object.assign(new RangeError('maxBuffer length exceeded'), {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+            stdout: 'x'.repeat(64),
+            stderr: ''
+          })
+        )
+
+        yield* Effect.flip(wranglerPagesDeploy(DEPLOY_ARGS))
+
+        expect(info).not.toHaveBeenCalledWith('x'.repeat(64))
+      })
+    }
+  )
+
   it.effect.each([
     {
       // A command that fails: the message prepends the command line.

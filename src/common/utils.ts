@@ -140,15 +140,17 @@ export const execFileAsync = (
     child.once('close', code => {
       clearTimeout(killTimer)
       signal.removeEventListener('abort', onAbort)
+      // Every rejection carries what the command wrote, so a caller can
+      // show what a failed or stopped command had done.
+      const output = {stdout: stdout(), stderr: stderr()}
       if (stopped) {
-        reject(stopped)
+        reject(Object.assign(stopped, output))
       } else if (code === 0) {
-        resolve({stdout: stdout(), stderr: stderr()})
+        resolve(output)
       } else {
         const command = [file, ...commandArguments].join(' ')
-        const output = stderr()
-        const error = new Error(`Command failed: ${command}\n${output}`)
-        reject(Object.assign(error, {code, stderr: output}))
+        const error = new Error(`Command failed: ${command}\n${output.stderr}`)
+        reject(Object.assign(error, {code, ...output}))
       }
     })
   })
