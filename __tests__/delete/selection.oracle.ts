@@ -6,8 +6,9 @@
  * it logs, and owns `runDeploymentsToDelete`, `runLogSelection`, `runList`
  * and `payloadProduct`. Its sibling files hold the rest of the delete
  * action's laws: what it logs (`selection-log.oracle.ts`), refused deletions
- * (`selection-failure.oracle.ts`), and how a run goes
- * (`selection-run.oracle.ts`).
+ * (`selection-failure.oracle.ts`), how a run goes
+ * (`selection-run.oracle.ts`), and a rate limit
+ * (`selection-limit.oracle.ts`).
  *
  * ```ts
  * // main, newest first: Pages P3, Workers W2, Pages P2, Workers W1, Pages P1
@@ -57,7 +58,7 @@
  * names the deployment that had to stay.
  *
  * How the oracle knows, and its limits: `selection-model.ts`, whose model,
- * histories and driver all four files share.
+ * histories and driver these files share.
  */
 
 import {differs, oracleProperty, pass} from '@tanstack/oracles'
@@ -220,9 +221,9 @@ oracleProperty({
   id: 'delete-selection/rest-deleted',
   law: {
     statement:
-      'For every listing, each run deletes every other deployment the deploy actions made, of a selected product, exactly once: on GitHub, and on Cloudflare unless it is a Workers production version. For every cap (200 in production), with more than the cap due, the run deletes the oldest that many and warns with the number due.',
+      'For every listing, each run that GitHub does not rate limit deletes every other deployment the deploy actions made, of a selected product, exactly once: on GitHub, and on Cloudflare unless it is a Workers production version. For every cap (200 in production), with more than the cap due, the run deletes the oldest that many and warns with the number due.',
     authority:
-      'delete/README.md: "A run deletes at most 200 deployments, oldest first … With more, it warns"; "What it deletes" table (Workers production: nothing on Cloudflare). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a deployment listed twice is deleted once. Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the cap is 200, and the law holds for every cap, so histories may lower it.',
+      'delete/README.md: "A run deletes at most 200 deployments, oldest first … With more, it warns"; "What it deletes" table (Workers production: nothing on Cloudflare). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a deployment listed twice is deleted once. Decision by Andy Kenward (GitHub andykenward), 2026-12-29: the cap is 200, and the law holds for every cap, so histories may lower it. Decision by Andy Kenward (GitHub andykenward), 2026-12-31: a rate limit stops the run (the rate-limit law).',
     limits:
       "A refused deletion is refused in the first run only, so a re-run deletes it; how batchDelete recovers inside a row is its own behavior. A Workers Preview deleted whole is deleteWorkersDeployment behavior. The stand-in's answers to a repeated deletion (GitHub's NOT_FOUND on createDeploymentStatus and deleteDeployment, Cloudflare's 404 with 8000009 or 10071) and its shifted pages are the shapes the APIs document, not recorded responses."
   },

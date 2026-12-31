@@ -12,14 +12,15 @@
  *
  * The laws, each checked on every run of a history. A refused deletion fails
  * the step, after the other deletions and a job summary row for each, ❌ with
- * its error for the refused one; a PR comment that can't be deleted leaves
+ * its error for the refused one, unless GitHub's refusal is a rate limit,
+ * which stops the run (`selection-limit.oracle.ts`); a PR comment that can't be deleted leaves
  * its row ✅, with the reason. A Workers Preview goes whole only when this run
  * deletes all of it, or at `keep-latest` 0 with no `github-environment`
  * (Decision by Andy Kenward, GitHub andykenward, 2026-12-18; the failure is
  * also the README's flowchart: "Any row failed?" → "Step fails").
  *
  * How the oracle knows, and its limits: `selection-model.ts`, whose model,
- * histories and driver all four files share.
+ * histories and driver these files share.
  */
 
 import {differs, oracleProperty, pass} from '@tanstack/oracles'
@@ -50,11 +51,11 @@ oracleProperty({
   id: 'delete-selection/failed-deletion',
   law: {
     statement:
-      "For every listing, a run in which Cloudflare or GitHub refuses a deletion fails the step with 'delete - <failed> of <deleted> deployments failed to delete; see the job summary for details', after the other deletions; and every run that deletes anything writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url, and for a ❌ the error.",
+      "For every listing, a run in which Cloudflare or GitHub refuses a deletion, other than with a rate limit, fails the step with 'delete - <failed> of <deleted> deployments failed to delete; see the job summary for details', after the other deletions; and every run that deletes anything writes a job summary row for each deletion: its id, ✅ or ❌, its environment and url, and for a ❌ the error.",
     authority:
-      'delete/README.md, What it deletes (flowchart: "Delete it on Cloudflare" → "failed" → "Row fails, the rest carry on"; "Job summary of every row" → "Any row failed?" → "Step fails"). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a failed deletion fails the step.',
+      'delete/README.md, What it deletes (flowchart: "Delete it on Cloudflare" → "failed" → "Row fails, the rest carry on"; "Job summary of every row" → "Any row failed?" → "Step fails"). Decision by Andy Kenward (GitHub andykenward), 2026-12-18: a failed deletion fails the step. Decision by Andy Kenward (GitHub andykenward), 2026-12-31: after a rate limit the other deletions stop.',
     limits:
-      "The stand-in refuses with Cloudflare's 403 (code 10000) and GitHub's FORBIDDEN, in the first run only; transient errors that batchDelete retries are not generated. The error cell is checked to be non-empty, not for its text."
+      "The stand-in refuses with Cloudflare's 403 (code 10000) and GitHub's FORBIDDEN, an HTTP 403 or no reply, in the first run only. A rate limit is the rate-limit law's. The error cell is checked to be non-empty, not for its text."
   },
   owns: [
     'src/delete/main.ts#run',

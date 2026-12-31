@@ -21,7 +21,7 @@
  * malformed-payload warning and its cap).
  *
  * How the oracle knows, and its limits: `selection-model.ts`, whose model,
- * histories and driver all four files share.
+ * histories and driver these files share.
  */
 
 import {differs, oracleProperty, pass} from '@tanstack/oracles'

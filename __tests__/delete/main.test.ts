@@ -199,6 +199,60 @@ describe('delete', () => {
       }
     )
 
+    it.effect(
+      'gives up on a GitHub request after 30 s, and stops at a rate limit',
+      () => {
+        let requestCount = 0
+        // Never answers the first request, and rate limits the second.
+        const github = Layer.succeed(
+          GitHubApi,
+          GitHubApi.of({
+            request: () =>
+              Effect.suspend(() => {
+                requestCount++
+                return requestCount === 1
+                  ? Effect.never
+                  : Effect.succeed({errors: [{type: 'RATE_LIMITED'}]})
+              })
+          })
+        )
+        const errors: Array<string> = []
+
+        return Effect.gen(function* () {
+          expect.assertions(2)
+
+          vi.mocked(batchDelete).mockImplementation(() =>
+            Effect.gen(function* () {
+              const api = yield* GitHubApi
+              yield* api.request({query: 'mutation'})
+              return {...ROW, success: true}
+            }).pipe(
+              Effect.catch(error => {
+                errors.push(error.message)
+                return Effect.succeed({...ROW, success: false})
+              })
+            )
+          )
+
+          const running = yield* Effect.forkChild(Effect.exit(run))
+          yield* TestClock.adjust(Duration.seconds(31))
+          yield* Fiber.join(running)
+
+          expect(requestCount).toBe(2)
+          expect(errors).toStrictEqual([
+            'GitHub did not reply within 30s; re-run to delete what is left',
+            'Not tried on GitHub, whose rate limit was reached; wait a few minutes, then re-run to delete it'
+          ])
+        }).pipe(
+          Effect.provide(
+            listing([withId('DE_1'), withId('DE_2'), withId('DE_3')])
+          ),
+          Effect.provide(github),
+          Effect.provide(DeleteLayer)
+        )
+      }
+    )
+
     it.effect('escapes the values it writes to the summary table', () =>
       Effect.gen(function* () {
         expect.assertions(1)

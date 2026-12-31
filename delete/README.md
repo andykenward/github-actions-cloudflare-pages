@@ -20,7 +20,9 @@ flowchart TD
   each --> cloudflare["Delete it on Cloudflare<br/>(already gone counts as deleted)"]
   cloudflare -- "deleted" --> github["Mark it INACTIVE, then delete<br/>the GitHub Deployment and comment<br/>(already gone counts as deleted),<br/>one at a time, 1s apart"]
   cloudflare -- "failed" --> failed["Row fails, the rest carry on"]
-  github -- "Deployment still there" --> failed
+  github -- "Deployment still there,<br/>or no reply in 30s" --> failed
+  github -- "Rate limited" --> stopped["Its row and every row<br/>not deleted yet fail"]
+  stopped --> summary
   github -- "Deployment gone" --> summary["Job summary of every row"]
   failed --> summary
   summary --> result{"Any row failed?"}
@@ -28,7 +30,7 @@ flowchart TD
   result -- "no" --> pass(["Step passes"])
 ```
 
-A run deletes at most 200 deployments, oldest first. With more, it warns and the next run continues. GitHub's side of each deletion runs one at a time, a second apart, as GitHub asks of clients to stay under its [secondary rate limit](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#secondary-rate-limits), so 200 take about 3.5 minutes.
+A run deletes at most 200 deployments, oldest first. With more, it warns and the next run continues. GitHub's side of each deletion runs one at a time, a second apart, as GitHub asks of clients to stay under its [secondary rate limit](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#secondary-rate-limits), so 200 take about 3.5 to 4.5 minutes. Keep the job's `timeout-minutes` at 10 or more. A deletion GitHub doesn't answer within 30 seconds fails its row, and the rest carry on. If GitHub answers with a rate limit, the run stops, the rows it didn't get to fail, and a re-run deletes them.
 
 ## Quick start
 
@@ -47,7 +49,7 @@ permissions: {}
 jobs:
   delete:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read # Only required for a private repo.
       contents: read
@@ -78,7 +80,7 @@ cleanup:
   needs: deploy
   if: github.ref == 'refs/heads/main'
   runs-on: ubuntu-latest
-  timeout-minutes: 5
+  timeout-minutes: 10
   permissions:
     actions: read # Only required for a private repo.
     contents: read
@@ -126,6 +128,8 @@ A run deletes at most 200 deployments, oldest first, a second apart on GitHub; w
 | `delete - <n> of <total> deployments failed to delete; see the job summary for details`                                      | Some deletions failed. The job summary's Error column says why for each one — see the rows below.                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `Deleting Cloudflare deployment failed` (in the job summary)                                                                 | Cloudflare refused the deletion. Check `cloudflare-api-token` has **Cloudflare Pages: Edit** (Pages rows) or **Workers Scripts: Edit** (Workers rows) on the account.                                                                                                                                                                                                                                                                                                                                  |
 | `Still on GitHub: the deployment: …` or `Still on GitHub: the deployment and its comment: …` (in the job summary)            | A ❌ row. The deployment is gone from Cloudflare, but GitHub refused to delete its record, or ran nothing (e.g. a rate limit). The end of the message is GitHub's reason. Check `github-token` has `deployments: write`, then re-run the workflow.                                                                                                                                                                                                                                                     |
+| `GitHub did not reply within 30s; re-run to delete what is left` (in the job summary)                                        | A ❌ row. The deployment is gone from Cloudflare, but GitHub never answered the request to delete its record, so it may or may not be gone. The run carried on with the others. Re-run the workflow.                                                                                                                                                                                                                                                                                                   |
+| `Not tried on GitHub, whose rate limit was reached; wait a few minutes, then re-run to delete it` (in the job summary)       | A ❌ row. GitHub answered an earlier deletion with a rate limit, so the run stopped. This deployment is still on GitHub; it may already be gone from Cloudflare, which counts as deleted when you re-run. Wait a few minutes, then re-run the workflow.                                                                                                                                                                                                                                                |
 | `Still on GitHub: the comment: …` (in the job summary)                                                                       | A ✅ row, and the step doesn't fail for it: the deployment is gone, but its pull request comment is still there. Delete the comment by hand: a re-run can't find it, because the GitHub Deployment that recorded it is gone. To delete the next ones, check `github-token` has `pull-requests: write`.                                                                                                                                                                                                 |
 | `The comment is already gone, or github-token can't see it: …` (in the job summary)                                          | GitHub can't find the pull request comment, and gives the same answer for one it deleted and one the token can't see. It doesn't fail the row. If the comment is still on the pull request, delete it by hand and give `github-token` `pull-requests: write`.                                                                                                                                                                                                                                          |
 | `delete - '<name>' is a tag: GitHub lists its deployments with those of a branch of the same name, so none are deleted`      | A warning, not a failure: the run is about a tag (pushed, created, deleted or dispatched). GitHub's deployment list can't tell a tag's deployments from those of a branch with the same name, so none are listed or deleted. Delete a tag's deployments by hand from the repository's Deployments page.                                                                                                                                                                                                |
@@ -155,7 +159,7 @@ permissions: {}
 jobs:
   delete:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: read # Only required for a private repo.
       contents: read

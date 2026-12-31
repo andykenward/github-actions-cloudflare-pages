@@ -7,6 +7,7 @@
  * ```ts
  * run({}) // 20 due → at most 5 deletions in flight
  * run({}) // → GitHub deletions one at a time, each starting 1 s after the one before
+ * run({}) // one GitHub deletion never answered → ❌ after 30 s, the rest go on
  * run({}) // a pull_request from a fork's main → deletes nothing, warns once
  * run({'keep-latest': -1}) // past the input schema → fails before it deletes anything
  * ```
@@ -19,7 +20,10 @@
  * request in flight, so with two or more of the first five deletions
  * skipping Cloudflare (Workers production versions), all but one wait, and
  * fewer than 5 can be in flight (Decision by Andy Kenward, GitHub
- * andykenward, 2026-12-29). A `pull_request` or `workflow_run` whose commit
+ * andykenward, 2026-12-29). A GitHub deletion with no reply within 30 s is
+ * given up: its row fails, saying so, and the next one starts (Decision by
+ * Andy Kenward, GitHub andykenward, 2026-12-31). A rate limit stops the run
+ * instead: that is `selection-limit.oracle.ts`'s law. A `pull_request` or `workflow_run` whose commit
  * is in another repository deletes nothing and warns once: that repository
  * chose the branch's name (Decision by Andy Kenward, GitHub andykenward,
  * 2026-12-22: forks are not supported). One for this repository's own commit
@@ -28,7 +32,7 @@
  * GitHub andykenward, 2026-12-18).
  *
  * How the oracle knows, and its limits: `selection-model.ts`, whose model,
- * histories and driver all four files share.
+ * histories and driver these files share.
  */
 
 import {writeFileSync} from 'node:fs'
@@ -38,11 +42,12 @@ import {differs, oracleProperty, pass} from '@tanstack/oracles'
 import fc from 'fast-check'
 import {vi} from 'vitest'
 
-import type {History, TriggeredBy} from './selection-model.js'
+import type {History, summaryRows, TriggeredBy} from './selection-model.js'
 
 import {
   arbitrary,
   GITHUB_DELETION_INTERVAL_MILLISECONDS,
+  GITHUB_REPLY_TIMEOUT_MILLISECONDS,
   sorted,
   model,
   SUMMARY_PATH,
@@ -376,7 +381,7 @@ oracleProperty({
       law: LAW_CONCURRENCY,
       history: {
         constructed:
-          'Workers production versions first, one refused with a rate limit'
+          'Workers production versions first, one refused with an HTTP error'
       },
       corrupt: trace => corruptRun(trace, 'deletions in flight', 0, () => 6)
     }
@@ -392,44 +397,61 @@ oracleProperty({
   id: 'delete-selection/github-pacing',
   law: {
     statement:
-      'For every listing, each run sends its GitHub deletions one at a time, and each starts 1 s after the one before started, whether that one succeeded, was refused in its reply, or failed with an HTTP 403 for a secondary rate limit.',
+      'For every listing, each run sends its GitHub deletions one at a time, and each starts 1 s after the one before started, whether that one succeeded, was refused in its reply, or failed with an HTTP 403; after one with no reply, it starts when that one is given up, 30 s after it started.',
     authority:
-      'GitHub Docs, Rate limits for the GraphQL API: "you should pause at least 1 second between mutative requests and avoid concurrent requests"; Best practices for using the REST API: "make requests serially instead of concurrently". Decision by Andy Kenward (GitHub andykenward), 2026-12-29: one at a time, a second apart.',
+      'GitHub Docs, Rate limits for the GraphQL API: "you should pause at least 1 second between mutative requests and avoid concurrent requests"; Best practices for using the REST API: "make requests serially instead of concurrently". Decision by Andy Kenward (GitHub andykenward), 2026-12-29: one at a time, a second apart. Decision by Andy Kenward (GitHub andykenward), 2026-12-31: the exception for a deletion with no reply.',
     limits:
-      'The stand-in answers at once on faked time, so a reply slower than the second is not generated; then the next deletion starts when it is answered. A secondary rate limit sent as a 200 with a GraphQL error is the refusal in the reply.'
+      'The stand-in answers at once on faked time or never, so a reply between 1 s and 30 s is not generated; then the next deletion starts when it is answered. No reply is a rate limit, which stops the run (the rate-limit law).'
   },
-  owns: ['src/delete/main.ts#run', 'src/delete/main.ts#runPacedGitHubApi'],
+  owns: [
+    'src/delete/main.ts#run',
+    'src/delete/main.ts#runDelete',
+    'src/delete/main.ts#runPacedGitHubApi',
+    'src/delete/main.ts#request',
+    'src/delete/main.ts#noteLimit',
+    'src/delete/main.ts#orElse',
+    'src/delete/main.ts#GITHUB_REPLY_TIMEOUT'
+  ],
   histories,
   model: history => model(history),
   reached,
   driver,
   timeout: 300_000,
-  check: (_history, trace, expected) =>
-    differs(
-      'github deletions in flight',
-      LAW_GITHUB_PACING,
-      value(trace, 'github deletions in flight'),
-      expected.runs.map(run => Math.min(run.githubRequestCount, 1))
-    ) ??
-    differs(
-      'github deletion gaps',
-      LAW_GITHUB_PACING,
-      value(trace, 'github deletion gaps'),
-      expected.runs.map(run =>
-        Array.from(
-          {length: Math.max(0, run.githubRequestCount - 1)},
-          () => GITHUB_DELETION_INTERVAL_MILLISECONDS
+  check: (_history, trace, expected) => {
+    // Which deletion goes first is not promised, so each gap is judged by the
+    // deletion that was sent before it.
+    const order = value(trace, 'github order') as Array<Array<string>>
+    return (
+      differs(
+        'github deletions in flight',
+        LAW_GITHUB_PACING,
+        value(trace, 'github deletions in flight'),
+        expected.runs.map(run => Math.min(run.githubRequestCount, 1))
+      ) ??
+      differs(
+        'github deletion gaps',
+        LAW_GITHUB_PACING,
+        value(trace, 'github deletion gaps'),
+        expected.runs.map((run, runIndex) =>
+          Array.from(
+            {length: Math.max(0, run.githubRequestCount - 1)},
+            (_unused, index) =>
+              run.silent.includes(order[runIndex]![index]!)
+                ? GITHUB_REPLY_TIMEOUT_MILLISECONDS
+                : GITHUB_DELETION_INTERVAL_MILLISECONDS
+          )
         )
-      )
-    ) ??
-    pass,
+      ) ??
+      pass
+    )
+  },
   calibrations: [
     {
       name: 'sends the next deletion as soon as a refused one fails',
       law: LAW_GITHUB_PACING,
       history: {
         constructed:
-          'Workers production versions first, one refused with a rate limit'
+          'Workers production versions first, one refused with an HTTP error'
       },
       corrupt: trace =>
         corruptRun(trace, 'github deletion gaps', 0, (gaps: Array<number>) => [
@@ -443,6 +465,71 @@ oracleProperty({
       history: {constructed: 'a deletion is refused'},
       corrupt: trace =>
         corruptRun(trace, 'github deletions in flight', 0, () => 2)
+    }
+  ]
+})
+
+// --- A GitHub deletion with no reply -------------------------------------------
+
+const LAW_GITHUB_TIMEOUT =
+  'a GitHub deletion with no reply fails its row, and the rest go on'
+
+oracleProperty({
+  id: 'delete-selection/github-timeout',
+  law: {
+    statement:
+      'For every listing, a GitHub deletion with no reply within 30 s is given up: its row is a ❌ that says GitHub did not reply within 30s, and the run still sends every other GitHub deletion.',
+    authority:
+      'Decision by Andy Kenward (GitHub andykenward), 2026-12-31: a deletion with no reply within 30 s is abandoned and its row fails, saying so; the next one then starts, and the rest carry on.',
+    limits:
+      'The stand-in keeps a deployment whose deletion it never answers, so a re-run deletes it. GitHub may have deleted it all the same; then a re-run does not list it.'
+  },
+  owns: [
+    'src/delete/main.ts#run',
+    'src/delete/main.ts#runDelete',
+    'src/delete/main.ts#runPacedGitHubApi',
+    'src/delete/main.ts#request',
+    'src/delete/main.ts#noteLimit',
+    'src/delete/main.ts#orElse',
+    'src/delete/main.ts#GITHUB_REPLY_TIMEOUT'
+  ],
+  histories,
+  model: history => model(history),
+  reached,
+  driver,
+  timeout: 300_000,
+  check: (_history, trace, expected) => {
+    const rows = value(trace, 'summary rows') as Array<
+      ReturnType<typeof summaryRows>
+    >
+    return (
+      differs(
+        'summary rows',
+        LAW_GITHUB_TIMEOUT,
+        rows.map(({reasons}) =>
+          sorted(
+            Object.keys(reasons).filter(id =>
+              /\breply within 30s\b/u.test(reasons[id]!)
+            )
+          )
+        ),
+        expected.runs.map(run => run.silent)
+      ) ??
+      differs(
+        'github deletions',
+        LAW_GITHUB_TIMEOUT,
+        value(trace, 'github deletions'),
+        expected.runs.map(run => run.githubDeleted)
+      ) ??
+      pass
+    )
+  },
+  calibrations: [
+    {
+      name: 'stops at the deletion with no reply',
+      law: LAW_GITHUB_TIMEOUT,
+      history: {constructed: 'GitHub never replies to the first deletion'},
+      corrupt: trace => corruptRun(trace, 'github deletions', 0, () => ['R0'])
     }
   ]
 })

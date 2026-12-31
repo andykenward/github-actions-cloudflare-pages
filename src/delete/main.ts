@@ -5,6 +5,7 @@ import * as Context from 'effect/Context'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Ref from 'effect/Ref'
 import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 
@@ -13,13 +14,17 @@ import type {GitHubDeployment} from '@/common/github/deployment/get.js'
 import type {Product} from '@/common/github/deployment/payload.js'
 import type {Summary} from '@/common/summary.js'
 
-import {batchDelete, PREFIX} from '@/common/batch-delete.js'
+import {batchDelete, batchDeleteRow, PREFIX} from '@/common/batch-delete.js'
 import {
   DeleteWholePreviews,
   DeletingDeploymentIds
 } from '@/common/cloudflare/workers/delete.js'
 import {errorMessage} from '@/common/errors.js'
-import {GitHubApi} from '@/common/github/api/client.js'
+import {
+  formatGraphqlErrors,
+  GitHubApi,
+  GitHubApiError
+} from '@/common/github/api/client.js'
 import {GitHubRestApi} from '@/common/github/api/paginate.js'
 import {GitHubContext} from '@/common/github/context.js'
 import {getGitHubDeployments} from '@/common/github/deployment/get.js'
@@ -50,9 +55,26 @@ const DELETE_CONCURRENCY = 5
 const GITHUB_DELETION_INTERVAL_SECONDS = 1
 
 /**
- * The most deployments one run deletes. At a second each on GitHub, 200 take
- * about 3.5 minutes, inside the 5-minute `timeout-minutes` the README's
- * examples set; a run that hits the cap says so and the next run continues.
+ * GitHub answers a deletion in about a second. One that never answers would
+ * hold the others' turn until `fetch` gives up, after 5 minutes.
+ */
+const GITHUB_REPLY_TIMEOUT_SECONDS = 30
+const GITHUB_REPLY_TIMEOUT = Duration.seconds(GITHUB_REPLY_TIMEOUT_SECONDS)
+
+/**
+ * In GitHub's reply to a request over a rate limit: the `message` of a 403 or
+ * 429, or a GraphQL error's `RATE_LIMITED` type.
+ */
+const RATE_LIMIT = /rate.limit/i
+
+const NOT_TRIED =
+  'Not tried on GitHub, whose rate limit was reached; wait a few minutes, then re-run to delete it'
+
+/**
+ * The most deployments one run deletes. GitHub answers each in about 0.9 to
+ * 1.3 s, so 200 take 3.5 to 4.5 minutes, inside the 10-minute
+ * `timeout-minutes` the README's examples set; a run that hits the cap says
+ * so and the next run continues.
  */
 const DELETE_COUNT_MAX = 200
 
@@ -265,21 +287,77 @@ const runFailure = (
 /**
  * `GitHubApi` for one run's deletions: one request at a time, each starting
  * a second after the one before, however that one ended. The pause runs
- * beside the request, so a reply slower than the second costs no more.
+ * beside the request, so a reply slower than the second costs no more. Once
+ * GitHub answers with a rate limit, `isLimited` is set and nothing more is
+ * sent: requests made while limited can prolong the limit.
  */
-const runPacedGitHubApi = Effect.gen(function* () {
+const runPacedGitHubApi = Effect.fn('runPacedGitHubApi')(function* (
+  isLimited: Ref.Ref<boolean>
+) {
   const github = yield* GitHubApi
   const turn = yield* Semaphore.make(1)
   const pause = Effect.sleep(Duration.seconds(GITHUB_DELETION_INTERVAL_SECONDS))
+  const noteLimit = (reply: string) =>
+    RATE_LIMIT.test(reply) ? Ref.set(isLimited, true) : Effect.void
+
   return GitHubApi.of({
-    request: params =>
-      Effect.all([Effect.exit(github.request(params)), pause], {
+    request: params => {
+      const send = github.request(params).pipe(
+        Effect.timeoutOrElse({
+          duration: GITHUB_REPLY_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              GitHubApiError.from(
+                new Error(
+                  `GitHub did not reply within ${Duration.format(GITHUB_REPLY_TIMEOUT)}; re-run to delete what is left`
+                )
+              )
+            )
+        }),
+        Effect.tap(({errors = []}) => noteLimit(formatGraphqlErrors(errors))),
+        Effect.tapError(({message}) => noteLimit(message))
+      )
+      const paced = Effect.all([Effect.exit(send), pause], {
         concurrency: 'unbounded'
-      }).pipe(
-        Effect.flatMap(([exit]) => exit),
+      }).pipe(Effect.flatMap(([exit]) => exit))
+      return Ref.get(isLimited).pipe(
+        Effect.flatMap(limited =>
+          limited
+            ? Effect.fail(GitHubApiError.from(new Error(NOT_TRIED)))
+            : paced
+        ),
         Semaphore.withPermit(turn)
       )
+    }
   })
+})
+
+/**
+ * A row for each of `toDelete`. After a GitHub rate limit no other deletion
+ * starts, so Cloudflare keeps what GitHub still lists; the few already past
+ * Cloudflare are finished by a re-run.
+ */
+const runDelete = Effect.fn('runDelete')(function* (
+  toDelete: ReadonlyArray<GitHubDeployment>
+) {
+  const isLimited = yield* Ref.make(false)
+  // `unicorn/no-array-for-each` matches on the name; this is Effect's
+  // bounded-concurrency combinator, not `Array#forEach`.
+  // oxlint-disable-next-line unicorn/no-array-for-each
+  return yield* Effect.forEach(
+    toDelete,
+    deployment =>
+      Ref.get(isLimited).pipe(
+        Effect.flatMap(limited =>
+          limited
+            ? Effect.succeed(
+                batchDeleteRow(deployment, {success: false, error: NOT_TRIED})
+              )
+            : batchDelete(deployment)
+        )
+      ),
+    {concurrency: DELETE_CONCURRENCY}
+  ).pipe(Effect.provideServiceEffect(GitHubApi, runPacedGitHubApi(isLimited)))
 })
 
 /**
@@ -327,14 +405,7 @@ export const run = Effect.gen(function* () {
     return
   }
 
-  // `unicorn/no-array-for-each` matches on the name; this is Effect's
-  // bounded-concurrency combinator, not `Array#forEach`.
-  // oxlint-disable-next-line unicorn/no-array-for-each
-  const rows = yield* Effect.forEach(
-    toDelete,
-    deployment => batchDelete(deployment),
-    {concurrency: DELETE_CONCURRENCY}
-  ).pipe(
+  const rows = yield* runDelete(toDelete).pipe(
     // Only a run that deletes every deployment of the branch, in every
     // environment, may take a Preview with what else is in it.
     Effect.provideService(
@@ -346,8 +417,7 @@ export const run = Effect.gen(function* () {
       new Set(
         toDelete.flatMap(({payload}) => workersDeploymentId(payload) ?? [])
       )
-    ),
-    Effect.provideServiceEffect(GitHubApi, runPacedGitHubApi)
+    )
   )
 
   yield* writeDeleteSummary(deletedSummary(rows))

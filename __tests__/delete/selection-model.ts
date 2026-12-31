@@ -1,15 +1,17 @@
 /**
  * The model, histories, stand-ins and driver the delete-selection oracles
  * share (`selection.oracle.ts`, `selection-log.oracle.ts`,
- * `selection-failure.oracle.ts`, `selection-run.oracle.ts`), split so the gap
- * check gives each file its own time per mutant.
+ * `selection-failure.oracle.ts`, `selection-run.oracle.ts`,
+ * `selection-limit.oracle.ts`), split so the gap check gives each file its own
+ * time per mutant.
  *
  * How the oracle knows. A history is what GitHub holds for the branch (a few
  * recent deployments, an older run of a repeating pattern up to 320 long,
  * deploys that land before page 2 is read), the three inputs, and up to two
  * deletions the stand-in refuses in the first run, on Cloudflare, on GitHub
- * (in the reply, or with an HTTP 403 for a secondary rate limit), or only the
- * PR comment. Payloads come in every form the action reads: Pages V2
+ * (in the reply, with an HTTP 403 for a missing permission, or by never
+ * replying), or only the PR comment. A rate limit, which stops the run, is
+ * `selection-limit.oracle.ts`'s alone. Payloads come in every form the action reads: Pages V2
  * and legacy V1, Workers production and preview, each as an object or as its
  * JSON string, with or without a PR comment. Payloads it didn't write come in
  * several forms too: empty (GitHub Pages), another tool's keys, `null`, plain
@@ -120,11 +122,23 @@ type PreviewExtras = {
 
 /**
  * Where a deletion is refused: on Cloudflare, on GitHub in the reply
- * (`github`) or with an HTTP 403 for a secondary rate limit
- * (`github-limit`), or only the PR comment's deletion, after the status and
- * the deletion went.
+ * (`github`), with an HTTP 403 for a missing permission (`github-http`), or by
+ * never replying (`github-silent`), or only the PR comment's deletion, after
+ * the status and the deletion went.
  */
-type Refusal = 'cloudflare' | 'github' | 'github-limit' | 'comment'
+type Refusal =
+  | 'cloudflare'
+  | 'github'
+  | 'github-http'
+  | 'github-silent'
+  | 'comment'
+
+/**
+ * How GitHub says a request is rate limited: with an HTTP status and a
+ * `message`, or, for GraphQL's own limit, a 200 with an error.
+ */
+export const RATE_LIMITS = ['limit-403', 'limit-429', 'limit-graphql'] as const
+export type RateLimit = (typeof RATE_LIMITS)[number]
 
 export type History = {
   /** The newest deployments on the branch, newest first. */
@@ -239,7 +253,8 @@ export const arbitrary: fc.Arbitrary<History> = fc
         at: fc.constantFrom<Refusal>(
           'cloudflare',
           'github',
-          'github-limit',
+          'github-http',
+          'github-silent',
           'comment'
         )
       }),
@@ -328,6 +343,8 @@ type ExpectedRun = {
   inFlight: {low: number; high: number}
   /** How many GitHub deletions it sends, one at a time. */
   githubRequestCount: number
+  /** The deletions GitHub never replies to, sorted. */
+  silent: Array<string>
 }
 
 type Expected = {
@@ -342,6 +359,9 @@ const DELETIONS_IN_FLIGHT_MAX = 5
 
 /** GitHub's "at least 1 second between mutative requests", in milliseconds. */
 export const GITHUB_DELETION_INTERVAL_MILLISECONDS = 1000
+
+/** How long a GitHub deletion waits for its reply, as the README states it. */
+export const GITHUB_REPLY_TIMEOUT_MILLISECONDS = 30_000
 
 /**
  * Re-runs after the first, at most, plus one that deletes nothing: enough for
@@ -464,8 +484,7 @@ const refusedAt = (
  * Whether a refusal fails the row: GitHub's or Cloudflare's. A refused
  * comment deletion comes after the deployment is gone, so the row succeeds.
  */
-const fails = (at: Refusal | undefined) =>
-  at === 'cloudflare' || at === 'github' || at === 'github-limit'
+const fails = (at: Refusal | undefined) => at !== undefined && at !== 'comment'
 
 /**
  * The first five deletions start together. Each that goes to Cloudflare has
@@ -564,7 +583,14 @@ const expectRun = (
     ),
     previewKept: sorted(previews.previewKept),
     inFlight: inFlightOf(deleted),
-    githubRequestCount: toGitHub.length
+    githubRequestCount: toGitHub.length,
+    silent: sorted(
+      toGitHub
+        .filter(
+          deployment => refusedAt(refused, deployment) === 'github-silent'
+        )
+        .map(({id}) => id)
+    )
   }
 }
 
@@ -1006,10 +1032,15 @@ const reachOf = (
       )
     ],
     [
-      'a GitHub deletion beside one refused with a rate limit',
+      'a GitHub deletion beside one refused with an HTTP error',
       firstDeletes.some(
-        deployment => refusedAt(first.refused, deployment) === 'github-limit'
+        deployment => refusedAt(first.refused, deployment) === 'github-http'
       ) && expectRun(history, first).githubRequestCount > 1
+    ],
+    [
+      'a GitHub deletion beside one with no reply',
+      expectRun(history, first).silent.length > 0 &&
+        expectRun(history, first).githubRequestCount > 1
     ],
     [
       'two of the first five deletions skip Cloudflare',
@@ -1156,6 +1187,9 @@ const PAYLOADS: Record<Kind, (deployment: Deployment, url: string) => unknown> =
     })
   }
 
+/** How long Node's `fetch` (undici's `headersTimeout`) waits for a reply. */
+const FETCH_TIMEOUT_MILLISECONDS = 300_000
+
 /** The PR comment a deployment of the action's records, if any. */
 const commentIdOf = (deployment: Deployment): string | undefined =>
   deployment.comment === true && PRODUCTS[deployment.kind] !== undefined
@@ -1192,7 +1226,7 @@ type World = {
   /** Page 2 onwards is served from `after`, in the first run only. */
   shifted: boolean
   /** Refused deletions, in the first run only. */
-  refused: ReadonlyMap<string, Refusal>
+  refused: ReadonlyMap<string, Refusal | RateLimit>
   /** The Workers Previews as Cloudflare holds them. */
   previews: Map<PreviewName, PreviewHolding>
   history: History
@@ -1244,7 +1278,30 @@ const runEnvironment = (history: History) => ({
     history.environmentInput === 'none' ? '' : history.environmentInput
 })
 
-/** The stand-in GitHub and Cloudflare for one run. A throw is a failed request. */
+/**
+ * GitHub's answer to a rate-limited request: as it documents a secondary rate
+ * limit, a 403 or 429 with a message, or as GraphQL's own, a 200.
+ */
+const rateLimitReply = (limit: RateLimit): Response =>
+  limit === 'limit-graphql'
+    ? json({
+        errors: [{type: 'RATE_LIMITED', message: 'API rate limit exceeded'}]
+      })
+    : json(
+        {
+          message: 'You have exceeded a secondary rate limit.',
+          documentation_url: 'https://docs.github.com/graphql'
+        },
+        limit === 'limit-403' ? 403 : 429
+      )
+
+const isRateLimit = (at: Refusal | RateLimit | undefined): at is RateLimit =>
+  RATE_LIMITS.some(limit => limit === at)
+
+/**
+ * The stand-in GitHub and Cloudflare for one run. A throw is a failed request,
+ * and `undefined` one that is never answered.
+ */
 const standIn = (
   world: World,
   record: {
@@ -1253,6 +1310,8 @@ const standIn = (
     previewsDeleted: Array<string>
     /** Each Cloudflare deployment gone in this run, a whole Preview's included. */
     destroyed: Array<string>
+    /** Whether GitHub has answered with a rate limit. */
+    limited: boolean
   }
 ) => {
   // Deleted deployments drop out of what GitHub lists.
@@ -1284,7 +1343,7 @@ const standIn = (
       served.more ? {link: `<${next.href}>; rel="next"`} : {}
     )
   }
-  const graphql = (init?: RequestInit) => {
+  const graphql = (init?: RequestInit): Response | undefined => {
     const body = JSON.parse(
       typeof init?.body === 'string' ? init.body : '{}'
     ) as {
@@ -1310,15 +1369,16 @@ const standIn = (
       throw new Error('unexpected GraphQL request')
     }
     record.github.push(deployment.id)
-    if (world.refused.get(deployment.id) === 'github-limit') {
-      // As GitHub documents a secondary rate limit: a 403 with a message.
-      return json(
-        {
-          message: 'You have exceeded a secondary rate limit.',
-          documentation_url: 'https://docs.github.com/graphql'
-        },
-        403
-      )
+    const refusal = world.refused.get(deployment.id)
+    if (isRateLimit(refusal)) {
+      record.limited = true
+      return rateLimitReply(refusal)
+    }
+    if (refusal === 'github-silent') {
+      return undefined
+    }
+    if (refusal === 'github-http') {
+      return json({message: 'Resource not accessible by integration'}, 403)
     }
     if (world.refused.get(deployment.id) === 'github') {
       return json({
@@ -1451,7 +1511,10 @@ const standIn = (
     }
     throw new Error(`unexpected Cloudflare ${method} ${url.href}`)
   }
-  return (input: string | URL | Request, init?: RequestInit): Response => {
+  return (
+    input: string | URL | Request,
+    init?: RequestInit
+  ): Response | undefined => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const method =
       init?.method ?? (input instanceof Request ? input.method : 'GET')
@@ -1518,7 +1581,13 @@ export const summaryRows = (html: string) => {
         cells => cells[1] === '✅' && cells[SUMMARY_COLUMN_COUNT - 1] !== ''
       )
       .map(([id]) => id!)
-      .toSorted()
+      .toSorted(),
+    /** Each ❌ row's reason, by id. */
+    reasons: Object.fromEntries(
+      rows
+        .filter(cells => cells[1] === '❌')
+        .map(cells => [cells[0]!, cells[SUMMARY_COLUMN_COUNT - 1]!])
+    )
   }
 }
 
@@ -1546,7 +1615,10 @@ export const runOnce = async (
     github: [] as Array<string>,
     cloudflare: [] as Array<string>,
     previewsDeleted: [] as Array<string>,
-    destroyed: [] as Array<string>
+    destroyed: [] as Array<string>,
+    limited: false,
+    /** The Cloudflare deletions sent after GitHub answered with a rate limit. */
+    cloudflareAfterLimit: [] as Array<string>
   }
   const respond = standIn(world, record)
   // Deletion requests in flight: each answer waits a macrotask, so the
@@ -1569,18 +1641,45 @@ export const runOnce = async (
       github.now++
       github.max = Math.max(github.max, github.now)
     }
-    return new Promise<void>(resolve => {
-      setImmediate(resolve)
-    })
-      .then(() => respond(input, init))
-      .finally(() => {
-        if (deleting) {
-          flight.now--
-        }
-        if (onGitHub) {
-          github.now--
+    const cloudflareDeletion =
+      PAGES_PATH.exec(url.pathname)?.[1] ?? PREVIEW_PATH.exec(url.pathname)?.[3]
+    if (record.limited && cloudflareDeletion !== undefined) {
+      record.cloudflareAfterLimit.push(cloudflareDeletion)
+    }
+    const end = () => {
+      if (deleting) {
+        flight.now--
+      }
+      if (onGitHub) {
+        github.now--
+      }
+    }
+    return new Promise<Response>((resolve, reject) => {
+      setImmediate(() => {
+        try {
+          const response = respond(input, init)
+          if (response) {
+            end()
+            resolve(response)
+            return
+          }
+          // Never answered: over when the run gives up on it, or when Node's
+          // own fetch does, on the faked clock.
+          const giveUp = setTimeout(() => {
+            end()
+            reject(new Error('fetch failed'))
+          }, FETCH_TIMEOUT_MILLISECONDS)
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(giveUp)
+            end()
+            reject(new Error('aborted'))
+          })
+        } catch (error) {
+          end()
+          reject(new Error(String(error), {cause: error}))
         }
       })
+    })
   }
   const realFetch = globalThis.fetch
   globalThis.fetch = fetchStub
@@ -1689,6 +1788,10 @@ export const driver = async (
   observe(
     'github deletions',
     runs.map(run => sorted(run.github))
+  )
+  observe(
+    'github order',
+    runs.map(run => run.github)
   )
   observe(
     'cloudflare deletions',
@@ -1890,7 +1993,8 @@ export const histories = {
     'a re-run deletes more',
     'a deletion refused on Cloudflare',
     'a deletion refused on GitHub',
-    'a GitHub deletion beside one refused with a rate limit',
+    'a GitHub deletion beside one refused with an HTTP error',
+    'a GitHub deletion beside one with no reply',
     'two of the first five deletions skip Cloudflare',
     'one environment listed in two cases',
     'ten malformed payloads listed',
@@ -2120,10 +2224,10 @@ export const histories = {
       })
     },
     {
-      name: 'Workers production versions first, one refused with a rate limit',
+      name: 'Workers production versions first, one refused with an HTTP error',
       enters: [
         'two of the first five deletions skip Cloudflare',
-        'a GitHub deletion beside one refused with a rate limit'
+        'a GitHub deletion beside one refused with an HTTP error'
       ],
       build: (base: History): History => ({
         ...base,
@@ -2153,7 +2257,21 @@ export const histories = {
         product: 'both',
         environmentInput: 'none',
         // R0 goes to GitHub first, as it skips Cloudflare, and is refused.
-        refusals: [{position: 0, at: 'github-limit'}]
+        refusals: [{position: 0, at: 'github-http'}]
+      })
+    },
+    {
+      name: 'GitHub never replies to the first deletion',
+      enters: ['a GitHub deletion beside one with no reply'],
+      build: (base: History): History => ({
+        ...base,
+        recent: [pagesProduction, pagesProduction, pagesProduction],
+        older: {count: 0, pattern: base.older.pattern},
+        landsBeforePage2: [],
+        keepLatest: 0,
+        product: 'both',
+        environmentInput: 'none',
+        refusals: [{position: 0, at: 'github-silent'}]
       })
     },
     {

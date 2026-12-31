@@ -60,7 +60,7 @@ type BatchDeleteData =
 const COMMENT_NOT_FOUND =
   "The comment is already gone, or github-token can't see it"
 
-const batchDeleteRow = (
+export const batchDeleteRow = (
   deployment: GitHubDeployment,
   outcome: Outcome
 ): BatchDeleteItem => {
