@@ -1,5 +1,13 @@
 # github-actions-cloudflare-pages
 
+## 4.0.1
+
+### Patch Changes
+
+- [#1095](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1095) [`d017f85`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/d017f856f211afb2a866cfb5dae5137c59ff5283) Thanks [@andykenward](https://github.com/andykenward)! - The delete action sends its GitHub deletions one at a time, a second apart, as GitHub asks of clients to stay under its secondary rate limit, and deletes at most 200 deployments a run (was 500), which takes about 3.5 to 4.5 minutes; set the job's `timeout-minutes` to 10. A GitHub deletion with no reply within 30 seconds fails its row and the rest carry on; a GitHub rate limit, or three deletions in a row with no reply, stops the run, and the deployments it didn't get to are failed rows that a re-run deletes. A GitHub error now gives GitHub's reason after the status, so a secondary rate limit no longer reads as a missing permission.
+
+- [#1096](https://github.com/andykenward/github-actions-cloudflare-pages/pull/1096) [`d31c54e`](https://github.com/andykenward/github-actions-cloudflare-pages/commit/d31c54e8e11dd7636d87631fe7ce5ae1179c107a) Thanks [@andykenward](https://github.com/andykenward)! - When Wrangler fails, or is stopped by a cancel, a failed check or the 30-minute limit, the step log now shows what it wrote by then. Before, a failed run showed only Wrangler's error, and a stopped run showed nothing.
+
 ## 4.0.0
 
 ### Major Changes
