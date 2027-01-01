@@ -53,14 +53,14 @@
   },
   "dependencies": {
     "@actions/core": "3.0.1",
-    "effect": "4.2.1"
+    "effect": "4.2.2"
   },
   "devDependencies": {
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
-    "@effect/openapi-generator": "4.2.1",
+    "@effect/openapi-generator": "4.2.2",
     "@effect/tsgo": "0.79.0",
-    "@effect/vitest": "4.2.1",
+    "@effect/vitest": "4.2.2",
     "@graphql-codegen/cli": "8.0.0",
     "@graphql-codegen/client-preset": "7.0.1",
     "@graphql-typed-document-node/core": "3.3.0",
